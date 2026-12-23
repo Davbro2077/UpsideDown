@@ -3,9 +3,9 @@ render_mode cull_disabled;
 
 uniform vec4 root_color : source_color = vec4(0.06, 0.22, 0.05, 1.0);
 uniform vec4 tip_color : source_color = vec4(0.32, 0.72, 0.14, 1.0);
-uniform float wind_strength : float = 0.18;
-uniform float wind_speed : float = 1.65;
-uniform float wind_scale : float = 0.18;
+uniform float wind_strength = 0.18;
+uniform float wind_speed = 1.65;
+uniform float wind_scale = 0.18;
 
 void vertex() {
 	float tip_mask = clamp(COLOR.r, 0.0, 1.0);

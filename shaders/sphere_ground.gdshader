@@ -5,8 +5,8 @@ uniform vec3 grass_color : source_color = vec3(0.18, 0.48, 0.12);
 uniform vec3 lush_color : source_color = vec3(0.28, 0.60, 0.16);
 uniform vec3 moss_color : source_color = vec3(0.10, 0.30, 0.08);
 uniform vec3 dirt_color : source_color = vec3(0.36, 0.25, 0.14);
-uniform float noise_scale : float = 0.075;
-uniform float detail_scale : float = 0.28;
+uniform float noise_scale = 0.075;
+uniform float detail_scale = 0.28;
 
 varying vec3 v_world_pos;
 
