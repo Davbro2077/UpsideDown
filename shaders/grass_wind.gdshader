@@ -1,9 +1,9 @@
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform vec4 root_color : source_color = vec4(0.14, 0.34, 0.11, 1.0);
-uniform vec4 tip_color : source_color = vec4(0.42, 0.72, 0.22, 1.0);
-uniform float wind_strength : float = 0.14;
+uniform vec4 root_color : source_color = vec4(0.06, 0.22, 0.05, 1.0);
+uniform vec4 tip_color : source_color = vec4(0.32, 0.72, 0.14, 1.0);
+uniform float wind_strength : float = 0.18;
 uniform float wind_speed : float = 1.65;
 uniform float wind_scale : float = 0.18;
 
@@ -22,6 +22,6 @@ void vertex() {
 void fragment() {
 	float h = clamp(COLOR.r, 0.0, 1.0);
 	ALBEDO = mix(root_color.rgb, tip_color.rgb, h);
-	ROUGHNESS = 0.85;
-	SPECULAR = 0.18;
+	ROUGHNESS = 0.88;
+	SPECULAR = 0.08;
 }

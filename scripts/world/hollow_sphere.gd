@@ -117,11 +117,17 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 			v1 = v2
 			v2 = tmp
 
+		var face_normal: Vector3 = (v2 - v0).cross(v1 - v0).normalized()
+		if face_normal.dot(inward) < 0.0:
+			face_normal = -face_normal
+
+		st.set_normal(face_normal)
 		st.add_vertex(v0)
+		st.set_normal(face_normal)
 		st.add_vertex(v1)
+		st.set_normal(face_normal)
 		st.add_vertex(v2)
 
-	st.generate_normals()
 	return st.commit()
 
 

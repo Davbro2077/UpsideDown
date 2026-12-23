@@ -7,33 +7,46 @@
 [ext_resource type="Script" path="res://scripts/main.gd" id="5_main"]
 [ext_resource type="Script" path="res://scripts/world/target_spawner.gd" id="6_targets"]
 [ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="7_sfx"]
+[ext_resource type="Script" path="res://scripts/world/central_sun.gd" id="8_sun"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
-background_color = Color(0.55, 0.75, 0.92, 1)
+background_color = Color(0.28, 0.54, 0.82, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.45, 0.58, 0.72, 1)
-ambient_light_energy = 0.65
+ambient_light_color = Color(0.32, 0.46, 0.58, 1)
+ambient_light_energy = 0.45
 tonemap_mode = 2
 glow_enabled = true
-glow_intensity = 0.6
-glow_bloom = 0.2
+glow_intensity = 0.75
+glow_bloom = 0.0
+glow_hdr_threshold = 1.15
 fog_enabled = true
 fog_mode = 1
-fog_light_color = Color(0.68, 0.82, 0.92, 1)
-fog_density = 0.45
-fog_depth_begin = 40.0
-fog_depth_end = 145.0
+fog_light_color = Color(0.55, 0.76, 0.94, 1)
+fog_density = 0.18
+fog_depth_begin = 60.0
+fog_depth_end = 210.0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
 shading_mode = 0
-albedo_color = Color(1, 0.94, 0.72, 1)
+albedo_color = Color(3.2, 2.35, 0.85, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_sun"]
-radius = 3.5
-height = 7.0
+radius = 4.5
+height = 9.0
 radial_segments = 24
-rings = 12
+rings = 16
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_halo"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.74, 0.25, 0.26)
+
+[sub_resource type="SphereMesh" id="SphereMesh_halo"]
+radius = 7.0
+height = 14.0
+radial_segments = 24
+rings = 16
 
 [node name="Main" type="Node3D" unique_id=415428563]
 script = ExtResource("5_main")
@@ -44,18 +57,24 @@ environment = SubResource("Environment_main")
 [node name="HollowSphere" parent="." unique_id=58526907 instance=ExtResource("1_hollow")]
 
 [node name="CentralSun" type="Node3D" parent="." unique_id=1567030361]
+script = ExtResource("8_sun")
 
 [node name="SunMesh" type="MeshInstance3D" parent="CentralSun" unique_id=1962493122]
 material_override = SubResource("StandardMaterial3D_sun")
 cast_shadow = 0
 mesh = SubResource("SphereMesh_sun")
 
+[node name="SunHalo" type="MeshInstance3D" parent="CentralSun"]
+material_override = SubResource("StandardMaterial3D_halo")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_halo")
+
 [node name="SunLight" type="OmniLight3D" parent="CentralSun" unique_id=1973131461]
-light_color = Color(1, 0.96, 0.86, 1)
-light_energy = 2.2
+light_color = Color(1, 0.94, 0.8, 1)
+light_energy = 1.65
 shadow_enabled = true
-omni_range = 150.0
-omni_attenuation = 0.25
+omni_range = 165.0
+omni_attenuation = 0.0
 
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
 script = ExtResource("2_grass")
