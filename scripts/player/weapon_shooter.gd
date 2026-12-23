@@ -1,0 +1,145 @@
+class_name WeaponShooter
+extends Node3D
+
+@export var player_path: NodePath
+@export var camera_path: NodePath
+@export var viewmodel_path: NodePath
+@export var crosshair_hud_path: NodePath
+@export var fire_interval: float = 0.16
+@export var max_range: float = 180.0
+@export var damage: float = 25.0
+
+var _player: PlayerController = null
+var _camera: Camera3D = null
+var _viewmodel: FPSViewmodel = null
+var _crosshair_hud: CrosshairHUD = null
+var _cooldown: float = 0.0
+
+
+func _ready() -> void:
+	_player = get_node_or_null(player_path) as PlayerController
+	_camera = get_node_or_null(camera_path) as Camera3D
+	_viewmodel = get_node_or_null(viewmodel_path) as FPSViewmodel
+	_crosshair_hud = get_node_or_null(crosshair_hud_path) as CrosshairHUD
+
+
+func _physics_process(delta: float) -> void:
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
+		_fire()
+		_cooldown = fire_interval
+
+
+func _fire() -> void:
+	if _camera == null:
+		return
+
+	if _viewmodel != null:
+		_viewmodel.trigger_fire()
+	if _crosshair_hud != null:
+		_crosshair_hud.pulse_recoil()
+
+	var origin: Vector3 = _camera.global_position
+	var forward: Vector3 = -_camera.global_transform.basis.z.normalized()
+	var end_pos: Vector3 = origin + forward * max_range
+
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
+	if _player != null:
+		query.exclude = [_player.get_rid()]
+
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var result: Dictionary = space_state.intersect_ray(query)
+
+	var hit_pos: Vector3 = end_pos
+	var hit_normal: Vector3 = -forward
+	var has_hit: bool = not result.is_empty()
+	if has_hit:
+		hit_pos = result["position"] as Vector3
+		hit_normal = result["normal"] as Vector3
+
+	var muzzle_pos: Vector3 = _viewmodel.get_muzzle_global_position() if _viewmodel != null else origin + forward * 0.5
+	_spawn_tracer(muzzle_pos, hit_pos)
+
+	if has_hit:
+		_spawn_impact_spark(hit_pos, hit_normal)
+		var collider: Object = result["collider"] as Object
+		if collider != null:
+			if collider.has_method("on_hit"):
+				collider.call("on_hit", damage, hit_pos, hit_normal)
+			elif collider is Node:
+				var parent: Node = (collider as Node).get_parent()
+				if parent != null and parent.has_method("on_hit"):
+					parent.call("on_hit", damage, hit_pos, hit_normal)
+
+
+func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var vec: Vector3 = end_pos - start_pos
+	var length: float = vec.length()
+	if length < 0.05:
+		return
+
+	var mesh: CylinderMesh = CylinderMesh.new()
+	mesh.top_radius = 0.012
+	mesh.bottom_radius = 0.012
+	mesh.height = length
+	mesh.radial_segments = 6
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.9, 0.45, 0.92)
+
+	var tracer: MeshInstance3D = MeshInstance3D.new()
+	tracer.mesh = mesh
+	tracer.material_override = mat
+	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var up: Vector3 = vec / length
+	var ref_axis: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
+	var forward: Vector3 = ref_axis.cross(up).normalized()
+	var right: Vector3 = up.cross(forward).normalized()
+	tracer.transform = Transform3D(Basis(right, up, forward), (start_pos + end_pos) * 0.5)
+
+	scene_root.add_child(tracer)
+
+	var tween: Tween = tracer.create_tween()
+	tween.tween_property(mat, "albedo_color:a", 0.0, 0.07)
+	tween.tween_callback(tracer.queue_free)
+
+
+func _spawn_impact_spark(hit_pos: Vector3, hit_normal: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var mesh: SphereMesh = SphereMesh.new()
+	mesh.radius = 0.12
+	mesh.height = 0.24
+	mesh.radial_segments = 8
+	mesh.rings = 4
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.78, 0.25, 0.95)
+
+	var spark: MeshInstance3D = MeshInstance3D.new()
+	spark.mesh = mesh
+	spark.material_override = mat
+	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spark.position = hit_pos + hit_normal * 0.05
+
+	scene_root.add_child(spark)
+
+	var tween: Tween = spark.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(spark, "scale", Vector3.ONE * 2.1, 0.16)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 0.16)
+	tween.set_parallel(false)
+	tween.tween_callback(spark.queue_free)

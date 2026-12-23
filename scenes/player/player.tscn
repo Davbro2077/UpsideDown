@@ -1,6 +1,9 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
+[ext_resource type="PackedScene" path="res://scenes/player/fps_viewmodel.tscn" id="2_viewmodel"]
+[ext_resource type="Script" path="res://scripts/player/weapon_shooter.gd" id="3_shooter"]
+[ext_resource type="PackedScene" path="res://scenes/ui/crosshair_hud.tscn" id="4_hud"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.4
@@ -19,7 +22,20 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 [node name="Camera3D" type="Camera3D" parent="CameraPivot"]
 current = true
 fov = 80.0
-near = 0.05
+near = 0.02
 far = 250.0
 
 [node name="ViewmodelMount" type="Node3D" parent="CameraPivot/Camera3D"]
+transform = Transform3D(0.38, 0, 0, 0, 0.38, 0, 0, 0, 0.38, 0, 0, 0)
+
+[node name="FPSViewmodel" parent="CameraPivot/Camera3D/ViewmodelMount" instance=ExtResource("2_viewmodel")]
+player_path = NodePath("../../../..")
+
+[node name="WeaponShooter" type="Node3D" parent="."]
+script = ExtResource("3_shooter")
+player_path = NodePath("..")
+camera_path = NodePath("../CameraPivot/Camera3D")
+viewmodel_path = NodePath("../CameraPivot/Camera3D/ViewmodelMount/FPSViewmodel")
+crosshair_hud_path = NodePath("../CrosshairHUD")
+
+[node name="CrosshairHUD" parent="." instance=ExtResource("4_hud")]

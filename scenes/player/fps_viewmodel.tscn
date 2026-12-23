@@ -1,0 +1,37 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/fps_viewmodel.gd" id="1_viewmodel"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_flash"]
+shading_mode = 0
+albedo_color = Color(1, 0.85, 0.35, 1)
+
+[sub_resource type="SphereMesh" id="SphereMesh_flash"]
+radius = 0.07
+height = 0.14
+radial_segments = 10
+rings = 6
+
+[node name="FPSViewmodel" type="Node3D"]
+script = ExtResource("1_viewmodel")
+
+[node name="WeaponRig" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, -0.24, -0.52)
+
+[node name="WeaponAnchor" type="Node3D" parent="WeaponRig"]
+
+[node name="ArmsAnchor" type="Node3D" parent="WeaponRig"]
+
+[node name="MuzzlePoint" type="Marker3D" parent="WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.055, -0.47)
+
+[node name="MuzzleFlashMesh" type="MeshInstance3D" parent="WeaponRig/MuzzlePoint"]
+visible = false
+material_override = SubResource("StandardMaterial3D_flash")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_flash")
+
+[node name="MuzzleLight" type="OmniLight3D" parent="WeaponRig/MuzzlePoint"]
+light_color = Color(1, 0.78, 0.32, 1)
+light_energy = 0.0
+omni_range = 4.5

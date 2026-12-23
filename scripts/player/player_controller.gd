@@ -1,6 +1,8 @@
 class_name PlayerController
 extends CharacterBody3D
 
+signal landed(impact_speed: float)
+
 @export var hollow_sphere_path: NodePath
 @export var walk_speed: float = 8.5
 @export var sprint_speed: float = 14.0
@@ -18,6 +20,11 @@ extends CharacterBody3D
 
 @onready var _camera_pivot: Node3D = $CameraPivot
 @onready var _camera: Camera3D = $CameraPivot/Camera3D
+
+var horizontal_speed_ratio: float = 0.0
+var vertical_velocity_local: float = 0.0
+var is_grounded: bool = false
+var last_mouse_delta: Vector2 = Vector2.ZERO
 
 var _sphere_center: Vector3 = Vector3.ZERO
 var _pitch: float = 0.0
@@ -65,6 +72,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		last_mouse_delta += mm.relative
 		rotate_object_local(Vector3.UP, -mm.relative.x * mouse_sensitivity)
 		_pitch = clampf(
 			_pitch - mm.relative.y * mouse_sensitivity,
@@ -126,8 +134,23 @@ func _physics_process(delta: float) -> void:
 			vertical_speed -= gravity * delta
 
 	vertical_speed = clampf(vertical_speed, -max_vertical_speed, max_vertical_speed)
+	var was_grounded: bool = is_grounded
+	var prev_vertical_speed: float = vertical_speed
+
 	velocity = horizontal_vel + target_up * vertical_speed
 	move_and_slide()
+
+	is_grounded = is_on_floor()
+	vertical_velocity_local = velocity.dot(target_up)
+	horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
+	if is_grounded and not was_grounded and prev_vertical_speed < -2.5:
+		landed.emit(absf(prev_vertical_speed))
+
+
+func consume_mouse_delta() -> Vector2:
+	var delta: Vector2 = last_mouse_delta
+	last_mouse_delta = Vector2.ZERO
+	return delta
 
 
 func _align_basis_immediate(target_up: Vector3) -> void:

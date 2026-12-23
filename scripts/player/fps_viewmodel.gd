@@ -1,0 +1,355 @@
+class_name FPSViewmodel
+extends Node3D
+
+const BLASTER_PATHS: Array[String] = [
+	"res://assets/models/weapons/kenney_blaster/blaster-d.glb",
+	"res://assets/models/weapons/kenney_blaster/blaster-a.glb",
+	"res://assets/models/weapons/kenney_blaster/blaster-b.glb",
+	"res://assets/models/weapons/kenney_blaster/blaster-c.glb",
+	"res://assets/models/weapons/kenney_blaster/blaster-e.glb",
+	"res://assets/models/weapons/kenney_blaster/blaster-f.glb",
+]
+
+@export var player_path: NodePath
+@export var arms_assets_dir: String = "res://assets/models/arms"
+@export var base_position: Vector3 = Vector3(0.24, -0.24, -0.52)
+@export var sway_amount: float = 0.0018
+@export var sway_rot_amount: float = 0.0025
+@export var bob_freq: float = 9.5
+@export var bob_amp_x: float = 0.018
+@export var bob_amp_y: float = 0.016
+
+@onready var _weapon_rig: Node3D = $WeaponRig
+@onready var _weapon_anchor: Node3D = $WeaponRig/WeaponAnchor
+@onready var _arms_anchor: Node3D = $WeaponRig/ArmsAnchor
+@onready var _muzzle_point: Marker3D = $WeaponRig/MuzzlePoint
+@onready var _muzzle_flash: MeshInstance3D = $WeaponRig/MuzzlePoint/MuzzleFlashMesh
+@onready var _muzzle_light: OmniLight3D = $WeaponRig/MuzzlePoint/MuzzleLight
+
+var _player: PlayerController = null
+var _current_blaster_index: int = 0
+var _time: float = 0.0
+var _bob_phase: float = 0.0
+var _bob_weight: float = 0.0
+var _sway_pos: Vector3 = Vector3.ZERO
+var _sway_rot: Vector3 = Vector3.ZERO
+var _recoil_pos: Vector3 = Vector3.ZERO
+var _recoil_rot: Vector3 = Vector3.ZERO
+var _equip_offset: float = 0.0
+var _land_dip: float = 0.0
+var _land_vel: float = 0.0
+var _flash_timer: float = 0.0
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	_rng.randomize()
+	_player = get_node_or_null(player_path) as PlayerController
+	if _player != null:
+		_player.landed.connect(_on_player_landed)
+
+	if _weapon_rig != null:
+		_weapon_rig.position = base_position
+
+	_setup_arms()
+	equip_blaster(0, false)
+	_disable_shadows_recursive(self)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo:
+			var idx: int = int(ke.keycode) - int(KEY_1)
+			if idx >= 0 and idx < BLASTER_PATHS.size():
+				equip_blaster(idx, true)
+
+
+func _process(delta: float) -> void:
+	_time += delta
+
+	var speed_ratio: float = 0.0
+	var vertical_vel: float = 0.0
+	var grounded: bool = true
+	var mouse_delta: Vector2 = Vector2.ZERO
+
+	if _player != null:
+		speed_ratio = _player.horizontal_speed_ratio
+		vertical_vel = _player.vertical_velocity_local
+		grounded = _player.is_grounded
+		mouse_delta = _player.consume_mouse_delta()
+
+	# Idle breathing
+	var idle_pos: Vector3 = Vector3(
+		sin(_time * 1.15) * 0.004,
+		sin(_time * 2.1) * 0.006,
+		0.0
+	)
+	var idle_rot: Vector3 = Vector3(
+		sin(_time * 2.1 + 0.5) * 0.008,
+		cos(_time * 1.15) * 0.006,
+		0.0
+	)
+
+	# Walk/sprint bobbing (figure-eight)
+	var target_bob_weight: float = clampf(speed_ratio, 0.0, 1.65) if grounded else 0.0
+	_bob_weight = lerpf(_bob_weight, target_bob_weight, clampf(delta * 10.0, 0.0, 1.0))
+	if _bob_weight > 0.01:
+		_bob_phase += delta * bob_freq * (0.75 + 0.45 * minf(speed_ratio, 1.65))
+	var bob_pos: Vector3 = Vector3(
+		cos(_bob_phase * 0.5) * bob_amp_x * _bob_weight,
+		absf(sin(_bob_phase * 0.5)) * -bob_amp_y * _bob_weight,
+		0.0
+	)
+	var bob_rot: Vector3 = Vector3(
+		sin(_bob_phase) * 0.012 * _bob_weight,
+		cos(_bob_phase * 0.5) * 0.014 * _bob_weight,
+		-cos(_bob_phase * 0.5) * 0.02 * _bob_weight
+	)
+
+	# Mouse sway
+	var target_sway_pos: Vector3 = Vector3(
+		clampf(-mouse_delta.x * sway_amount, -0.06, 0.06),
+		clampf(mouse_delta.y * sway_amount, -0.05, 0.05),
+		0.0
+	)
+	var target_sway_rot: Vector3 = Vector3(
+		clampf(-mouse_delta.y * sway_rot_amount, -0.10, 0.10),
+		clampf(-mouse_delta.x * sway_rot_amount, -0.12, 0.12),
+		clampf(mouse_delta.x * sway_rot_amount * 1.2, -0.12, 0.12)
+	)
+	_sway_pos = _sway_pos.lerp(target_sway_pos, clampf(delta * 12.0, 0.0, 1.0))
+	_sway_rot = _sway_rot.lerp(target_sway_rot, clampf(delta * 12.0, 0.0, 1.0))
+
+	# Jump / air tilt and spring-damped landing dip
+	var air_offset_y: float = clampf(-vertical_vel * 0.0045, -0.05, 0.045) if not grounded else 0.0
+	var spring_force: float = (-_land_dip * 95.0) - (_land_vel * 14.0)
+	_land_vel += spring_force * delta
+	_land_dip += _land_vel * delta
+
+	# Recoil & equip recovery
+	_recoil_pos = _recoil_pos.lerp(Vector3.ZERO, clampf(delta * 14.0, 0.0, 1.0))
+	_recoil_rot = _recoil_rot.lerp(Vector3.ZERO, clampf(delta * 13.0, 0.0, 1.0))
+	_equip_offset = lerpf(_equip_offset, 0.0, clampf(delta * 9.0, 0.0, 1.0))
+
+	if _weapon_rig != null:
+		_weapon_rig.position = base_position + idle_pos + bob_pos + _sway_pos + _recoil_pos + Vector3(0.0, air_offset_y + _land_dip - _equip_offset, 0.0)
+		_weapon_rig.rotation = idle_rot + bob_rot + _sway_rot + _recoil_rot + Vector3(-_equip_offset * 1.4, 0.0, 0.0)
+
+	# Muzzle flash timer
+	if _flash_timer > 0.0:
+		_flash_timer = maxf(_flash_timer - delta, 0.0)
+		var active: bool = _flash_timer > 0.0
+		if _muzzle_flash != null:
+			_muzzle_flash.visible = active
+		if _muzzle_light != null:
+			_muzzle_light.light_energy = 3.2 if active else 0.0
+
+
+func equip_blaster(index: int, animate: bool = true) -> void:
+	if _weapon_anchor == null:
+		return
+	var clamped_idx: int = clampi(index, 0, BLASTER_PATHS.size() - 1)
+	if animate and clamped_idx == _current_blaster_index and _weapon_anchor.get_child_count() > 0:
+		return
+
+	_current_blaster_index = clamped_idx
+
+	for child: Node in _weapon_anchor.get_children():
+		child.queue_free()
+
+	var path: String = BLASTER_PATHS[clamped_idx]
+	var packed: PackedScene = load(path) as PackedScene
+	if packed != null:
+		var blaster_node: Node = packed.instantiate()
+		_weapon_anchor.add_child(blaster_node)
+		_disable_shadows_recursive(blaster_node)
+
+	if _muzzle_point != null:
+		var muzzle_offsets: Array[Vector3] = [
+			Vector3(0.0, 0.055, -0.47), # blaster-d
+			Vector3(0.0, 0.055, -0.39), # blaster-a
+			Vector3(0.0, 0.045, -0.28), # blaster-b
+			Vector3(0.0, 0.055, -0.42), # blaster-c
+			Vector3(0.0, 0.055, -0.52), # blaster-e
+			Vector3(0.0, 0.055, -0.50), # blaster-f
+		]
+		_muzzle_point.position = muzzle_offsets[clamped_idx]
+
+	if animate:
+		_equip_offset = 0.24
+
+
+func trigger_fire() -> void:
+	_recoil_pos += Vector3(0.0, 0.024, 0.095)
+	_recoil_rot += Vector3(0.13, 0.0, _rng.randf_range(-0.03, 0.03))
+	_flash_timer = 0.05
+	if _muzzle_flash != null:
+		_muzzle_flash.visible = true
+		var s: float = _rng.randf_range(0.85, 1.35)
+		_muzzle_flash.scale = Vector3(s, s, s)
+		_muzzle_flash.rotation.z = _rng.randf_range(0.0, TAU)
+	if _muzzle_light != null:
+		_muzzle_light.light_energy = 3.2
+
+
+func get_muzzle_global_position() -> Vector3:
+	if _muzzle_point != null:
+		return _muzzle_point.global_position
+	return global_position
+
+
+func _on_player_landed(impact_speed: float) -> void:
+	var strength: float = clampf(impact_speed * 0.045, 0.1, 0.65)
+	_land_vel -= strength * 2.2
+
+
+func _setup_arms() -> void:
+	if _arms_anchor == null:
+		return
+
+	var external_arm_path: String = _find_first_glb(arms_assets_dir)
+	if external_arm_path != "":
+		var packed: PackedScene = load(external_arm_path) as PackedScene
+		if packed != null:
+			var arms_node: Node = packed.instantiate()
+			_arms_anchor.add_child(arms_node)
+			_disable_shadows_recursive(arms_node)
+			return
+
+	_build_stylized_arms(_arms_anchor)
+
+
+func _find_first_glb(dir_path: String) -> String:
+	var dir: DirAccess = DirAccess.open(dir_path)
+	if dir == null:
+		return ""
+	dir.list_dir_begin()
+	var file_name: String = dir.get_next()
+	while file_name != "":
+		if not dir.current_is_dir():
+			var lower: String = file_name.to_lower()
+			if lower.ends_with(".glb") or lower.ends_with(".gltf"):
+				dir.list_dir_end()
+				return dir_path.path_join(file_name)
+		file_name = dir.get_next()
+	dir.list_dir_end()
+	return ""
+
+
+func _build_stylized_arms(parent: Node3D) -> void:
+	var sleeve_mat: StandardMaterial3D = StandardMaterial3D.new()
+	sleeve_mat.albedo_color = Color(0.16, 0.24, 0.34)
+	sleeve_mat.roughness = 0.88
+
+	var cuff_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cuff_mat.albedo_color = Color(0.26, 0.36, 0.46)
+	cuff_mat.roughness = 0.82
+
+	var glove_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glove_mat.albedo_color = Color(0.18, 0.19, 0.21)
+	glove_mat.roughness = 0.72
+
+	var skin_mat: StandardMaterial3D = StandardMaterial3D.new()
+	skin_mat.albedo_color = Color(0.84, 0.67, 0.54)
+	skin_mat.roughness = 0.8
+
+	# Right arm gripping the blaster handle
+	var right_wrist: Vector3 = Vector3(0.01, -0.10, 0.14)
+	var right_shoulder: Vector3 = Vector3(0.32, -0.34, 0.64)
+	_add_arm_limb(parent, right_shoulder, right_wrist, 0.068, 0.052, sleeve_mat, cuff_mat)
+	_add_hand(parent, right_wrist + Vector3(-0.005, 0.01, -0.025), Vector3(0.075, 0.085, 0.095), glove_mat, skin_mat, true)
+
+	# Left arm supporting the blaster forend
+	var left_wrist: Vector3 = Vector3(-0.04, -0.06, -0.18)
+	var left_shoulder: Vector3 = Vector3(-0.46, -0.38, 0.46)
+	_add_arm_limb(parent, left_shoulder, left_wrist, 0.068, 0.050, sleeve_mat, cuff_mat)
+	_add_hand(parent, left_wrist + Vector3(0.02, 0.018, -0.01), Vector3(0.085, 0.065, 0.10), glove_mat, skin_mat, false)
+
+
+func _add_arm_limb(
+	parent: Node3D,
+	start_pos: Vector3,
+	end_pos: Vector3,
+	radius_start: float,
+	radius_end: float,
+	sleeve_mat: Material,
+	cuff_mat: Material
+) -> void:
+	var vec: Vector3 = end_pos - start_pos
+	var length: float = vec.length()
+	if length < 0.001:
+		return
+
+	var arm_mesh: CylinderMesh = CylinderMesh.new()
+	arm_mesh.top_radius = radius_end
+	arm_mesh.bottom_radius = radius_start
+	arm_mesh.height = length
+	arm_mesh.radial_segments = 8
+
+	var arm: MeshInstance3D = MeshInstance3D.new()
+	arm.mesh = arm_mesh
+	arm.material_override = sleeve_mat
+	_orient_mesh_between(arm, start_pos, end_pos)
+	parent.add_child(arm)
+
+	var cuff_start: Vector3 = end_pos - vec.normalized() * 0.08
+	var cuff_mesh: CylinderMesh = CylinderMesh.new()
+	cuff_mesh.top_radius = radius_end * 1.12
+	cuff_mesh.bottom_radius = radius_end * 1.15
+	cuff_mesh.height = 0.075
+	cuff_mesh.radial_segments = 8
+
+	var cuff: MeshInstance3D = MeshInstance3D.new()
+	cuff.mesh = cuff_mesh
+	cuff.material_override = cuff_mat
+	_orient_mesh_between(cuff, cuff_start, end_pos)
+	parent.add_child(cuff)
+
+
+func _add_hand(
+	parent: Node3D,
+	pos: Vector3,
+	palm_size: Vector3,
+	glove_mat: Material,
+	skin_mat: Material,
+	is_right: bool
+) -> void:
+	var palm_mesh: BoxMesh = BoxMesh.new()
+	palm_mesh.size = palm_size
+
+	var palm: MeshInstance3D = MeshInstance3D.new()
+	palm.mesh = palm_mesh
+	palm.material_override = glove_mat
+	palm.position = pos
+	palm.rotation = Vector3(0.15, -0.1 if is_right else 0.25, 0.08 if is_right else -0.2)
+	parent.add_child(palm)
+
+	var finger_dir: float = -1.0 if is_right else 1.0
+	for i: int in range(3):
+		var finger_mesh: BoxMesh = BoxMesh.new()
+		finger_mesh.size = Vector3(0.022, 0.022, 0.048)
+		var finger: MeshInstance3D = MeshInstance3D.new()
+		finger.mesh = finger_mesh
+		finger.material_override = skin_mat
+		finger.position = Vector3(
+			finger_dir * (palm_size.x * 0.45),
+			(float(i) - 1.0) * 0.024,
+			-palm_size.z * 0.25
+		)
+		palm.add_child(finger)
+
+
+func _orient_mesh_between(node: Node3D, start_pos: Vector3, end_pos: Vector3) -> void:
+	var up: Vector3 = (end_pos - start_pos).normalized()
+	var ref_axis: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
+	var forward: Vector3 = ref_axis.cross(up).normalized()
+	var right: Vector3 = up.cross(forward).normalized()
+	node.transform = Transform3D(Basis(right, up, forward), (start_pos + end_pos) * 0.5)
+
+
+func _disable_shadows_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child: Node in node.get_children():
+		_disable_shadows_recursive(child)
