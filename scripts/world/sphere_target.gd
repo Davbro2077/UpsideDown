@@ -45,7 +45,7 @@ func _ready() -> void:
 	if packed != null:
 		var model: Node3D = packed.instantiate() as Node3D
 		if model != null:
-			var s: float = 8.0 if is_small else 6.5
+			var s: float = 5.75 if is_small else 4.85
 			model.scale = Vector3.ONE * s
 			_visual_pivot.add_child(model)
 	else:
@@ -61,8 +61,8 @@ func _ready() -> void:
 
 	_col_shape = CollisionShape3D.new()
 	var cyl: CylinderShape3D = CylinderShape3D.new()
-	cyl.radius = 0.82 if is_small else 1.12
-	cyl.height = 0.55 if is_small else 0.65
+	cyl.radius = 0.58 if is_small else 0.83
+	cyl.height = 0.45 if is_small else 0.55
 	_col_shape.shape = cyl
 	_col_shape.rotation.z = PI * 0.5
 	add_child(_col_shape)
@@ -71,7 +71,7 @@ func _ready() -> void:
 	var pole_mesh: CylinderMesh = CylinderMesh.new()
 	pole_mesh.top_radius = 0.04
 	pole_mesh.bottom_radius = 0.08
-	pole_mesh.height = 2.0
+	pole_mesh.height = 1.9
 	pole_mesh.radial_segments = 8
 
 	var pole_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -82,7 +82,7 @@ func _ready() -> void:
 	var pole: MeshInstance3D = MeshInstance3D.new()
 	pole.mesh = pole_mesh
 	pole.material_override = pole_mat
-	pole.position = Vector3(0.0, -1.05, 0.0)
+	pole.position = Vector3(0.0, -0.95, 0.0)
 	pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(pole)
 

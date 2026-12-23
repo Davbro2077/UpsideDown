@@ -6,6 +6,7 @@ extends Node3D
 @export var scatter_seed: int = 202
 @export var spawn_clear_radius: float = 10.0
 
+# Strict metric hierarchy relative to player height (2.35 m standing, 2.12 m eyes, 1.32 m crouch eyes)
 @export var cliff_count: int = 18
 @export var rock_count: int = 48
 @export var rockpath_count: int = 45
@@ -15,15 +16,17 @@ extends Node3D
 @export var dead_tree_count: int = 8
 @export var bush_count: int = 105
 @export var grass_3d_count: int = 1800
-@export var fern_count: int = 75
-@export var plant_count: int = 65
-@export var flower_count: int = 220
-@export var mushroom_count: int = 75
-@export var pebble_count: int = 140
+@export var fern_count: int = 95
+@export var rosette_count: int = 45
+@export var flower_count: int = 160
+@export var clover_count: int = 130
+@export var mushroom_count: int = 80
+@export var pebble_count: int = 150
 
 var _foliage_shader: Shader = null
 var _material_cache: Dictionary = {}
 var _hitbox_cache: Dictionary = {}
+var _bounds_cache: Dictionary = {}
 var _world_aabb: AABB = AABB(Vector3(-90.0, -90.0, -90.0), Vector3(180.0, 180.0, 180.0))
 
 
@@ -68,44 +71,52 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	var rockpaths: Array[String] = _existing_paths(["RockPath_Round_Wide", "RockPath_Round_Small_1", "RockPath_Round_Thin"])
 	var pebbles: Array[String] = _existing_paths(["Pebble_Round_1", "Pebble_Round_2", "Pebble_Square_1", "Pebble_Square_2"])
 	var bushes: Array[String] = _existing_paths(["Bush_Common", "Bush_Common_Flowers"])
-	var grasses_3d: Array[String] = _existing_paths(["Grass_Common_Tall", "Grass_Wispy_Tall", "Grass_Common_Short"])
-	var ferns: Array[String] = _existing_paths(["Fern_1"])
-	var plants: Array[String] = _existing_paths(["Plant_1_Big", "Plant_7_Big"])
-	var flowers: Array[String] = _existing_paths(["Flower_3_Group", "Flower_4_Group", "Clover_1", "Clover_2"])
+	var grasses_3d: Array[String] = _existing_paths(["Grass_Common_Tall", "Grass_Wispy_Tall", "Grass_Common_Short", "Grass_Wispy_Short"])
+	var ferns: Array[String] = _existing_paths(["Fern_1", "Plant_1_Big"])
+	var rosettes: Array[String] = _existing_paths(["Plant_7_Big"])
+	var flowers: Array[String] = _existing_paths(["Flower_3_Group", "Flower_4_Group"])
+	var clovers: Array[String] = _existing_paths(["Clover_1", "Clover_2"])
 	var mushrooms: Array[String] = _existing_paths(["Mushroom_Common", "Mushroom_Laetiporus"])
 
-	# 1. Massive cliff outcrops on slopes/highlands (climbable & dramatic silhouettes).
-	_spawn_solid_group(rocks_root, hollow_sphere, cliff_count, rocks, spawn_point, rng, Vector2(2.3, 3.8), 0.75, "convex", true, 0.0, 0.0, true, [], 0.0, true, true, 0.5, 99.0)
+	# Tier 4 — Cliff outcrops (3.40 .. 5.80 m height, climbable landmarks on slopes/highlands).
+	_spawn_solid_group(rocks_root, hollow_sphere, cliff_count, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.16, "convex", true, 0.0, 0.0, true, [], 0.0, true, true, 0.5, 99.0)
 
-	# 2. Medium boulders around the world.
-	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.0, 1.85), 0.48, "convex", true, 0.0, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
+	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, cover when crouching).
+	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.14, "convex", true, 0.0, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# 3. Stepping-stone paths inlaid strictly along winding trails.
+	# Tier 0 — Stepping-stone path plates (1.40 .. 2.30 m wide, ~0.08–0.12 m tall).
 	if not trail_dirs.is_empty():
 		_spawn_trail_stones(rocks_root, hollow_sphere, rockpath_count, rockpaths, trail_dirs, spawn_point, rng)
 
-	# 4. Fiery orange autumn landmark trees on hilltops (twisted silhouette).
-	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(0.68, 1.02), 0.45, "bark_trimesh", true, 0.14, 0.92, true, [], 0.0, true, true, 1.0, 99.0)
+	# Tier 6 — Giant fiery-orange autumn landmark trees on hilltops (13.50 .. 18.00 m tall).
+	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(13.50, 18.00), false, 0.035, "bark_trimesh", true, 0.14, 0.92, true, [], 0.0, true, true, 1.0, 99.0)
 
-	# 5. Forest deciduous trees (20% golden-autumn accents on high ground).
-	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(1.10, 1.65), 0.38, "bark_trimesh", true, 0.15, -1.0, true, [], 0.0, true, true, -99.0, 99.0)
+	# Tier 5 — Forest canopy deciduous trees (8.50 .. 12.50 m tall, ~20% golden autumn on ridges).
+	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(8.50, 12.50), false, 0.035, "bark_trimesh", true, 0.15, -1.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# 6. Tall forest pines.
-	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(1.20, 1.85), 0.38, "bark_trimesh", true, 0.11, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
+	# Tier 5 — Tall pines (10.00 .. 15.00 m tall).
+	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.035, "bark_trimesh", true, 0.11, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# 7. Dead contrast trees.
-	_spawn_solid_group(trees_root, hollow_sphere, dead_tree_count, dead_trees, spawn_point, rng, Vector2(0.95, 1.35), 0.38, "bark_trimesh", true, 0.0, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
+	# Tier 5 — Dead contrast trees (8.50 .. 12.00 m tall).
+	_spawn_solid_group(trees_root, hollow_sphere, dead_tree_count, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.035, "bark_trimesh", true, 0.0, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# 8. Fluffy bushes clustered around trees & cliffs with wind and shadows.
-	_spawn_solid_group(bushes_root, hollow_sphere, bush_count, bushes, spawn_point, rng, Vector2(1.05, 1.70), 0.25, "none", true, 0.09, 0.0, false, anchor_dirs, 0.72, true, false, -99.0, 99.0)
+	# Tier 3 — Fluffy bushes (0.95 .. 1.40 m tall, waist-to-chest height).
+	_spawn_solid_group(bushes_root, hollow_sphere, bush_count, bushes, spawn_point, rng, Vector2(0.95, 1.40), false, 0.08, "none", true, 0.09, 0.0, false, anchor_dirs, 0.72, true, false, -99.0, 99.0)
 
-	# 9. High-performance MultiMesh batched undergrowth (single draw call per mesh type).
-	_spawn_multimesh_group(flora_root, hollow_sphere, grass_3d_count, grasses_3d, rng, Vector2(0.55, 0.95), 0.08, 0.12, 0.0, false, anchor_dirs, 0.55, true, true, trail_dirs)
-	_spawn_multimesh_group(flora_root, hollow_sphere, fern_count, ferns, rng, Vector2(0.26, 0.45), 0.12, 0.10, 0.0, true, anchor_dirs, 0.75, false, true, [])
-	_spawn_multimesh_group(flora_root, hollow_sphere, plant_count, plants, rng, Vector2(0.85, 1.40), 0.12, 0.09, 0.0, true, anchor_dirs, 0.65, false, true, [])
-	_spawn_multimesh_group(flora_root, hollow_sphere, flower_count, flowers, rng, Vector2(1.25, 2.10), 0.06, 0.07, 0.0, true, anchor_dirs, 0.50, false, true, [])
-	_spawn_multimesh_group(flora_root, hollow_sphere, mushroom_count, mushrooms, rng, Vector2(1.35, 2.25), 0.08, 0.0, 0.0, true, anchor_dirs, 0.88, false, false, [])
-	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.90, 1.80), 0.10, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs)
+	# Tier 2 — Knee/thigh-high 3D grass tufts and ferns (always well below player eyes).
+	_spawn_multimesh_group(flora_root, hollow_sphere, grass_3d_count, grasses_3d, rng, Vector2(0.36, 0.68), false, 0.05, 0.11, 0.0, false, anchor_dirs, 0.55, true, true, trail_dirs)
+	_spawn_multimesh_group(flora_root, hollow_sphere, fern_count, ferns, rng, Vector2(0.55, 0.90), false, 0.05, 0.09, 0.0, true, anchor_dirs, 0.75, false, true, [])
+
+	# Tier 0 — Ground-hugging leaf rosettes (0.60 .. 1.05 m wide, ~0.12–0.20 m tall).
+	_spawn_multimesh_group(flora_root, hollow_sphere, rosette_count, rosettes, rng, Vector2(0.60, 1.05), true, 0.04, 0.05, 0.0, true, anchor_dirs, 0.65, false, true, [])
+
+	# Tier 1 — Low flora (always below knee < 0.62 m).
+	_spawn_multimesh_group(flora_root, hollow_sphere, flower_count, flowers, rng, Vector2(0.35, 0.60), false, 0.04, 0.06, 0.0, true, anchor_dirs, 0.50, false, true, [])
+	_spawn_multimesh_group(flora_root, hollow_sphere, clover_count, clovers, rng, Vector2(0.18, 0.32), false, 0.04, 0.05, 0.0, true, anchor_dirs, 0.55, false, true, [])
+	_spawn_multimesh_group(flora_root, hollow_sphere, mushroom_count, mushrooms, rng, Vector2(0.20, 0.42), false, 0.05, 0.0, 0.0, true, anchor_dirs, 0.88, false, false, [])
+
+	# Tier 0 — Small pebbles (0.22 .. 0.48 m wide, ~0.05–0.12 m tall).
+	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.22, 0.48), true, 0.05, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs)
 
 
 func _make_group(group_name: String) -> Node3D:
@@ -122,6 +133,53 @@ func _existing_paths(base_names: Array[String]) -> Array[String]:
 		if ResourceLoader.exists(path):
 			result.append(path)
 	return result
+
+
+func _get_model_aabb(asset_path: String) -> AABB:
+	if _bounds_cache.has(asset_path):
+		return _bounds_cache[asset_path] as AABB
+
+	var packed: PackedScene = load(asset_path) as PackedScene
+	if packed == null:
+		return AABB(Vector3.ZERO, Vector3.ONE)
+
+	var temp: Node3D = packed.instantiate() as Node3D
+	if temp == null:
+		return AABB(Vector3.ZERO, Vector3.ONE)
+
+	var mesh_instances: Array[MeshInstance3D] = []
+	_collect_mesh_instances(temp, mesh_instances)
+
+	var has_bounds: bool = false
+	var combined: AABB = AABB()
+	for mi: MeshInstance3D in mesh_instances:
+		if mi.mesh == null:
+			continue
+		var rel_xform: Transform3D = _relative_transform(temp, mi)
+		var local_aabb: AABB = rel_xform * mi.get_aabb()
+		if not has_bounds:
+			combined = local_aabb
+			has_bounds = true
+		else:
+			combined = combined.merge(local_aabb)
+
+	temp.free()
+	if not has_bounds:
+		combined = AABB(Vector3.ZERO, Vector3.ONE)
+
+	_bounds_cache[asset_path] = combined
+	return combined
+
+
+func _compute_scale_for_target(asset_path: String, target_size: float, measure_by_width: bool) -> float:
+	var aabb: AABB = _get_model_aabb(asset_path)
+	var ref_size: float
+	if measure_by_width:
+		ref_size = maxf(maxf(aabb.size.x, aabb.size.z), 0.05)
+	else:
+		var top_y: float = maxf(aabb.position.y + aabb.size.y, aabb.size.y)
+		ref_size = maxf(top_y, 0.05)
+	return target_size / ref_size
 
 
 func _spawn_trail_stones(
@@ -158,10 +216,11 @@ func _spawn_trail_stones(
 		_apply_cached_materials(model, false, 0.0, 0.0, true)
 		_attach_cached_hitbox(root, model, chosen_path, "convex")
 
-		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU))
-		var s: float = rng.randf_range(1.0, 1.6)
-		basis = basis.scaled(Vector3(s, s, s))
-		root.transform = Transform3D(basis, surface_pos - dir * 0.08)
+		var target_size: float = rng.randf_range(1.40, 2.30)
+		var s: float = _compute_scale_for_target(chosen_path, target_size, true)
+		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+		var embed: float = target_size * 0.02
+		root.transform = Transform3D(basis, surface_pos - dir * embed)
 		parent.add_child(root)
 		placed += 1
 
@@ -173,8 +232,9 @@ func _spawn_solid_group(
 	asset_paths: Array[String],
 	spawn_point: Vector3,
 	rng: RandomNumberGenerator,
-	scale_range: Vector2,
-	embed: float,
+	size_range: Vector2,
+	measure_by_width: bool,
+	embed_ratio: float,
 	hitbox_mode: String,
 	cast_shadows: bool,
 	wind_strength: float,
@@ -228,9 +288,10 @@ func _spawn_solid_group(
 		if hitbox_mode != "none":
 			_attach_cached_hitbox(root, model, chosen_path, hitbox_mode)
 
-		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU))
-		var s: float = rng.randf_range(scale_range.x, scale_range.y)
-		basis = basis.scaled(Vector3(s, s, s))
+		var target_size: float = rng.randf_range(size_range.x, size_range.y)
+		var s: float = _compute_scale_for_target(chosen_path, target_size, measure_by_width)
+		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+		var embed: float = target_size * embed_ratio
 
 		root.transform = Transform3D(basis, surface_pos - dir * embed)
 		parent.add_child(root)
@@ -245,8 +306,9 @@ func _spawn_multimesh_group(
 	total_count: int,
 	asset_paths: Array[String],
 	rng: RandomNumberGenerator,
-	scale_range: Vector2,
-	embed: float,
+	size_range: Vector2,
+	measure_by_width: bool,
+	embed_ratio: float,
 	wind_strength: float,
 	autumn_mix: float,
 	use_scissor: bool,
@@ -283,12 +345,15 @@ func _spawn_multimesh_group(
 		if avoid_trails and hollow_sphere.get_trail_mask_at(dir) > 0.42:
 			continue
 
-		var surface_pos: Vector3 = hollow_sphere.get_surface_point_at(dir)
-		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU))
-		var s: float = rng.randf_range(scale_range.x, scale_range.y)
-		basis = basis.scaled(Vector3(s, s, s))
-
 		var idx: int = rng.randi_range(0, asset_paths.size() - 1)
+		var chosen_path: String = asset_paths[idx]
+		var target_size: float = rng.randf_range(size_range.x, size_range.y)
+		var s: float = _compute_scale_for_target(chosen_path, target_size, measure_by_width)
+		var embed: float = target_size * embed_ratio
+
+		var surface_pos: Vector3 = hollow_sphere.get_surface_point_at(dir)
+		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+
 		var bucket: Array[Transform3D] = transforms_per_path[idx] as Array[Transform3D]
 		bucket.append(Transform3D(basis, surface_pos - dir * embed))
 		placed += 1

@@ -122,7 +122,7 @@ func _spawn_one_target() -> void:
 		target.points = 100
 
 	target.spin_speed = _rng.randf_range(1.1, 2.2) * (1.0 if _rng.randf() < 0.5 else -1.0)
-	target.transform = Transform3D(basis, surface_pos + up * (2.8 if target.is_moving else 2.1))
+	target.transform = Transform3D(basis, surface_pos + up * (2.95 if target.is_moving else 1.95))
 	target.target_destroyed.connect(_on_target_destroyed)
 	add_child(target)
 

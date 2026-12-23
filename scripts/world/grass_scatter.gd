@@ -2,9 +2,9 @@ class_name GrassScatter
 extends MultiMeshInstance3D
 
 @export var hollow_sphere_path: NodePath
-@export var grass_count: int = 44000
-@export var blade_height: float = 1.05
-@export var blade_width: float = 0.26
+@export var grass_count: int = 55000
+@export var blade_height: float = 0.34
+@export var blade_width: float = 0.15
 @export var scatter_seed: int = 101
 
 
@@ -50,7 +50,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		if hollow_sphere.get_trail_mask_at(dir) > 0.46:
 			continue
 
-		var pos: Vector3 = hollow_sphere.get_surface_point_at(dir) - dir * 0.08
+		var pos: Vector3 = hollow_sphere.get_surface_point_at(dir) - dir * 0.03
 		var up: Vector3 = -dir
 
 		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
@@ -59,7 +59,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		var basis: Basis = Basis(right, up, forward)
 
 		basis = basis.rotated(up, rng.randf_range(0.0, TAU))
-		var scale_factor: float = rng.randf_range(0.82, 1.62)
+		var scale_factor: float = rng.randf_range(0.80, 1.35)
 		basis = basis.scaled(Vector3(scale_factor, scale_factor, scale_factor))
 
 		mm.set_instance_transform(placed, Transform3D(basis, pos))
