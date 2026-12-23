@@ -4,6 +4,7 @@ extends CharacterBody3D
 signal landed(impact_speed: float)
 signal jumped
 signal stepped
+signal aim_toggled(is_aiming: bool)
 
 @export var hollow_sphere_path: NodePath
 @export var walk_speed: float = 9.5
@@ -18,6 +19,9 @@ signal stepped
 @export var gravity: float = 22.0
 @export var jump_velocity: float = 11.2
 @export var mouse_sensitivity: float = 0.0028
+@export var ads_fov: float = 54.0
+@export var ads_sensitivity_scale: float = 0.55
+@export var ads_walk_speed_scale: float = 0.72
 @export var align_speed: float = 18.0
 @export var coyote_time: float = 0.14
 @export var jump_buffer_time: float = 0.14
@@ -33,6 +37,9 @@ var horizontal_speed_ratio: float = 0.0
 var vertical_velocity_local: float = 0.0
 var is_grounded: bool = false
 var is_crouching: bool = false
+var is_aiming: bool = false
+var ads_blend: float = 0.0
+var custom_ads_fov: float = 54.0
 var walk_cycle_phase: float = 0.0
 var last_mouse_delta: Vector2 = Vector2.ZERO
 
@@ -89,9 +96,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		last_mouse_delta += mm.relative
-		rotate_object_local(Vector3.UP, -mm.relative.x * mouse_sensitivity)
+		var sens: float = mouse_sensitivity * lerpf(1.0, ads_sensitivity_scale, ads_blend)
+		rotate_object_local(Vector3.UP, -mm.relative.x * sens)
 		_pitch = clampf(
-			_pitch - mm.relative.y * mouse_sensitivity,
+			_pitch - mm.relative.y * sens,
 			deg_to_rad(-85.0),
 			deg_to_rad(85.0)
 		)
@@ -147,7 +155,16 @@ func _physics_process(delta: float) -> void:
 	var eye_y: float = lerpf(_camera_pivot.position.y if _camera_pivot != null else target_eye, target_eye, clampf(delta * 11.0, 0.0, 1.0))
 	_apply_height(_current_height, eye_y)
 
-	var speed: float = crouch_speed if is_crouching else (sprint_speed if Input.is_action_pressed("sprint") else walk_speed)
+	var want_aim: bool = Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if want_aim != is_aiming:
+		is_aiming = want_aim
+		aim_toggled.emit(is_aiming)
+	ads_blend = lerpf(ads_blend, 1.0 if is_aiming else 0.0, clampf(delta * 13.0, 0.0, 1.0))
+
+	var sprinting: bool = (not is_crouching) and (not is_aiming) and Input.is_action_pressed("sprint")
+	var speed: float = crouch_speed if is_crouching else (sprint_speed if sprinting else walk_speed)
+	if is_aiming:
+		speed *= ads_walk_speed_scale
 	var accel: float = ground_accel if is_on_floor() else air_accel
 	horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
 
@@ -184,7 +201,7 @@ func _physics_process(delta: float) -> void:
 			stepped.emit()
 			if is_crouching:
 				_step_timer = 0.56
-			elif Input.is_action_pressed("sprint"):
+			elif sprinting:
 				_step_timer = 0.28
 			else:
 				_step_timer = 0.42
@@ -192,8 +209,9 @@ func _physics_process(delta: float) -> void:
 		_step_timer = minf(_step_timer, 0.14)
 
 	if _camera != null:
-		var target_fov: float = 87.0 if (not is_crouching and Input.is_action_pressed("sprint") and horizontal_speed_ratio > 0.8) else 80.0
-		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
+		var hip_fov: float = 87.0 if (sprinting and horizontal_speed_ratio > 0.8) else 80.0
+		var target_fov: float = lerpf(hip_fov, custom_ads_fov, ads_blend)
+		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 12.0, 0.0, 1.0))
 
 
 func consume_mouse_delta() -> Vector2:

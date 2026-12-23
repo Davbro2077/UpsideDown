@@ -11,6 +11,10 @@ const BLASTER_PATHS: Array[String] = [
 	"res://assets/models/weapons/kenney_blaster/blaster-e.glb",
 	"res://assets/models/weapons/kenney_blaster/blaster-f.glb",
 ]
+const SCOPE_SMALL_PATH: String = "res://assets/models/weapons/kenney_blaster/scope-small.glb"
+const SCOPE_LARGE_PATH: String = "res://assets/models/weapons/kenney_blaster/scope-large-a.glb"
+const RAIL_YS: Array[float] = [0.184, 0.153, 0.1134, 0.171, 0.100, 0.133]
+const SCOPE_ZS: Array[float] = [0.04, 0.02, 0.02, 0.02, 0.04, 0.04]
 
 @export var player_path: NodePath
 @export var arms_assets_dir: String = "res://assets/models/arms"
@@ -43,6 +47,7 @@ var _land_vel: float = 0.0
 var _flash_timer: float = 0.0
 var _trigger_pull: float = 0.0
 var _trigger_finger: Node3D = null
+var _optic_offset: Vector3 = Vector3(0.0, 0.24, 0.04)
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -140,9 +145,14 @@ func _process(delta: float) -> void:
 		_trigger_finger.rotation.x = _trigger_pull * 0.45
 		_trigger_finger.position.z = -0.025 + _trigger_pull * 0.018
 
+	var ads_blend: float = _player.ads_blend if _player != null else 0.0
+	var motion_scale: float = lerpf(1.0, 0.12, ads_blend)
+	var ads_pos: Vector3 = Vector3(-_optic_offset.x, -_optic_offset.y, -0.34)
+	var target_base: Vector3 = base_position.lerp(ads_pos, ads_blend)
+
 	if _weapon_rig != null:
-		_weapon_rig.position = base_position + idle_pos + bob_pos + _sway_pos + _recoil_pos + Vector3(0.0, air_offset_y + _land_dip - _equip_offset, 0.0)
-		_weapon_rig.rotation = idle_rot + bob_rot + _sway_rot + _recoil_rot + Vector3(-_equip_offset * 1.4, 0.0, 0.0)
+		_weapon_rig.position = target_base + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
+		_weapon_rig.rotation = (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4, 0.0, 0.0)
 
 	# Muzzle flash timer
 	if _flash_timer > 0.0:
@@ -170,17 +180,29 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 	var packed: PackedScene = load(path) as PackedScene
 	if packed != null:
 		var blaster_node: Node = packed.instantiate()
+		if clamped_idx == 4 and blaster_node is Node3D:
+			(blaster_node as Node3D).position = Vector3(0.045, 0.0, -0.55)
+		if clamped_idx >= 4:
+			var builtin_scope: Node = blaster_node.find_child("scope", true, false)
+			if builtin_scope is Node3D:
+				(builtin_scope as Node3D).visible = false
 		_weapon_anchor.add_child(blaster_node)
-		_disable_shadows_recursive(blaster_node)
+
+	var is_large_optic: bool = clamped_idx >= 4
+	_optic_offset = _build_holo_sight(_weapon_anchor, RAIL_YS[clamped_idx], SCOPE_ZS[clamped_idx], is_large_optic)
+	_disable_shadows_recursive(_weapon_anchor)
+
+	if _player != null:
+		_player.custom_ads_fov = 44.0 if is_large_optic else 55.0
 
 	if _muzzle_point != null:
 		var muzzle_offsets: Array[Vector3] = [
 			Vector3(0.0, 0.055, -0.47), # blaster-d
 			Vector3(0.0, 0.055, -0.39), # blaster-a
 			Vector3(0.0, 0.045, -0.28), # blaster-b
-			Vector3(0.0, 0.055, -0.42), # blaster-c
-			Vector3(0.0, 0.055, -0.52), # blaster-e
-			Vector3(0.0, 0.055, -0.50), # blaster-f
+			Vector3(0.0, 0.055, -0.27), # blaster-c
+			Vector3(0.0, 0.050, -0.56), # blaster-e
+			Vector3(0.0, 0.055, -0.66), # blaster-f
 		]
 		_muzzle_point.position = muzzle_offsets[clamped_idx]
 
@@ -195,17 +217,20 @@ func get_current_blaster_index() -> int:
 
 
 func trigger_fire() -> void:
-	_recoil_pos += Vector3(0.0, 0.024, 0.095)
-	_recoil_rot += Vector3(0.13, 0.0, _rng.randf_range(-0.03, 0.03))
+	var ads_blend: float = _player.ads_blend if _player != null else 0.0
+	var recoil_scale: float = lerpf(1.0, 0.42, ads_blend)
+	var flash_scale: float = lerpf(1.0, 0.65, ads_blend)
+	_recoil_pos += Vector3(0.0, 0.024, 0.095) * recoil_scale
+	_recoil_rot += Vector3(0.13, 0.0, _rng.randf_range(-0.03, 0.03)) * recoil_scale
 	_trigger_pull = 1.0
 	_flash_timer = 0.05
 	if _muzzle_flash != null:
 		_muzzle_flash.visible = true
-		var s: float = _rng.randf_range(0.85, 1.35)
+		var s: float = _rng.randf_range(0.85, 1.35) * flash_scale
 		_muzzle_flash.scale = Vector3(s, s, s)
 		_muzzle_flash.rotation.z = _rng.randf_range(0.0, TAU)
 	if _muzzle_light != null:
-		_muzzle_light.light_energy = 3.2
+		_muzzle_light.light_energy = 3.2 * flash_scale
 
 
 func get_muzzle_global_position() -> Vector3:
@@ -422,6 +447,99 @@ func _orient_mesh_between(node: Node3D, start_pos: Vector3, end_pos: Vector3) ->
 	var forward: Vector3 = ref_axis.cross(up).normalized()
 	var right: Vector3 = up.cross(forward).normalized()
 	node.transform = Transform3D(Basis(right, up, forward), (start_pos + end_pos) * 0.5)
+
+
+func _build_holo_sight(parent: Node3D, rail_y: float, scope_z: float, is_large: bool) -> Vector3:
+	var sight_root: Node3D = Node3D.new()
+	sight_root.name = "HoloSight"
+	sight_root.position = Vector3(0.0, rail_y, scope_z)
+	parent.add_child(sight_root)
+
+	# Flattened Kenney scope mesh serves as a low-profile rail mount base.
+	var scope_path: String = SCOPE_LARGE_PATH if is_large else SCOPE_SMALL_PATH
+	var scope_packed: PackedScene = load(scope_path) as PackedScene
+	if scope_packed != null:
+		var scope_base: Node = scope_packed.instantiate()
+		if scope_base is Node3D:
+			var sb: Node3D = scope_base as Node3D
+			sb.scale = Vector3(0.75, 0.35, 0.75)
+			sb.position = Vector3(-0.004, -0.004, 0.0)
+		sight_root.add_child(scope_base)
+
+	var frame_mat: StandardMaterial3D = StandardMaterial3D.new()
+	frame_mat.albedo_color = Color(0.14, 0.16, 0.19)
+	frame_mat.roughness = 0.45
+	frame_mat.metallic = 0.35
+
+	var frame_w: float = 0.068 if is_large else 0.056
+	var frame_h: float = 0.068 if is_large else 0.058
+	var frame_d: float = 0.018
+	var t: float = 0.007
+	var base_y: float = 0.035
+	var center_y: float = base_y + frame_h * 0.5
+
+	# Open U-shaped housing with thin top hood so view remains completely clear.
+	var bars: Array[Dictionary] = [
+		{"pos": Vector3(0.0, base_y, 0.0), "size": Vector3(frame_w, t, frame_d)},
+		{"pos": Vector3(-frame_w * 0.5 + t * 0.5, center_y, 0.0), "size": Vector3(t, frame_h, frame_d)},
+		{"pos": Vector3(frame_w * 0.5 - t * 0.5, center_y, 0.0), "size": Vector3(t, frame_h, frame_d)},
+		{"pos": Vector3(0.0, base_y + frame_h - t * 0.35, 0.0), "size": Vector3(frame_w, t * 0.65, frame_d * 0.85)},
+	]
+	for bar_def: Dictionary in bars:
+		var box: BoxMesh = BoxMesh.new()
+		box.size = bar_def["size"] as Vector3
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.mesh = box
+		mi.material_override = frame_mat
+		mi.position = bar_def["pos"] as Vector3
+		sight_root.add_child(mi)
+
+	# Semi-transparent tinted holographic glass lens.
+	var lens_mesh: QuadMesh = QuadMesh.new()
+	lens_mesh.size = Vector2(frame_w - t * 1.4, frame_h - t * 1.3)
+	var lens_mat: StandardMaterial3D = StandardMaterial3D.new()
+	lens_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lens_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lens_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	lens_mat.albedo_color = Color(0.28, 0.94, 0.82, 0.14) if is_large else Color(0.28, 0.82, 0.98, 0.12)
+	var lens: MeshInstance3D = MeshInstance3D.new()
+	lens.mesh = lens_mesh
+	lens.material_override = lens_mat
+	lens.position = Vector3(0.0, center_y, 0.0)
+	sight_root.add_child(lens)
+
+	# Glowing central reticle dot.
+	var dot_mesh: SphereMesh = SphereMesh.new()
+	dot_mesh.radius = 0.0022 if is_large else 0.0026
+	dot_mesh.height = dot_mesh.radius * 2.0
+	dot_mesh.radial_segments = 8
+	dot_mesh.rings = 4
+	var dot_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dot_mat.albedo_color = Color(0.22, 1.0, 0.86) if is_large else Color(1.0, 0.30, 0.22)
+	var dot: MeshInstance3D = MeshInstance3D.new()
+	dot.mesh = dot_mesh
+	dot.material_override = dot_mat
+	dot.position = Vector3(0.0, center_y, 0.001)
+	sight_root.add_child(dot)
+
+	if is_large:
+		# Subtle tactical side wings and bottom tick for precision blasters.
+		var tick_defs: Array[Dictionary] = [
+			{"pos": Vector3(-0.011, center_y, 0.001), "size": Vector3(0.008, 0.0016, 0.001)},
+			{"pos": Vector3(0.011, center_y, 0.001), "size": Vector3(0.008, 0.0016, 0.001)},
+			{"pos": Vector3(0.0, center_y - 0.010, 0.001), "size": Vector3(0.0016, 0.007, 0.001)},
+		]
+		for td: Dictionary in tick_defs:
+			var tmesh: BoxMesh = BoxMesh.new()
+			tmesh.size = td["size"] as Vector3
+			var tmi: MeshInstance3D = MeshInstance3D.new()
+			tmi.mesh = tmesh
+			tmi.material_override = dot_mat
+			tmi.position = td["pos"] as Vector3
+			sight_root.add_child(tmi)
+
+	return Vector3(0.0, rail_y + center_y, scope_z)
 
 
 func _disable_shadows_recursive(node: Node) -> void:

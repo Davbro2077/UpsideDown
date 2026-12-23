@@ -13,6 +13,7 @@ var _sfx_hit: AudioStreamWAV = null
 var _sfx_destroy: AudioStreamWAV = null
 var _sfx_jump: AudioStreamWAV = null
 var _sfx_step: AudioStreamWAV = null
+var _sfx_aim: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -28,6 +29,7 @@ func _ready() -> void:
 	_sfx_destroy = _build_destroy_wav()
 	_sfx_jump = _build_jump_wav()
 	_sfx_step = _build_step_wav()
+	_sfx_aim = _build_aim_wav()
 
 
 func play_shoot() -> void:
@@ -52,6 +54,11 @@ func play_step() -> void:
 
 func play_land() -> void:
 	_play(_sfx_step, -8.5, _rng.randf_range(0.66, 0.78))
+
+
+func play_aim(entering: bool) -> void:
+	var pitch: float = _rng.randf_range(1.12, 1.24) if entering else _rng.randf_range(0.78, 0.88)
+	_play(_sfx_aim, -12.0, pitch)
 
 
 func _play(stream: AudioStreamWAV, volume_db: float, pitch_scale: float) -> void:
@@ -167,4 +174,20 @@ func _build_step_wav() -> AudioStreamWAV:
 		# Simple low-pass smoothing for a soft grass footstep rustle.
 		prev = lerpf(prev, raw, 0.22)
 		samples[i] = clampf(prev * 1.45 * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_aim_wav() -> AudioStreamWAV:
+	var duration: float = 0.045
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 2.4) * clampf(t * 18.0, 0.0, 1.0)
+		var tick: float = sin(TAU * 1650.0 * secs) * 0.35 * pow(maxf(1.0 - t * 3.5, 0.0), 2.0)
+		var click: float = _rng.randf_range(-1.0, 1.0) * 0.45 * pow(maxf(1.0 - t * 8.0, 0.0), 2.0)
+		samples[i] = clampf((tick + click) * env, -1.0, 1.0)
 	return _make_wav(samples)

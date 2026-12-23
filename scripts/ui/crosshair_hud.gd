@@ -7,6 +7,8 @@ extends CanvasLayer
 @export var line_thickness: float = 2.0
 
 var _current_gap: float = 5.0
+var _target_gap: float = 5.0
+var _ads_blend: float = 0.0
 var _hitmarker_timer: float = 0.0
 var _crosshair_root: Control = null
 var _dot: ColorRect = null
@@ -21,30 +23,35 @@ var _fps_label: Label = null
 
 func _ready() -> void:
 	_current_gap = base_gap
+	_target_gap = base_gap
 	_build_ui()
 
 
 func _process(delta: float) -> void:
-	_current_gap = lerpf(_current_gap, base_gap, clampf(delta * 14.0, 0.0, 1.0))
+	_current_gap = lerpf(_current_gap, _target_gap, clampf(delta * 14.0, 0.0, 1.0))
 	_update_crosshair_rects()
 
 	if _hitmarker_timer > 0.0:
 		_hitmarker_timer = maxf(_hitmarker_timer - delta, 0.0)
-		var col: Color = Color(1.0, 0.35, 0.2, 1.0) if _hitmarker_timer > 0.0 else Color(1.0, 1.0, 1.0, 0.9)
-		_set_crosshair_color(col)
+	_apply_crosshair_visuals()
 
 	if _fps_label != null:
 		_fps_label.text = "FPS: %d" % Engine.get_frames_per_second()
 
 
+func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
+	_ads_blend = clampf(ads_blend, 0.0, 1.0)
+	_target_gap = base_gap + maxf(spread_deg, 0.0) * 3.8
+
+
 func pulse_recoil() -> void:
-	_current_gap = minf(_current_gap + recoil_gap_boost, base_gap + recoil_gap_boost * 2.2)
+	_current_gap = minf(_current_gap + recoil_gap_boost * lerpf(1.0, 0.25, _ads_blend), base_gap + recoil_gap_boost * 2.8)
 	_update_crosshair_rects()
 
 
 func flash_hitmarker() -> void:
 	_hitmarker_timer = 0.12
-	_set_crosshair_color(Color(1.0, 0.35, 0.2, 1.0))
+	_apply_crosshair_visuals()
 
 
 func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
@@ -77,7 +84,7 @@ func _build_ui() -> void:
 	_update_crosshair_rects()
 
 	var hint: Label = Label.new()
-	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | C/Ctrl — присесть | ЛКМ — огонь | 1–6 — бластер | R — новый раунд | Esc — курсор"
+	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | C/Ctrl — присесть | ЛКМ — огонь | ПКМ — прицел | 1–6 — бластер | R — новый раунд | Esc — курсор"
 	hint.position = Vector2(18.0, 14.0)
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
@@ -145,14 +152,19 @@ func _build_ui() -> void:
 	add_child(_fps_label)
 
 
-func _set_crosshair_color(col: Color) -> void:
+func _apply_crosshair_visuals() -> void:
+	var is_hit: bool = _hitmarker_timer > 0.0
+	var line_alpha: float = 0.95 if is_hit else lerpf(0.9, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
+	var dot_alpha: float = 0.95 if is_hit else lerpf(0.92, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
+	var base_rgb: Color = Color(1.0, 0.35, 0.2) if is_hit else Color(1.0, 1.0, 1.0)
+	var line_col: Color = Color(base_rgb.r, base_rgb.g, base_rgb.b, line_alpha)
 	if _dot != null:
-		_dot.color = col
+		_dot.color = Color(base_rgb.r, base_rgb.g, base_rgb.b, dot_alpha)
 	if _line_top != null:
-		_line_top.color = col
-		_line_bottom.color = col
-		_line_left.color = col
-		_line_right.color = col
+		_line_top.color = line_col
+		_line_bottom.color = line_col
+		_line_left.color = line_col
+		_line_right.color = line_col
 
 
 func _make_rect(rect_size: Vector2) -> ColorRect:

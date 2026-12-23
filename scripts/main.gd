@@ -20,6 +20,7 @@ func _ready() -> void:
 		_player.jumped.connect(_sfx.play_jump)
 		_player.stepped.connect(_sfx.play_step)
 		_player.landed.connect(func(_impact: float) -> void: _sfx.play_land())
+		_player.aim_toggled.connect(_sfx.play_aim)
 
 	if _weapon_shooter != null and _sfx != null:
 		_weapon_shooter.fired.connect(_sfx.play_shoot)

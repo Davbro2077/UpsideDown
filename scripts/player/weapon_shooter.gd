@@ -11,15 +11,23 @@ signal hit_target
 @export var fire_interval: float = 0.16
 @export var max_range: float = 180.0
 @export var damage: float = 25.0
+@export var hip_base_spread_deg: float = 1.4
+@export var hip_move_spread_deg: float = 1.6
+@export var ads_spread_deg: float = 0.06
+@export var spread_bloom_per_shot_deg: float = 0.45
+@export var max_bloom_deg: float = 2.6
 
 var _player: PlayerController = null
 var _camera: Camera3D = null
 var _viewmodel: FPSViewmodel = null
 var _crosshair_hud: CrosshairHUD = null
 var _cooldown: float = 0.0
+var _bloom_deg: float = 0.0
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	_rng.randomize()
 	_player = get_node_or_null(player_path) as PlayerController
 	_camera = get_node_or_null(camera_path) as Camera3D
 	_viewmodel = get_node_or_null(viewmodel_path) as FPSViewmodel
@@ -28,14 +36,28 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
+	_bloom_deg = maxf(_bloom_deg - delta * 6.5, 0.0)
+
+	var ads_blend: float = _player.ads_blend if _player != null else 0.0
+	var current_spread_deg: float = _compute_spread_deg(ads_blend)
+	if _crosshair_hud != null:
+		_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
+
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
-		_fire()
+		_fire(current_spread_deg, ads_blend)
 		_cooldown = fire_interval
 
 
-func _fire() -> void:
+func _compute_spread_deg(ads_blend: float) -> float:
+	var move_ratio: float = clampf(_player.horizontal_speed_ratio, 0.0, 1.5) if _player != null else 0.0
+	var hip_spread: float = hip_base_spread_deg + move_ratio * hip_move_spread_deg + _bloom_deg
+	var ads_spread: float = ads_spread_deg + _bloom_deg * 0.22
+	return lerpf(hip_spread, ads_spread, ads_blend)
+
+
+func _fire(spread_deg: float, ads_blend: float) -> void:
 	if _camera == null:
 		return
 
@@ -45,8 +67,18 @@ func _fire() -> void:
 		_crosshair_hud.pulse_recoil()
 	fired.emit()
 
+	_bloom_deg = minf(_bloom_deg + spread_bloom_per_shot_deg * lerpf(1.0, 0.35, ads_blend), max_bloom_deg)
+
 	var origin: Vector3 = _camera.global_position
-	var forward: Vector3 = -_camera.global_transform.basis.z.normalized()
+	var cam_basis: Basis = _camera.global_transform.basis
+	var forward: Vector3 = -cam_basis.z.normalized()
+	if spread_deg > 0.001:
+		var spread_rad: float = deg_to_rad(spread_deg)
+		var angle: float = _rng.randf_range(0.0, TAU)
+		var radius: float = sqrt(_rng.randf()) * tan(spread_rad)
+		var right: Vector3 = cam_basis.x.normalized()
+		var up: Vector3 = cam_basis.y.normalized()
+		forward = (forward + right * (cos(angle) * radius) + up * (sin(angle) * radius)).normalized()
 	var end_pos: Vector3 = origin + forward * max_range
 
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
