@@ -11,6 +11,7 @@ signal target_destroyed(points: int, target_node: SphereTarget)
 
 var _hp: float = 50.0
 var _visual_pivot: Node3D = null
+var _col_shape: CollisionShape3D = null
 var _time: float = 0.0
 var _base_visual_y: float = 0.0
 var _destroyed: bool = false
@@ -18,6 +19,8 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	collision_layer = 8
+	collision_mask = 0
 	_rng.randomize()
 	_hp = max_hp
 	_time = _rng.randf_range(0.0, TAU)
@@ -49,11 +52,13 @@ func _ready() -> void:
 		fallback.material_override = fallback_mat
 		_visual_pivot.add_child(fallback)
 
-	var col_shape: CollisionShape3D = CollisionShape3D.new()
-	var sph: SphereShape3D = SphereShape3D.new()
-	sph.radius = 0.9 if is_small else 1.2
-	col_shape.shape = sph
-	add_child(col_shape)
+	_col_shape = CollisionShape3D.new()
+	var cyl: CylinderShape3D = CylinderShape3D.new()
+	cyl.radius = 0.82 if is_small else 1.12
+	cyl.height = 0.55 if is_small else 0.65
+	_col_shape.shape = cyl
+	_col_shape.rotation.z = PI * 0.5
+	add_child(_col_shape)
 
 	# Glowing vertical tether visually anchoring the target to the inner sphere wall.
 	var pole_mesh: CylinderMesh = CylinderMesh.new()
@@ -77,9 +82,13 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	var bob_y: float = _base_visual_y + sin(_time * 2.4) * bob_amp
 	if _visual_pivot != null:
 		_visual_pivot.rotation.y += spin_speed * delta
-		_visual_pivot.position.y = _base_visual_y + sin(_time * 2.4) * bob_amp
+		_visual_pivot.position.y = bob_y
+	if _col_shape != null and _visual_pivot != null:
+		_col_shape.rotation.y = _visual_pivot.rotation.y
+		_col_shape.position.y = bob_y
 
 
 func on_hit(damage: float, _hit_pos: Vector3, _hit_normal: Vector3) -> void:

@@ -28,7 +28,7 @@
 ## 4. Система травы и декора
 - **Трава:** `MultiMeshInstance3D` (`grass_count = 16000`), распределение по спирали Фибоначчи со случайным угловым джиттером. Каждый пучок состоит из 3 скрещённых треугольных травинок с градиентом цвета в `COLOR.r` (`0.0` у корня, `1.0` на кончике).
 - **Шейдер ветра:** `shaders/grass_wind.gdshader` (`render_mode cull_disabled;`), смещение вершин по `TIME` и `NODE_POSITION_WORLD`, масштабированное на `COLOR.r`.
-- **Декор:** `PropScatter` размещает деревья и камни из `res://assets/models/nature/*.glb` (с fallback на процедурные low-poly меши при отсутствии файлов), избегая зоны спавна `(0, -1, 0)` радиусом 8 м.
+- **Декор:** `PropScatter` размещает деревья (`CommonTree`, `Pine`, `TwistedTree`, `DeadTree`), валуны, тропинки, кусты, папоротники, цветы, клевер и грибы из `res://assets/models/stylized_nature/*.gltf` с шейдером ветра `foliage_wind.gdshader` и точными хитбоксами (`bark_trimesh` для стволов, `convex` для камней).
 
 ## 5. Структура проекта
 ```text
@@ -41,7 +41,7 @@ UpsideDown/
 ├── tasks.md
 ├── assets/
 │   └── models/
-│       ├── nature/               # Kenney Nature Kit (.glb)
+│       ├── stylized_nature/      # Quaternius Stylized Nature MegaKit (.gltf/.bin/.png)
 │       ├── weapons/
 │       │   └── kenney_blaster/   # Kenney Blaster Kit (.glb)
 │       └── arms/                 # PSX First Person Arms (для Шага 3)

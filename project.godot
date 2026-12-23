@@ -166,3 +166,9 @@ shoot={
 "script": null
 )]
 }
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+lights_and_shadows/positional_shadow/atlas_size=4096
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=3

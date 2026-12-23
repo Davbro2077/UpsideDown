@@ -16,7 +16,7 @@
 5. **FPS Viewmodel и стрельба:** видимые руки с оружием, процедурные анимации (idle, bobbing, sway), стрельба и мишени на внутренней поверхности сферы.
 
 ## 4. Ассеты (CC0)
-- **Природа:** Kenney Nature Kit (`https://kenney.nl/assets/nature-kit`) — `assets/models/nature/`.
+- **Природа:** Quaternius Stylized Nature MegaKit (`https://quaternius.itch.io/stylized-nature-megakit`) — `assets/models/stylized_nature/`.
 - **Оружие:** Kenney Blaster Kit (`https://kenney.nl/assets/blaster-kit`) — `assets/models/weapons/kenney_blaster/`.
 - **Дополнительное оружие:** Quaternius Ultimate Guns Pack (`https://quaternius.com/packs/ultimategun.html`).
 - **Руки от 1-го лица:** PSX First Person Arms by Drillimpact (`https://drillimpact.itch.io/psx-first-person-arms-free`).

@@ -36,6 +36,8 @@ var _step_timer: float = 0.25
 
 
 func _ready() -> void:
+	collision_layer = 4
+	collision_mask = 11
 	floor_max_angle = deg_to_rad(50.0)
 	floor_snap_length = 0.35
 	floor_stop_on_slope = true

@@ -50,6 +50,7 @@ func _fire() -> void:
 	var end_pos: Vector3 = origin + forward * max_range
 
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
+	query.collision_mask = 1 | 2 | 8
 	if _player != null:
 		query.exclude = [_player.get_rid()]
 

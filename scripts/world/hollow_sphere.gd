@@ -56,6 +56,10 @@ func rebuild() -> void:
 
 	if _collision_shape != null:
 		_collision_shape.shape = mesh.create_trimesh_shape()
+		var collider_body: StaticBody3D = _collision_shape.get_parent() as StaticBody3D
+		if collider_body != null:
+			collider_body.collision_layer = 1
+			collider_body.collision_mask = 0
 
 
 func _generate_icosphere_mesh() -> ArrayMesh:
