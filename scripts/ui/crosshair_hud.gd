@@ -7,11 +7,15 @@ extends CanvasLayer
 @export var line_thickness: float = 2.0
 
 var _current_gap: float = 5.0
+var _hitmarker_timer: float = 0.0
 var _crosshair_root: Control = null
+var _dot: ColorRect = null
 var _line_top: ColorRect = null
 var _line_bottom: ColorRect = null
 var _line_left: ColorRect = null
 var _line_right: ColorRect = null
+var _score_label: Label = null
+var _weapon_label: Label = null
 
 
 func _ready() -> void:
@@ -23,10 +27,30 @@ func _process(delta: float) -> void:
 	_current_gap = lerpf(_current_gap, base_gap, clampf(delta * 14.0, 0.0, 1.0))
 	_update_crosshair_rects()
 
+	if _hitmarker_timer > 0.0:
+		_hitmarker_timer = maxf(_hitmarker_timer - delta, 0.0)
+		var col: Color = Color(1.0, 0.35, 0.2, 1.0) if _hitmarker_timer > 0.0 else Color(1.0, 1.0, 1.0, 0.9)
+		_set_crosshair_color(col)
+
 
 func pulse_recoil() -> void:
 	_current_gap = minf(_current_gap + recoil_gap_boost, base_gap + recoil_gap_boost * 2.2)
 	_update_crosshair_rects()
+
+
+func flash_hitmarker() -> void:
+	_hitmarker_timer = 0.12
+	_set_crosshair_color(Color(1.0, 0.35, 0.2, 1.0))
+
+
+func set_score(score: int, destroyed_count: int) -> void:
+	if _score_label != null:
+		_score_label.text = "Счёт: %d  |  Мишеней: %d" % [score, destroyed_count]
+
+
+func set_weapon_index(index: int, total: int) -> void:
+	if _weapon_label != null:
+		_weapon_label.text = "Бластер: %d / %d" % [index + 1, total]
 
 
 func _build_ui() -> void:
@@ -35,12 +59,12 @@ func _build_ui() -> void:
 	_crosshair_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_crosshair_root)
 
-	var dot: ColorRect = ColorRect.new()
-	dot.color = Color(1.0, 1.0, 1.0, 0.92)
-	dot.size = Vector2(2.0, 2.0)
-	dot.position = Vector2(-1.0, -1.0)
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_crosshair_root.add_child(dot)
+	_dot = ColorRect.new()
+	_dot.color = Color(1.0, 1.0, 1.0, 0.92)
+	_dot.size = Vector2(2.0, 2.0)
+	_dot.position = Vector2(-1.0, -1.0)
+	_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_root.add_child(_dot)
 
 	_line_top = _make_rect(Vector2(line_thickness, line_length))
 	_line_bottom = _make_rect(Vector2(line_thickness, line_length))
@@ -58,6 +82,54 @@ func _build_ui() -> void:
 	hint.add_theme_constant_override("shadow_offset_y", 1)
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(hint)
+
+	_score_label = Label.new()
+	_score_label.text = "Счёт: 0  |  Мишеней: 0"
+	_score_label.anchor_left = 1.0
+	_score_label.anchor_right = 1.0
+	_score_label.anchor_top = 0.0
+	_score_label.anchor_bottom = 0.0
+	_score_label.offset_left = -290.0
+	_score_label.offset_right = -18.0
+	_score_label.offset_top = 14.0
+	_score_label.offset_bottom = 42.0
+	_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_score_label.add_theme_font_size_override("font_size", 18)
+	_score_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.82, 0.95))
+	_score_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	_score_label.add_theme_constant_override("shadow_offset_x", 1)
+	_score_label.add_theme_constant_override("shadow_offset_y", 1)
+	_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_score_label)
+
+	_weapon_label = Label.new()
+	_weapon_label.text = "Бластер: 1 / 6"
+	_weapon_label.anchor_left = 1.0
+	_weapon_label.anchor_right = 1.0
+	_weapon_label.anchor_top = 0.0
+	_weapon_label.anchor_bottom = 0.0
+	_weapon_label.offset_left = -290.0
+	_weapon_label.offset_right = -18.0
+	_weapon_label.offset_top = 42.0
+	_weapon_label.offset_bottom = 66.0
+	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_weapon_label.add_theme_font_size_override("font_size", 15)
+	_weapon_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
+	_weapon_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.68))
+	_weapon_label.add_theme_constant_override("shadow_offset_x", 1)
+	_weapon_label.add_theme_constant_override("shadow_offset_y", 1)
+	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_weapon_label)
+
+
+func _set_crosshair_color(col: Color) -> void:
+	if _dot != null:
+		_dot.color = col
+	if _line_top != null:
+		_line_top.color = col
+		_line_bottom.color = col
+		_line_left.color = col
+		_line_right.color = col
 
 
 func _make_rect(rect_size: Vector2) -> ColorRect:

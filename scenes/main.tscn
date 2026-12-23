@@ -4,6 +4,9 @@
 [ext_resource type="Script" uid="uid://cxmgwn8qlfufl" path="res://scripts/world/grass_scatter.gd" id="2_grass"]
 [ext_resource type="Script" uid="uid://dfhqim2r0b2po" path="res://scripts/world/prop_scatter.gd" id="3_props"]
 [ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="4_player"]
+[ext_resource type="Script" path="res://scripts/main.gd" id="5_main"]
+[ext_resource type="Script" path="res://scripts/world/target_spawner.gd" id="6_targets"]
+[ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="7_sfx"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -33,6 +36,7 @@ radial_segments = 24
 rings = 12
 
 [node name="Main" type="Node3D" unique_id=415428563]
+script = ExtResource("5_main")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2130563362]
 environment = SubResource("Environment_main")
@@ -63,3 +67,10 @@ hollow_sphere_path = NodePath("../HollowSphere")
 
 [node name="Player" parent="." instance=ExtResource("4_player")]
 hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="TargetSpawner" type="Node3D" parent="."]
+script = ExtResource("6_targets")
+hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="SFXManager" type="Node" parent="."]
+script = ExtResource("7_sfx")

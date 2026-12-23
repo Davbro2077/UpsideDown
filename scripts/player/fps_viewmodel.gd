@@ -1,6 +1,8 @@
 class_name FPSViewmodel
 extends Node3D
 
+signal blaster_changed(index: int, total: int)
+
 const BLASTER_PATHS: Array[String] = [
 	"res://assets/models/weapons/kenney_blaster/blaster-d.glb",
 	"res://assets/models/weapons/kenney_blaster/blaster-a.glb",
@@ -178,6 +180,12 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 
 	if animate:
 		_equip_offset = 0.24
+
+	blaster_changed.emit(_current_blaster_index, BLASTER_PATHS.size())
+
+
+func get_current_blaster_index() -> int:
+	return _current_blaster_index
 
 
 func trigger_fire() -> void:

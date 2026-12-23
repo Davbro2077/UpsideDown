@@ -2,6 +2,8 @@ class_name PlayerController
 extends CharacterBody3D
 
 signal landed(impact_speed: float)
+signal jumped
+signal stepped
 
 @export var hollow_sphere_path: NodePath
 @export var walk_speed: float = 8.5
@@ -30,6 +32,7 @@ var _sphere_center: Vector3 = Vector3.ZERO
 var _pitch: float = 0.0
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
+var _step_timer: float = 0.25
 
 
 func _ready() -> void:
@@ -127,6 +130,7 @@ func _physics_process(delta: float) -> void:
 		vertical_speed = jump_velocity
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
+		jumped.emit()
 	else:
 		if is_on_floor() and vertical_speed < 0.0:
 			vertical_speed = -0.8
@@ -145,6 +149,14 @@ func _physics_process(delta: float) -> void:
 	horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
 	if is_grounded and not was_grounded and prev_vertical_speed < -2.5:
 		landed.emit(absf(prev_vertical_speed))
+
+	if is_grounded and horizontal_speed_ratio > 0.25:
+		_step_timer -= delta
+		if _step_timer <= 0.0:
+			stepped.emit()
+			_step_timer = 0.28 if Input.is_action_pressed("sprint") else 0.42
+	else:
+		_step_timer = minf(_step_timer, 0.14)
 
 
 func consume_mouse_delta() -> Vector2:

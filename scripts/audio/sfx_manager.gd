@@ -1,0 +1,170 @@
+class_name SFXManager
+extends Node
+
+const MIX_RATE: int = 22050
+const POOL_SIZE: int = 6
+
+var _players: Array[AudioStreamPlayer] = []
+var _next_player_idx: int = 0
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+var _sfx_shoot: AudioStreamWAV = null
+var _sfx_hit: AudioStreamWAV = null
+var _sfx_destroy: AudioStreamWAV = null
+var _sfx_jump: AudioStreamWAV = null
+var _sfx_step: AudioStreamWAV = null
+
+
+func _ready() -> void:
+	_rng.randomize()
+	for i: int in range(POOL_SIZE):
+		var p: AudioStreamPlayer = AudioStreamPlayer.new()
+		p.name = "SFXPlayer_%d" % i
+		add_child(p)
+		_players.append(p)
+
+	_sfx_shoot = _build_shoot_wav()
+	_sfx_hit = _build_hit_wav()
+	_sfx_destroy = _build_destroy_wav()
+	_sfx_jump = _build_jump_wav()
+	_sfx_step = _build_step_wav()
+
+
+func play_shoot() -> void:
+	_play(_sfx_shoot, -7.0, _rng.randf_range(0.93, 1.07))
+
+
+func play_hit() -> void:
+	_play(_sfx_hit, -5.0, _rng.randf_range(0.96, 1.08))
+
+
+func play_target_destroy() -> void:
+	_play(_sfx_destroy, -4.5, _rng.randf_range(0.95, 1.05))
+
+
+func play_jump() -> void:
+	_play(_sfx_jump, -9.0, _rng.randf_range(0.96, 1.05))
+
+
+func play_step() -> void:
+	_play(_sfx_step, -14.0, _rng.randf_range(0.88, 1.14))
+
+
+func play_land() -> void:
+	_play(_sfx_step, -8.5, _rng.randf_range(0.66, 0.78))
+
+
+func _play(stream: AudioStreamWAV, volume_db: float, pitch_scale: float) -> void:
+	if stream == null or _players.is_empty():
+		return
+
+	var chosen: AudioStreamPlayer = null
+	for p: AudioStreamPlayer in _players:
+		if not p.playing:
+			chosen = p
+			break
+	if chosen == null:
+		chosen = _players[_next_player_idx]
+		_next_player_idx = (_next_player_idx + 1) % _players.size()
+
+	chosen.stream = stream
+	chosen.volume_db = volume_db
+	chosen.pitch_scale = pitch_scale
+	chosen.play()
+
+
+func _make_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(samples.size() * 2)
+	for i: int in range(samples.size()):
+		var v: int = clampi(int(samples[i] * 32767.0), -32768, 32767)
+		data.encode_s16(i * 2, v)
+
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = MIX_RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+
+func _build_shoot_wav() -> AudioStreamWAV:
+	var duration: float = 0.13
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(960.0, 170.0, pow(t, 0.55))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.8)
+		var tone: float = sin(phase) * 0.68
+		var click: float = _rng.randf_range(-1.0, 1.0) * 0.45 * pow(maxf(1.0 - t * 6.0, 0.0), 2.0)
+		samples[i] = clampf((tone + click) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_hit_wav() -> AudioStreamWAV:
+	var duration: float = 0.06
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 2.2)
+		var tone: float = sin(TAU * 1380.0 * secs) * 0.72 + sin(TAU * 2070.0 * secs) * 0.25
+		samples[i] = clampf(tone * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_destroy_wav() -> AudioStreamWAV:
+	var duration: float = 0.22
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.45)
+		var chord: float = (sin(TAU * 520.0 * secs) + sin(TAU * 780.0 * secs) * 0.7) * 0.42
+		var pop: float = _rng.randf_range(-1.0, 1.0) * 0.45 * pow(maxf(1.0 - t * 4.5, 0.0), 2.0)
+		samples[i] = clampf((chord + pop) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_jump_wav() -> AudioStreamWAV:
+	var duration: float = 0.11
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(190.0, 440.0, t)
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = sin(t * PI) * (1.0 - t * 0.3)
+		samples[i] = clampf(sin(phase) * 0.6 * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_step_wav() -> AudioStreamWAV:
+	var duration: float = 0.065
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var env: float = sin(t * PI) * pow(1.0 - t, 1.2)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		# Simple low-pass smoothing for a soft grass footstep rustle.
+		prev = lerpf(prev, raw, 0.22)
+		samples[i] = clampf(prev * 1.45 * env, -1.0, 1.0)
+	return _make_wav(samples)

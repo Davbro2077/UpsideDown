@@ -1,6 +1,9 @@
 class_name WeaponShooter
 extends Node3D
 
+signal fired
+signal hit_target
+
 @export var player_path: NodePath
 @export var camera_path: NodePath
 @export var viewmodel_path: NodePath
@@ -40,6 +43,7 @@ func _fire() -> void:
 		_viewmodel.trigger_fire()
 	if _crosshair_hud != null:
 		_crosshair_hud.pulse_recoil()
+	fired.emit()
 
 	var origin: Vector3 = _camera.global_position
 	var forward: Vector3 = -_camera.global_transform.basis.z.normalized()
@@ -68,10 +72,16 @@ func _fire() -> void:
 		if collider != null:
 			if collider.has_method("on_hit"):
 				collider.call("on_hit", damage, hit_pos, hit_normal)
+				hit_target.emit()
+				if _crosshair_hud != null:
+					_crosshair_hud.flash_hitmarker()
 			elif collider is Node:
 				var parent: Node = (collider as Node).get_parent()
 				if parent != null and parent.has_method("on_hit"):
 					parent.call("on_hit", damage, hit_pos, hit_normal)
+					hit_target.emit()
+					if _crosshair_hud != null:
+						_crosshair_hud.flash_hitmarker()
 
 
 func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
