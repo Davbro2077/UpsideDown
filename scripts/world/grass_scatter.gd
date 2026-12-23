@@ -1,0 +1,92 @@
+class_name GrassScatter
+extends MultiMeshInstance3D
+
+@export var hollow_sphere_path: NodePath
+@export var grass_count: int = 16000
+@export var blade_height: float = 0.75
+@export var blade_width: float = 0.14
+@export var scatter_seed: int = 101
+
+
+func _ready() -> void:
+	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
+	if hollow_sphere == null:
+		push_warning("GrassScatter: HollowSphere node not found at path %s" % hollow_sphere_path)
+		return
+
+	_populate(hollow_sphere)
+
+
+func _populate(hollow_sphere: HollowSphere) -> void:
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _build_tuft_mesh()
+	mm.instance_count = grass_count
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = scatter_seed
+
+	var golden_angle: float = PI * (3.0 - sqrt(5.0))
+
+	for i: int in range(grass_count):
+		var y: float = 1.0 - (float(i) / float(maxi(grass_count - 1, 1))) * 2.0
+		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
+		var theta: float = golden_angle * float(i)
+
+		var base_dir: Vector3 = Vector3(cos(theta) * r, y, sin(theta) * r)
+		var jitter: Vector3 = Vector3(
+			rng.randf_range(-0.045, 0.045),
+			rng.randf_range(-0.045, 0.045),
+			rng.randf_range(-0.045, 0.045)
+		)
+		var dir: Vector3 = (base_dir + jitter).normalized()
+
+		var pos: Vector3 = hollow_sphere.get_surface_point_at(dir) - dir * 0.06
+		var up: Vector3 = -dir
+
+		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+		var right: Vector3 = ref_axis.cross(up).normalized()
+		var forward: Vector3 = up.cross(right).normalized()
+		var basis: Basis = Basis(right, up, forward)
+
+		basis = basis.rotated(up, rng.randf_range(0.0, TAU))
+		var scale_factor: float = rng.randf_range(0.75, 1.45)
+		basis = basis.scaled(Vector3(scale_factor, scale_factor, scale_factor))
+
+		mm.set_instance_transform(i, Transform3D(basis, pos))
+
+	multimesh = mm
+
+	var shader: Shader = load("res://shaders/grass_wind.gdshader") as Shader
+	if shader != null:
+		var mat: ShaderMaterial = ShaderMaterial.new()
+		mat.shader = shader
+		material_override = mat
+
+
+func _build_tuft_mesh() -> ArrayMesh:
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var half_w: float = blade_width * 0.5
+	var root_color: Color = Color(0.0, 0.0, 0.0, 1.0)
+	var tip_color: Color = Color(1.0, 1.0, 1.0, 1.0)
+
+	for i: int in range(3):
+		var angle: float = (float(i) / 3.0) * PI
+		var rot: Basis = Basis(Vector3.UP, angle)
+		var tilt: float = 0.08 * (float(i) - 1.0)
+
+		var p0: Vector3 = rot * Vector3(-half_w, 0.0, 0.0)
+		var p1: Vector3 = rot * Vector3(half_w, 0.0, 0.0)
+		var p2: Vector3 = rot * Vector3(tilt, blade_height * (0.9 + 0.1 * float(i % 2)), 0.06)
+
+		st.set_color(root_color)
+		st.add_vertex(p0)
+		st.set_color(root_color)
+		st.add_vertex(p1)
+		st.set_color(tip_color)
+		st.add_vertex(p2)
+
+	st.generate_normals()
+	return st.commit()

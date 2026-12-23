@@ -1,0 +1,70 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/world/hollow_sphere.tscn" id="1_hollow"]
+[ext_resource type="Script" path="res://scripts/world/grass_scatter.gd" id="2_grass"]
+[ext_resource type="Script" path="res://scripts/world/prop_scatter.gd" id="3_props"]
+[ext_resource type="Script" path="res://scripts/debug/orbit_preview_camera.gd" id="4_cam"]
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 1
+background_color = Color(0.55, 0.75, 0.92, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.45, 0.58, 0.72, 1)
+ambient_light_energy = 0.65
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.6
+glow_bloom = 0.2
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.68, 0.82, 0.92, 1)
+fog_density = 0.45
+fog_depth_begin = 40.0
+fog_depth_end = 145.0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
+shading_mode = 0
+albedo_color = Color(1, 0.94, 0.72, 1)
+emission_enabled = true
+emission = Color(1, 0.94, 0.72, 1)
+emission_energy_multiplier = 2.8
+
+[sub_resource type="SphereMesh" id="SphereMesh_sun"]
+radius = 3.5
+height = 7.0
+radial_segments = 24
+rings = 12
+
+[node name="Main" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="HollowSphere" parent="." instance=ExtResource("1_hollow")]
+
+[node name="CentralSun" type="Node3D" parent="."]
+
+[node name="SunMesh" type="MeshInstance3D" parent="CentralSun"]
+material_override = SubResource("StandardMaterial3D_sun")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_sun")
+
+[node name="SunLight" type="OmniLight3D" parent="CentralSun"]
+light_color = Color(1, 0.96, 0.86, 1)
+light_energy = 2.2
+shadow_enabled = true
+omni_range = 150.0
+omni_attenuation = 0.25
+
+[node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
+script = ExtResource("2_grass")
+hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="PropScatter" type="Node3D" parent="."]
+script = ExtResource("3_props")
+hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="PreviewCamera" type="Camera3D" parent="."]
+current = true
+far = 250.0
+script = ExtResource("4_cam")
