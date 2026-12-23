@@ -11,58 +11,66 @@
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
-background_color = Color(0.28, 0.54, 0.82, 1)
+background_color = Color(0.42, 0.76, 0.96, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.32, 0.46, 0.58, 1)
-ambient_light_energy = 0.45
+ambient_light_color = Color(0.34, 0.54, 0.62, 1)
+ambient_light_energy = 0.5
 tonemap_mode = 2
+tonemap_exposure = 1.04
+ssao_enabled = true
+ssao_radius = 1.15
+ssao_intensity = 1.35
 glow_enabled = true
-glow_intensity = 0.75
-glow_bloom = 0.0
-glow_hdr_threshold = 1.15
+glow_intensity = 0.65
+glow_bloom = 0.02
+glow_hdr_threshold = 1.08
 fog_enabled = true
 fog_mode = 1
-fog_light_color = Color(0.55, 0.76, 0.94, 1)
-fog_density = 0.18
-fog_depth_begin = 60.0
-fog_depth_end = 210.0
+fog_light_color = Color(0.76, 0.91, 0.96, 1)
+fog_density = 0.23
+fog_depth_begin = 54.0
+fog_depth_end = 195.0
+adjustment_enabled = true
+adjustment_brightness = 1.02
+adjustment_contrast = 1.06
+adjustment_saturation = 1.15
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
 shading_mode = 0
 albedo_color = Color(3.2, 2.35, 0.85, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_sun"]
-radius = 4.5
-height = 9.0
+radius = 4.6
+height = 9.2
 radial_segments = 24
 rings = 16
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_halo"]
 transparency = 1
 shading_mode = 0
-albedo_color = Color(1, 0.74, 0.25, 0.26)
+albedo_color = Color(1, 0.78, 0.28, 0.24)
 
 [sub_resource type="SphereMesh" id="SphereMesh_halo"]
-radius = 7.0
-height = 14.0
+radius = 7.4
+height = 14.8
 radial_segments = 24
 rings = 16
 
 [sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_pollen"]
 emission_shape = 1
-emission_sphere_radius = 52.0
+emission_sphere_radius = 60.0
 direction = Vector3(0.4, 0.15, 0.3)
 spread = 180.0
 initial_velocity_min = 0.35
-initial_velocity_max = 1.15
+initial_velocity_max = 1.25
 gravity = Vector3(0, 0, 0)
 scale_min = 0.6
-scale_max = 1.4
+scale_max = 1.45
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pollen"]
 transparency = 1
 shading_mode = 0
-albedo_color = Color(1, 0.93, 0.62, 0.72)
+albedo_color = Color(1, 0.94, 0.65, 0.74)
 
 [sub_resource type="SphereMesh" id="SphereMesh_pollen"]
 material = SubResource("StandardMaterial3D_pollen")
@@ -70,6 +78,24 @@ radius = 0.14
 height = 0.28
 radial_segments = 6
 rings = 4
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_wind"]
+emission_shape = 1
+emission_sphere_radius = 62.0
+direction = Vector3(0.85, 0.12, 0.45)
+spread = 22.0
+initial_velocity_min = 6.5
+initial_velocity_max = 12.0
+gravity = Vector3(0, 0, 0)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wind"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 1, 1, 0.26)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wind"]
+material = SubResource("StandardMaterial3D_wind")
+size = Vector3(3.4, 0.06, 0.06)
 
 [node name="Main" type="Node3D" unique_id=415428563]
 script = ExtResource("5_main")
@@ -81,6 +107,7 @@ environment = SubResource("Environment_main")
 
 [node name="CentralSun" type="Node3D" parent="." unique_id=1567030361]
 script = ExtResource("8_sun")
+sky_bounce_path = NodePath("../SkyBounceLight")
 
 [node name="SunMesh" type="MeshInstance3D" parent="CentralSun" unique_id=1962493122]
 material_override = SubResource("StandardMaterial3D_sun")
@@ -93,13 +120,13 @@ cast_shadow = 0
 mesh = SubResource("SphereMesh_halo")
 
 [node name="SunLight" type="OmniLight3D" parent="CentralSun" unique_id=1973131461]
-light_color = Color(1, 0.94, 0.8, 1)
-light_energy = 1.75
+light_color = Color(1, 0.92, 0.74, 1)
+light_energy = 1.95
 shadow_enabled = true
 shadow_bias = 0.08
 shadow_normal_bias = 1.5
 shadow_blur = 1.5
-omni_range = 165.0
+omni_range = 185.0
 omni_attenuation = 0.0
 omni_shadow_mode = 1
 
@@ -108,9 +135,25 @@ cast_shadow = 0
 amount = 220
 lifetime = 12.0
 preprocess = 6.0
-visibility_aabb = AABB(-65, -65, -65, 130, 130, 130)
+visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
 process_material = SubResource("ParticleProcessMaterial_pollen")
 draw_pass_1 = SubResource("SphereMesh_pollen")
+
+[node name="SkyBounceLight" type="OmniLight3D" parent="."]
+position = Vector3(-12, -9, 10)
+light_color = Color(0.42, 0.76, 0.96, 1)
+light_energy = 0.42
+omni_range = 180.0
+omni_attenuation = 0.0
+
+[node name="WindStreams" type="GPUParticles3D" parent="."]
+cast_shadow = 0
+amount = 48
+lifetime = 6.5
+preprocess = 3.0
+visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
+process_material = SubResource("ParticleProcessMaterial_wind")
+draw_pass_1 = SubResource("BoxMesh_wind")
 
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
 script = ExtResource("2_grass")

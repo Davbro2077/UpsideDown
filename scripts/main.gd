@@ -12,7 +12,7 @@ func _ready() -> void:
 	if _target_spawner != null:
 		if _hud != null:
 			_target_spawner.score_changed.connect(_hud.set_score)
-			_hud.set_score(_target_spawner.get_score(), _target_spawner.get_destroyed_count())
+			_hud.set_score(_target_spawner.get_score(), _target_spawner.get_destroyed_count(), _target_spawner.get_combo())
 		if _sfx != null:
 			_target_spawner.target_destroyed_sfx.connect(_sfx.play_target_destroy)
 

@@ -6,6 +6,9 @@ signal target_destroyed(points: int, target_node: SphereTarget)
 @export var max_hp: float = 50.0
 @export var points: int = 100
 @export var is_small: bool = false
+@export var is_moving: bool = false
+@export var move_radius: float = 5.5
+@export var move_speed: float = 1.15
 @export var spin_speed: float = 1.4
 @export var bob_amp: float = 0.22
 
@@ -16,6 +19,8 @@ var _time: float = 0.0
 var _base_visual_y: float = 0.0
 var _destroyed: bool = false
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _base_position: Vector3 = Vector3.ZERO
+var _move_axis: Vector3 = Vector3.RIGHT
 
 
 func _ready() -> void:
@@ -24,6 +29,8 @@ func _ready() -> void:
 	_rng.randomize()
 	_hp = max_hp
 	_time = _rng.randf_range(0.0, TAU)
+	_base_position = position
+	_move_axis = (global_transform.basis.x if _rng.randf() < 0.5 else global_transform.basis.z).normalized()
 
 	_visual_pivot = Node3D.new()
 	_visual_pivot.name = "VisualPivot"
@@ -82,6 +89,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if is_moving:
+		global_position = _base_position + _move_axis * sin(_time * move_speed) * move_radius
 	var bob_y: float = _base_visual_y + sin(_time * 2.4) * bob_amp
 	if _visual_pivot != null:
 		_visual_pivot.rotation.y += spin_speed * delta

@@ -6,12 +6,12 @@ signal jumped
 signal stepped
 
 @export var hollow_sphere_path: NodePath
-@export var walk_speed: float = 8.5
-@export var sprint_speed: float = 14.0
+@export var walk_speed: float = 9.5
+@export var sprint_speed: float = 15.8
 @export var ground_accel: float = 14.0
 @export var air_accel: float = 4.5
 @export var gravity: float = 22.0
-@export var jump_velocity: float = 9.5
+@export var jump_velocity: float = 11.2
 @export var mouse_sensitivity: float = 0.0028
 @export var align_speed: float = 18.0
 @export var coyote_time: float = 0.14
@@ -38,8 +38,8 @@ var _step_timer: float = 0.25
 func _ready() -> void:
 	collision_layer = 4
 	collision_mask = 11
-	floor_max_angle = deg_to_rad(50.0)
-	floor_snap_length = 0.35
+	floor_max_angle = deg_to_rad(58.0)
+	floor_snap_length = 0.45
 	floor_stop_on_slope = true
 
 	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
@@ -159,6 +159,10 @@ func _physics_process(delta: float) -> void:
 			_step_timer = 0.28 if Input.is_action_pressed("sprint") else 0.42
 	else:
 		_step_timer = minf(_step_timer, 0.14)
+
+	if _camera != null:
+		var target_fov: float = 87.0 if (Input.is_action_pressed("sprint") and horizontal_speed_ratio > 0.8) else 80.0
+		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
 
 
 func consume_mouse_delta() -> Vector2:

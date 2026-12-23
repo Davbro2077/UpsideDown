@@ -1,12 +1,14 @@
 class_name TargetSpawner
 extends Node3D
 
-signal score_changed(score: int, destroyed_count: int)
+signal score_changed(score: int, destroyed_count: int, combo: int)
 signal target_destroyed_sfx
 
 @export var hollow_sphere_path: NodePath
-@export var active_target_count: int = 18
-@export var respawn_delay: float = 1.8
+@export var active_target_count: int = 22
+@export var respawn_delay: float = 1.6
+@export var combo_duration: float = 4.5
+@export var max_combo: int = 5
 @export var spawn_seed: int = 303
 @export var spawn_clear_radius: float = 10.0
 
@@ -14,6 +16,8 @@ var _hollow_sphere: HollowSphere = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _score: int = 0
 var _destroyed_count: int = 0
+var _combo: int = 1
+var _combo_timer: float = 0.0
 var _spawn_point: Vector3 = Vector3.ZERO
 
 
@@ -25,11 +29,37 @@ func _ready() -> void:
 
 	_rng.seed = spawn_seed
 	_spawn_point = _hollow_sphere.get_surface_point_at(Vector3.DOWN)
+	reset_round()
+
+
+func _process(delta: float) -> void:
+	if _combo_timer > 0.0:
+		_combo_timer = maxf(_combo_timer - delta, 0.0)
+		if _combo_timer <= 0.0 and _combo > 1:
+			_combo = 1
+			score_changed.emit(_score, _destroyed_count, _combo)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_R:
+			reset_round()
+
+
+func reset_round() -> void:
+	for child: Node in get_children():
+		child.queue_free()
+
+	_score = 0
+	_destroyed_count = 0
+	_combo = 1
+	_combo_timer = 0.0
 
 	for _i: int in range(active_target_count):
 		_spawn_one_target()
 
-	score_changed.emit(_score, _destroyed_count)
+	score_changed.emit(_score, _destroyed_count, _combo)
 
 
 func get_score() -> int:
@@ -40,20 +70,31 @@ func get_destroyed_count() -> int:
 	return _destroyed_count
 
 
+func get_combo() -> int:
+	return _combo
+
+
 func _spawn_one_target() -> void:
 	if _hollow_sphere == null or not is_inside_tree():
 		return
 
 	var chosen_dir: Vector3 = Vector3.UP
-	for _attempt: int in range(24):
+	var prefer_landmark: bool = _rng.randf() < 0.55
+	for _attempt: int in range(28):
 		var u: float = _rng.randf_range(-1.0, 1.0)
 		var phi: float = _rng.randf_range(0.0, TAU)
 		var rad: float = sqrt(maxf(0.0, 1.0 - u * u))
 		var dir: Vector3 = Vector3(cos(phi) * rad, u, sin(phi) * rad).normalized()
 		var candidate_pos: Vector3 = _hollow_sphere.get_surface_point_at(dir)
-		if candidate_pos.distance_to(_spawn_point) >= spawn_clear_radius:
-			chosen_dir = dir
-			break
+		if candidate_pos.distance_to(_spawn_point) < spawn_clear_radius:
+			continue
+		if prefer_landmark:
+			var on_ridge: bool = _hollow_sphere.get_elevation_at(dir) > 0.4
+			var near_trail: bool = _hollow_sphere.get_trail_mask_at(dir) > 0.25
+			if not on_ridge and not near_trail:
+				continue
+		chosen_dir = dir
+		break
 
 	var surface_pos: Vector3 = _hollow_sphere.get_surface_point_at(chosen_dir)
 	var up: Vector3 = -chosen_dir
@@ -63,19 +104,38 @@ func _spawn_one_target() -> void:
 	var basis: Basis = Basis(right, up, forward).rotated(up, _rng.randf_range(0.0, TAU))
 
 	var target: SphereTarget = SphereTarget.new()
-	var small: bool = _rng.randf() < 0.35
-	target.is_small = small
-	target.max_hp = 25.0 if small else 50.0
-	target.points = 200 if small else 100
+	var roll: float = _rng.randf()
+	if roll < 0.30:
+		target.is_moving = true
+		target.is_small = true
+		target.max_hp = 25.0
+		target.points = 300
+		target.move_radius = _rng.randf_range(4.2, 6.8)
+		target.move_speed = _rng.randf_range(0.95, 1.45)
+	elif roll < 0.60:
+		target.is_small = true
+		target.max_hp = 25.0
+		target.points = 200
+	else:
+		target.is_small = false
+		target.max_hp = 50.0
+		target.points = 100
+
 	target.spin_speed = _rng.randf_range(1.1, 2.2) * (1.0 if _rng.randf() < 0.5 else -1.0)
-	target.transform = Transform3D(basis, surface_pos + up * 2.1)
+	target.transform = Transform3D(basis, surface_pos + up * (2.8 if target.is_moving else 2.1))
 	target.target_destroyed.connect(_on_target_destroyed)
 	add_child(target)
 
 
 func _on_target_destroyed(points: int, _target_node: SphereTarget) -> void:
-	_score += points
+	if _combo_timer > 0.0:
+		_combo = mini(_combo + 1, max_combo)
+	else:
+		_combo = 1
+	_combo_timer = combo_duration
+
+	_score += points * _combo
 	_destroyed_count += 1
-	score_changed.emit(_score, _destroyed_count)
+	score_changed.emit(_score, _destroyed_count, _combo)
 	target_destroyed_sfx.emit()
 	get_tree().create_timer(respawn_delay).timeout.connect(_spawn_one_target)

@@ -16,6 +16,7 @@ var _line_left: ColorRect = null
 var _line_right: ColorRect = null
 var _score_label: Label = null
 var _weapon_label: Label = null
+var _fps_label: Label = null
 
 
 func _ready() -> void:
@@ -32,6 +33,9 @@ func _process(delta: float) -> void:
 		var col: Color = Color(1.0, 0.35, 0.2, 1.0) if _hitmarker_timer > 0.0 else Color(1.0, 1.0, 1.0, 0.9)
 		_set_crosshair_color(col)
 
+	if _fps_label != null:
+		_fps_label.text = "FPS: %d" % Engine.get_frames_per_second()
+
 
 func pulse_recoil() -> void:
 	_current_gap = minf(_current_gap + recoil_gap_boost, base_gap + recoil_gap_boost * 2.2)
@@ -43,9 +47,9 @@ func flash_hitmarker() -> void:
 	_set_crosshair_color(Color(1.0, 0.35, 0.2, 1.0))
 
 
-func set_score(score: int, destroyed_count: int) -> void:
+func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
 	if _score_label != null:
-		_score_label.text = "Счёт: %d  |  Мишеней: %d" % [score, destroyed_count]
+		_score_label.text = "Счёт: %d  |  Мишеней: %d  |  Комбо: x%d" % [score, destroyed_count, combo]
 
 
 func set_weapon_index(index: int, total: int) -> void:
@@ -73,7 +77,7 @@ func _build_ui() -> void:
 	_update_crosshair_rects()
 
 	var hint: Label = Label.new()
-	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | ЛКМ — огонь | 1–6 — бластер | Esc — курсор"
+	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | ЛКМ — огонь | 1–6 — бластер | R — новый раунд | Esc — курсор"
 	hint.position = Vector2(18.0, 14.0)
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
@@ -84,12 +88,12 @@ func _build_ui() -> void:
 	add_child(hint)
 
 	_score_label = Label.new()
-	_score_label.text = "Счёт: 0  |  Мишеней: 0"
+	_score_label.text = "Счёт: 0  |  Мишеней: 0  |  Комбо: x1"
 	_score_label.anchor_left = 1.0
 	_score_label.anchor_right = 1.0
 	_score_label.anchor_top = 0.0
 	_score_label.anchor_bottom = 0.0
-	_score_label.offset_left = -290.0
+	_score_label.offset_left = -380.0
 	_score_label.offset_right = -18.0
 	_score_label.offset_top = 14.0
 	_score_label.offset_bottom = 42.0
@@ -120,6 +124,25 @@ func _build_ui() -> void:
 	_weapon_label.add_theme_constant_override("shadow_offset_y", 1)
 	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_weapon_label)
+
+	_fps_label = Label.new()
+	_fps_label.text = "FPS: 60"
+	_fps_label.anchor_left = 1.0
+	_fps_label.anchor_right = 1.0
+	_fps_label.anchor_top = 0.0
+	_fps_label.anchor_bottom = 0.0
+	_fps_label.offset_left = -160.0
+	_fps_label.offset_right = -18.0
+	_fps_label.offset_top = 66.0
+	_fps_label.offset_bottom = 90.0
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_label.add_theme_font_size_override("font_size", 13)
+	_fps_label.add_theme_color_override("font_color", Color(0.84, 0.96, 0.82, 0.78))
+	_fps_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.65))
+	_fps_label.add_theme_constant_override("shadow_offset_x", 1)
+	_fps_label.add_theme_constant_override("shadow_offset_y", 1)
+	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fps_label)
 
 
 func _set_crosshair_color(col: Color) -> void:

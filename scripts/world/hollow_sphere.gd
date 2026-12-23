@@ -2,16 +2,21 @@
 class_name HollowSphere
 extends Node3D
 
-@export var sphere_radius: float = 60.0
-@export_range(1, 5, 1) var subdivisions: int = 4
-@export var relief_amplitude: float = 2.0
-@export var noise_frequency: float = 0.045
+@export var sphere_radius: float = 72.0
+@export_range(1, 5, 1) var subdivisions: int = 5
+@export var hill_amplitude: float = 6.2
+@export var terrace_amplitude: float = 3.8
+@export var terrace_steps: float = 3.0
+@export var detail_amplitude: float = 0.45
 @export var noise_seed: int = 42
 
 @onready var _mesh_instance: MeshInstance3D = $SphereMeshInstance
 @onready var _collision_shape: CollisionShape3D = $SphereCollider/CollisionShape3D
 
-var _noise: FastNoiseLite = FastNoiseLite.new()
+var _macro_noise: FastNoiseLite = FastNoiseLite.new()
+var _ridge_noise: FastNoiseLite = FastNoiseLite.new()
+var _trail_noise: FastNoiseLite = FastNoiseLite.new()
+var _noise_ready: bool = false
 
 
 func _ready() -> void:
@@ -20,14 +25,67 @@ func _ready() -> void:
 
 
 func _setup_noise() -> void:
-	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_noise.seed = noise_seed
-	_noise.frequency = noise_frequency
+	_macro_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_macro_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_macro_noise.fractal_octaves = 3
+	_macro_noise.frequency = 0.016
+	_macro_noise.seed = noise_seed
+
+	_ridge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_ridge_noise.fractal_octaves = 2
+	_ridge_noise.frequency = 0.021
+	_ridge_noise.seed = noise_seed + 17
+
+	_trail_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_trail_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_trail_noise.frequency = 0.019
+	_trail_noise.domain_warp_enabled = true
+	_trail_noise.domain_warp_amplitude = 18.0
+	_trail_noise.domain_warp_frequency = 0.02
+	_trail_noise.seed = noise_seed + 53
+
+	_noise_ready = true
+
+
+func get_trail_mask_at(unit_dir: Vector3) -> float:
+	if not _noise_ready:
+		_setup_noise()
+	var dir: Vector3 = unit_dir.normalized()
+	var n: float = absf(_trail_noise.get_noise_3dv(dir * sphere_radius))
+	var trail: float = 1.0 - smoothstep(0.032, 0.105, n)
+	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
+	return clampf(maxf(trail, spawn_clear * 0.85), 0.0, 1.0)
+
+
+func get_elevation_at(unit_dir: Vector3) -> float:
+	if not _noise_ready:
+		_setup_noise()
+	var dir: Vector3 = unit_dir.normalized()
+	var pos3d: Vector3 = dir * sphere_radius
+
+	var hills: float = _macro_noise.get_noise_3dv(pos3d) * hill_amplitude
+
+	var raw_ridge: float = clampf((_ridge_noise.get_noise_3dv(pos3d) + 1.0) * 0.5, 0.0, 1.0)
+	var scaled_r: float = raw_ridge * terrace_steps
+	var stepped: float = (floorf(scaled_r) + smoothstep(0.55, 0.95, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
+	var terraces: float = (stepped - 0.35) * terrace_amplitude
+
+	var micro: float = _macro_noise.get_noise_3dv(pos3d * 3.7) * detail_amplitude
+	var elev: float = hills + terraces + micro
+
+	var trail: float = get_trail_mask_at(dir)
+	elev = lerpf(elev, elev * 0.28 - 0.22, trail * 0.88)
+
+	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(Vector3.DOWN))
+	elev = lerpf(elev, 0.0, spawn_flat)
+
+	return clampf(elev, -7.5, 9.5)
 
 
 func get_surface_radius_at(unit_dir: Vector3) -> float:
-	var dir: Vector3 = unit_dir.normalized()
-	return sphere_radius + _noise.get_noise_3dv(dir * sphere_radius) * relief_amplitude
+	# Inside a hollow sphere, higher elevation extends inward toward the central sun.
+	return sphere_radius - get_elevation_at(unit_dir)
 
 
 func get_surface_point_at(unit_dir: Vector3) -> Vector3:
@@ -99,38 +157,73 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 			new_faces.append(Vector3i(a, b, c))
 		faces = new_faces
 
+	var vert_count: int = vertices.size()
 	var displaced: Array[Vector3] = []
-	displaced.resize(vertices.size())
-	for i: int in range(vertices.size()):
-		displaced[i] = get_surface_point_at(vertices[i])
+	var vert_colors: Array[Color] = []
+	var smooth_normals: Array[Vector3] = []
+	displaced.resize(vert_count)
+	vert_colors.resize(vert_count)
+	smooth_normals.resize(vert_count)
+
+	for i: int in range(vert_count):
+		var dir: Vector3 = vertices[i]
+		var elev: float = get_elevation_at(dir)
+		var trail: float = get_trail_mask_at(dir)
+		displaced[i] = dir * (sphere_radius - elev)
+		vert_colors[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), 0.0, 1.0)
+		smooth_normals[i] = Vector3.ZERO
+
+	# Orient winding inward (CW in Godot 4) and accumulate smooth vertex normals.
+	var oriented_faces: Array[Vector3i] = []
+	oriented_faces.resize(faces.size())
+	for fi: int in range(faces.size()):
+		var f: Vector3i = faces[fi]
+		var i0: int = f.x
+		var i1: int = f.y
+		var i2: int = f.z
+		var v0: Vector3 = displaced[i0]
+		var v1: Vector3 = displaced[i1]
+		var v2: Vector3 = displaced[i2]
+		var center: Vector3 = (v0 + v1 + v2) / 3.0
+		var inward: Vector3 = -center.normalized()
+
+		if (v2 - v0).cross(v1 - v0).dot(inward) < 0.0:
+			var tmp_i: int = i1
+			i1 = i2
+			i2 = tmp_i
+			var tmp_v: Vector3 = v1
+			v1 = v2
+			v2 = tmp_v
+
+		var fn: Vector3 = (v2 - v0).cross(v1 - v0)
+		if fn.dot(inward) < 0.0:
+			fn = -fn
+		smooth_normals[i0] += fn
+		smooth_normals[i1] += fn
+		smooth_normals[i2] += fn
+		oriented_faces[fi] = Vector3i(i0, i1, i2)
+
+	for i: int in range(vert_count):
+		if smooth_normals[i].length_squared() > 0.00001:
+			smooth_normals[i] = smooth_normals[i].normalized()
+		else:
+			smooth_normals[i] = -vertices[i]
 
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	for f: Vector3i in faces:
-		var v0: Vector3 = displaced[f.x]
-		var v1: Vector3 = displaced[f.y]
-		var v2: Vector3 = displaced[f.z]
-		var center: Vector3 = (v0 + v1 + v2) / 3.0
-		var inward: Vector3 = -center.normalized()
+	for f: Vector3i in oriented_faces:
+		st.set_normal(smooth_normals[f.x])
+		st.set_color(vert_colors[f.x])
+		st.add_vertex(displaced[f.x])
 
-		# In Godot 4 SurfaceTool, CW winding defines front face and
-		# (v2 - v0).cross(v1 - v0) matches generated vertex normal direction.
-		if (v2 - v0).cross(v1 - v0).dot(inward) < 0.0:
-			var tmp: Vector3 = v1
-			v1 = v2
-			v2 = tmp
+		st.set_normal(smooth_normals[f.y])
+		st.set_color(vert_colors[f.y])
+		st.add_vertex(displaced[f.y])
 
-		var face_normal: Vector3 = (v2 - v0).cross(v1 - v0).normalized()
-		if face_normal.dot(inward) < 0.0:
-			face_normal = -face_normal
-
-		st.set_normal(face_normal)
-		st.add_vertex(v0)
-		st.set_normal(face_normal)
-		st.add_vertex(v1)
-		st.set_normal(face_normal)
-		st.add_vertex(v2)
+		st.set_normal(smooth_normals[f.z])
+		st.set_color(vert_colors[f.z])
+		st.add_vertex(displaced[f.z])
 
 	return st.commit()
 

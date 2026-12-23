@@ -2,9 +2,9 @@ class_name GrassScatter
 extends MultiMeshInstance3D
 
 @export var hollow_sphere_path: NodePath
-@export var grass_count: int = 45000
-@export var blade_height: float = 1.15
-@export var blade_width: float = 0.28
+@export var grass_count: int = 44000
+@export var blade_height: float = 1.05
+@export var blade_width: float = 0.26
 @export var scatter_seed: int = 101
 
 
@@ -27,19 +27,28 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	rng.seed = scatter_seed
 
 	var golden_angle: float = PI * (3.0 - sqrt(5.0))
+	var candidate_count: int = int(float(grass_count) * 1.45)
+	var placed: int = 0
 
-	for i: int in range(grass_count):
-		var y: float = 1.0 - (float(i) / float(maxi(grass_count - 1, 1))) * 2.0
+	for i: int in range(candidate_count):
+		if placed >= grass_count:
+			break
+
+		var y: float = 1.0 - (float(i) / float(maxi(candidate_count - 1, 1))) * 2.0
 		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
 		var theta: float = golden_angle * float(i)
 
 		var base_dir: Vector3 = Vector3(cos(theta) * r, y, sin(theta) * r)
 		var jitter: Vector3 = Vector3(
-			rng.randf_range(-0.04, 0.04),
-			rng.randf_range(-0.04, 0.04),
-			rng.randf_range(-0.04, 0.04)
+			rng.randf_range(-0.036, 0.036),
+			rng.randf_range(-0.036, 0.036),
+			rng.randf_range(-0.036, 0.036)
 		)
 		var dir: Vector3 = (base_dir + jitter).normalized()
+
+		# Keep ochre-sand trails clean with lush grassy borders along edges.
+		if hollow_sphere.get_trail_mask_at(dir) > 0.46:
+			continue
 
 		var pos: Vector3 = hollow_sphere.get_surface_point_at(dir) - dir * 0.08
 		var up: Vector3 = -dir
@@ -50,13 +59,15 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		var basis: Basis = Basis(right, up, forward)
 
 		basis = basis.rotated(up, rng.randf_range(0.0, TAU))
-		var scale_factor: float = rng.randf_range(0.85, 1.65)
+		var scale_factor: float = rng.randf_range(0.82, 1.62)
 		basis = basis.scaled(Vector3(scale_factor, scale_factor, scale_factor))
 
-		mm.set_instance_transform(i, Transform3D(basis, pos))
+		mm.set_instance_transform(placed, Transform3D(basis, pos))
+		placed += 1
 
+	mm.visible_instance_count = placed
 	multimesh = mm
-	custom_aabb = AABB(Vector3(-75.0, -75.0, -75.0), Vector3(150.0, 150.0, 150.0))
+	custom_aabb = AABB(Vector3(-90.0, -90.0, -90.0), Vector3(180.0, 180.0, 180.0))
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var shader: Shader = load("res://shaders/grass_wind.gdshader") as Shader

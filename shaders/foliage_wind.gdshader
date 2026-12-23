@@ -3,11 +3,13 @@ render_mode cull_disabled, depth_draw_opaque;
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
 uniform vec4 tint_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
-uniform float alpha_scissor = 0.45;
+uniform float alpha_scissor = 0.20;
+uniform float use_alpha_scissor = 1.0;
+uniform float autumn_mix = 0.0;
 uniform float wind_strength = 0.14;
-uniform float wind_speed = 1.7;
-uniform float wind_height_factor = 0.22;
-uniform vec3 backlight_color : source_color = vec3(0.26, 0.36, 0.10);
+uniform float wind_speed = 1.75;
+uniform float wind_height_factor = 0.24;
+uniform vec3 backlight_color : source_color = vec3(0.28, 0.40, 0.10);
 
 void vertex() {
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -18,15 +20,25 @@ void vertex() {
 
 	VERTEX.x += sway;
 	VERTEX.z += sway * 0.7;
-	VERTEX.y += sin(TIME * wind_speed * 1.4 + world_pos.x) * wind_strength * 0.18 * height_mask;
+	VERTEX.y += sin(TIME * wind_speed * 1.4 + world_pos.x) * wind_strength * 0.16 * height_mask;
 }
 
 void fragment() {
 	vec4 tex = texture(albedo_texture, UV);
-	ALBEDO = tex.rgb * tint_color.rgb;
-	ALPHA = tex.a;
-	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
-	ROUGHNESS = 0.85;
+	vec3 base_col = tex.rgb * tint_color.rgb;
+
+	if (autumn_mix > 0.001) {
+		float lum = dot(base_col, vec3(0.299, 0.587, 0.114));
+		vec3 autumn_col = mix(vec3(0.86, 0.22, 0.04), vec3(1.0, 0.70, 0.14), clamp(lum * 1.45, 0.0, 1.0));
+		base_col = mix(base_col, autumn_col, clamp(autumn_mix, 0.0, 1.0));
+	}
+
+	ALBEDO = base_col;
+	if (use_alpha_scissor > 0.5) {
+		ALPHA = tex.a;
+		ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
+	}
+	ROUGHNESS = 0.84;
 	SPECULAR = 0.12;
-	BACKLIGHT = backlight_color;
+	BACKLIGHT = mix(backlight_color, vec3(0.52, 0.26, 0.06), clamp(autumn_mix, 0.0, 1.0));
 }
