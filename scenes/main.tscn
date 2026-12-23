@@ -1,9 +1,9 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene format=3 uid="uid://bx15qmi6xrd2i"]
 
 [ext_resource type="PackedScene" path="res://scenes/world/hollow_sphere.tscn" id="1_hollow"]
-[ext_resource type="Script" path="res://scripts/world/grass_scatter.gd" id="2_grass"]
-[ext_resource type="Script" path="res://scripts/world/prop_scatter.gd" id="3_props"]
-[ext_resource type="Script" path="res://scripts/debug/orbit_preview_camera.gd" id="4_cam"]
+[ext_resource type="Script" uid="uid://cxmgwn8qlfufl" path="res://scripts/world/grass_scatter.gd" id="2_grass"]
+[ext_resource type="Script" uid="uid://dfhqim2r0b2po" path="res://scripts/world/prop_scatter.gd" id="3_props"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="4_player"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -25,9 +25,6 @@ fog_depth_end = 145.0
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
 shading_mode = 0
 albedo_color = Color(1, 0.94, 0.72, 1)
-emission_enabled = true
-emission = Color(1, 0.94, 0.72, 1)
-emission_energy_multiplier = 2.8
 
 [sub_resource type="SphereMesh" id="SphereMesh_sun"]
 radius = 3.5
@@ -35,36 +32,34 @@ height = 7.0
 radial_segments = 24
 rings = 12
 
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node3D" unique_id=415428563]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2130563362]
 environment = SubResource("Environment_main")
 
-[node name="HollowSphere" parent="." instance=ExtResource("1_hollow")]
+[node name="HollowSphere" parent="." unique_id=58526907 instance=ExtResource("1_hollow")]
 
-[node name="CentralSun" type="Node3D" parent="."]
+[node name="CentralSun" type="Node3D" parent="." unique_id=1567030361]
 
-[node name="SunMesh" type="MeshInstance3D" parent="CentralSun"]
+[node name="SunMesh" type="MeshInstance3D" parent="CentralSun" unique_id=1962493122]
 material_override = SubResource("StandardMaterial3D_sun")
 cast_shadow = 0
 mesh = SubResource("SphereMesh_sun")
 
-[node name="SunLight" type="OmniLight3D" parent="CentralSun"]
+[node name="SunLight" type="OmniLight3D" parent="CentralSun" unique_id=1973131461]
 light_color = Color(1, 0.96, 0.86, 1)
 light_energy = 2.2
 shadow_enabled = true
 omni_range = 150.0
 omni_attenuation = 0.25
 
-[node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
+[node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
 script = ExtResource("2_grass")
 hollow_sphere_path = NodePath("../HollowSphere")
 
-[node name="PropScatter" type="Node3D" parent="."]
+[node name="PropScatter" type="Node3D" parent="." unique_id=1313950082]
 script = ExtResource("3_props")
 hollow_sphere_path = NodePath("../HollowSphere")
 
-[node name="PreviewCamera" type="Camera3D" parent="."]
-current = true
-far = 250.0
-script = ExtResource("4_cam")
+[node name="Player" parent="." instance=ExtResource("4_player")]
+hollow_sphere_path = NodePath("../HollowSphere")

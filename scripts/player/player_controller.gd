@@ -1,0 +1,146 @@
+class_name PlayerController
+extends CharacterBody3D
+
+@export var hollow_sphere_path: NodePath
+@export var walk_speed: float = 8.5
+@export var sprint_speed: float = 14.0
+@export var ground_accel: float = 14.0
+@export var air_accel: float = 4.5
+@export var gravity: float = 22.0
+@export var jump_velocity: float = 9.5
+@export var mouse_sensitivity: float = 0.0028
+@export var align_speed: float = 18.0
+@export var coyote_time: float = 0.14
+@export var jump_buffer_time: float = 0.14
+@export var min_radius_from_center: float = 6.0
+@export var max_vertical_speed: float = 35.0
+@export var spawn_height_offset: float = 0.25
+
+@onready var _camera_pivot: Node3D = $CameraPivot
+@onready var _camera: Camera3D = $CameraPivot/Camera3D
+
+var _sphere_center: Vector3 = Vector3.ZERO
+var _pitch: float = 0.0
+var _coyote_timer: float = 0.0
+var _jump_buffer_timer: float = 0.0
+
+
+func _ready() -> void:
+	floor_max_angle = deg_to_rad(50.0)
+	floor_snap_length = 0.35
+	floor_stop_on_slope = true
+
+	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
+	if hollow_sphere != null:
+		_sphere_center = hollow_sphere.global_position
+		var spawn_dir: Vector3 = Vector3.DOWN
+		var surface_pos: Vector3 = hollow_sphere.get_surface_point_at(spawn_dir)
+		global_position = surface_pos - spawn_dir * spawn_height_offset
+	else:
+		global_position = Vector3(0.0, -58.0, 0.0)
+
+	var initial_up: Vector3 = (_sphere_center - global_position).normalized()
+	up_direction = initial_up
+	_align_basis_immediate(initial_up)
+
+	if _camera != null:
+		_camera.current = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and ke.keycode == KEY_ESCAPE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			return
+
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				get_viewport().set_input_as_handled()
+			return
+
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		rotate_object_local(Vector3.UP, -mm.relative.x * mouse_sensitivity)
+		_pitch = clampf(
+			_pitch - mm.relative.y * mouse_sensitivity,
+			deg_to_rad(-85.0),
+			deg_to_rad(85.0)
+		)
+		if _camera_pivot != null:
+			_camera_pivot.rotation.x = _pitch
+
+
+func _physics_process(delta: float) -> void:
+	var offset: Vector3 = global_position - _sphere_center
+
+	# Guard against reaching or passing through the sphere center singularity.
+	if offset.length() < min_radius_from_center:
+		var safe_dir: Vector3 = offset.normalized() if offset.length_squared() > 0.0001 else -global_transform.basis.y.normalized()
+		global_position = _sphere_center + safe_dir * min_radius_from_center
+		offset = global_position - _sphere_center
+		var inward_speed: float = velocity.dot(-safe_dir)
+		if inward_speed > 0.0:
+			velocity += safe_dir * inward_speed
+
+	var target_up: Vector3 = -offset.normalized()
+	up_direction = target_up
+
+	_align_basis_smooth(target_up, delta)
+
+	if is_on_floor():
+		_coyote_timer = coyote_time
+	else:
+		_coyote_timer = maxf(_coyote_timer - delta, 0.0)
+
+	if Input.is_action_just_pressed("jump"):
+		_jump_buffer_timer = jump_buffer_time
+	else:
+		_jump_buffer_timer = maxf(_jump_buffer_timer - delta, 0.0)
+
+	var vertical_speed: float = velocity.dot(target_up)
+	var horizontal_vel: Vector3 = velocity - target_up * vertical_speed
+
+	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var raw_move: Vector3 = global_transform.basis.x * input_vec.x + global_transform.basis.z * input_vec.y
+	var wish_dir: Vector3 = raw_move - target_up * raw_move.dot(target_up)
+	if wish_dir.length_squared() > 0.0001:
+		wish_dir = wish_dir.normalized()
+
+	var speed: float = sprint_speed if Input.is_action_pressed("sprint") else walk_speed
+	var accel: float = ground_accel if is_on_floor() else air_accel
+	horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
+
+	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+		vertical_speed = jump_velocity
+		_jump_buffer_timer = 0.0
+		_coyote_timer = 0.0
+	else:
+		if is_on_floor() and vertical_speed < 0.0:
+			vertical_speed = -0.8
+		else:
+			vertical_speed -= gravity * delta
+
+	vertical_speed = clampf(vertical_speed, -max_vertical_speed, max_vertical_speed)
+	velocity = horizontal_vel + target_up * vertical_speed
+	move_and_slide()
+
+
+func _align_basis_immediate(target_up: Vector3) -> void:
+	var current_up: Vector3 = global_transform.basis.y.normalized()
+	var align_quat: Quaternion = Quaternion(current_up, target_up)
+	global_transform.basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
+
+
+func _align_basis_smooth(target_up: Vector3, delta: float) -> void:
+	var current_up: Vector3 = global_transform.basis.y.normalized()
+	var align_quat: Quaternion = Quaternion(current_up, target_up)
+	var target_basis: Basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
+	var current_quat: Quaternion = global_transform.basis.get_rotation_quaternion()
+	var target_quat: Quaternion = target_basis.get_rotation_quaternion()
+	var t: float = clampf(align_speed * delta, 0.0, 1.0)
+	global_transform.basis = Basis(current_quat.slerp(target_quat, t)).orthonormalized()
