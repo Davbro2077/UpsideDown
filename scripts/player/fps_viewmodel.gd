@@ -41,6 +41,8 @@ var _equip_offset: float = 0.0
 var _land_dip: float = 0.0
 var _land_vel: float = 0.0
 var _flash_timer: float = 0.0
+var _trigger_pull: float = 0.0
+var _trigger_finger: Node3D = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -133,6 +135,10 @@ func _process(delta: float) -> void:
 	_recoil_pos = _recoil_pos.lerp(Vector3.ZERO, clampf(delta * 14.0, 0.0, 1.0))
 	_recoil_rot = _recoil_rot.lerp(Vector3.ZERO, clampf(delta * 13.0, 0.0, 1.0))
 	_equip_offset = lerpf(_equip_offset, 0.0, clampf(delta * 9.0, 0.0, 1.0))
+	_trigger_pull = lerpf(_trigger_pull, 0.0, clampf(delta * 18.0, 0.0, 1.0))
+	if _trigger_finger != null:
+		_trigger_finger.rotation.x = _trigger_pull * 0.45
+		_trigger_finger.position.z = -0.025 + _trigger_pull * 0.018
 
 	if _weapon_rig != null:
 		_weapon_rig.position = base_position + idle_pos + bob_pos + _sway_pos + _recoil_pos + Vector3(0.0, air_offset_y + _land_dip - _equip_offset, 0.0)
@@ -191,6 +197,7 @@ func get_current_blaster_index() -> int:
 func trigger_fire() -> void:
 	_recoil_pos += Vector3(0.0, 0.024, 0.095)
 	_recoil_rot += Vector3(0.13, 0.0, _rng.randf_range(-0.03, 0.03))
+	_trigger_pull = 1.0
 	_flash_timer = 0.05
 	if _muzzle_flash != null:
 		_muzzle_flash.visible = true
@@ -262,17 +269,25 @@ func _build_stylized_arms(parent: Node3D) -> void:
 	skin_mat.albedo_color = Color(0.84, 0.67, 0.54)
 	skin_mat.roughness = 0.8
 
+	var bracer_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bracer_mat.albedo_color = Color(0.22, 0.24, 0.28)
+	bracer_mat.roughness = 0.58
+
+	var holo_mat: StandardMaterial3D = StandardMaterial3D.new()
+	holo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	holo_mat.albedo_color = Color(0.22, 0.92, 0.98)
+
 	# Right arm gripping the blaster handle
 	var right_wrist: Vector3 = Vector3(0.01, -0.10, 0.14)
 	var right_shoulder: Vector3 = Vector3(0.32, -0.34, 0.64)
-	_add_arm_limb(parent, right_shoulder, right_wrist, 0.068, 0.052, sleeve_mat, cuff_mat)
-	_add_hand(parent, right_wrist + Vector3(-0.005, 0.01, -0.025), Vector3(0.075, 0.085, 0.095), glove_mat, skin_mat, true)
+	_add_arm_limb(parent, right_shoulder, right_wrist, 0.068, 0.052, sleeve_mat, cuff_mat, bracer_mat, null)
+	_add_hand(parent, right_wrist + Vector3(-0.005, 0.01, -0.025), Vector3(0.075, 0.085, 0.095), glove_mat, skin_mat, bracer_mat, true)
 
-	# Left arm supporting the blaster forend
+	# Left arm supporting the blaster forend (with glowing cyan wrist indicator)
 	var left_wrist: Vector3 = Vector3(-0.04, -0.06, -0.18)
 	var left_shoulder: Vector3 = Vector3(-0.46, -0.38, 0.46)
-	_add_arm_limb(parent, left_shoulder, left_wrist, 0.068, 0.050, sleeve_mat, cuff_mat)
-	_add_hand(parent, left_wrist + Vector3(0.02, 0.018, -0.01), Vector3(0.085, 0.065, 0.10), glove_mat, skin_mat, false)
+	_add_arm_limb(parent, left_shoulder, left_wrist, 0.068, 0.050, sleeve_mat, cuff_mat, bracer_mat, holo_mat)
+	_add_hand(parent, left_wrist + Vector3(0.02, 0.018, -0.01), Vector3(0.085, 0.065, 0.10), glove_mat, skin_mat, bracer_mat, false)
 
 
 func _add_arm_limb(
@@ -282,7 +297,9 @@ func _add_arm_limb(
 	radius_start: float,
 	radius_end: float,
 	sleeve_mat: Material,
-	cuff_mat: Material
+	cuff_mat: Material,
+	bracer_mat: Material,
+	holo_mat: Material
 ) -> void:
 	var vec: Vector3 = end_pos - start_pos
 	var length: float = vec.length()
@@ -314,6 +331,26 @@ func _add_arm_limb(
 	_orient_mesh_between(cuff, cuff_start, end_pos)
 	parent.add_child(cuff)
 
+	# Armored sci-fi forearm bracer plate
+	var bracer_start: Vector3 = end_pos - vec.normalized() * 0.28
+	var bracer_end: Vector3 = end_pos - vec.normalized() * 0.07
+	var bracer_mesh: BoxMesh = BoxMesh.new()
+	bracer_mesh.size = Vector3(radius_end * 1.7, 0.21, radius_end * 1.15)
+	var bracer: MeshInstance3D = MeshInstance3D.new()
+	bracer.mesh = bracer_mesh
+	bracer.material_override = bracer_mat
+	_orient_mesh_between(bracer, bracer_start, bracer_end)
+	parent.add_child(bracer)
+
+	if holo_mat != null:
+		var band_mesh: BoxMesh = BoxMesh.new()
+		band_mesh.size = Vector3(radius_end * 1.35, 0.055, radius_end * 1.45)
+		var band: MeshInstance3D = MeshInstance3D.new()
+		band.mesh = band_mesh
+		band.material_override = holo_mat
+		band.position = Vector3(0.0, 0.045, 0.015)
+		bracer.add_child(band)
+
 
 func _add_hand(
 	parent: Node3D,
@@ -321,6 +358,7 @@ func _add_hand(
 	palm_size: Vector3,
 	glove_mat: Material,
 	skin_mat: Material,
+	bracer_mat: Material,
 	is_right: bool
 ) -> void:
 	var palm_mesh: BoxMesh = BoxMesh.new()
@@ -332,6 +370,26 @@ func _add_hand(
 	palm.position = pos
 	palm.rotation = Vector3(0.15, -0.1 if is_right else 0.25, 0.08 if is_right else -0.2)
 	parent.add_child(palm)
+
+	# Knuckle guard armor plate
+	var knuckle_mesh: BoxMesh = BoxMesh.new()
+	knuckle_mesh.size = Vector3(palm_size.x * 1.06, 0.022, palm_size.z * 0.55)
+	var knuckle: MeshInstance3D = MeshInstance3D.new()
+	knuckle.mesh = knuckle_mesh
+	knuckle.material_override = bracer_mat
+	knuckle.position = Vector3(0.0, palm_size.y * 0.45, -palm_size.z * 0.14)
+	palm.add_child(knuckle)
+
+	# Thumb angled naturally around the grip
+	var thumb_dir: float = -1.0 if is_right else 1.0
+	var thumb_mesh: BoxMesh = BoxMesh.new()
+	thumb_mesh.size = Vector3(0.024, 0.024, 0.055)
+	var thumb: MeshInstance3D = MeshInstance3D.new()
+	thumb.mesh = thumb_mesh
+	thumb.material_override = skin_mat
+	thumb.position = Vector3(thumb_dir * (palm_size.x * 0.52), palm_size.y * 0.22, -palm_size.z * 0.05)
+	thumb.rotation = Vector3(-0.25, thumb_dir * 0.55, 0.0)
+	palm.add_child(thumb)
 
 	var finger_dir: float = -1.0 if is_right else 1.0
 	for i: int in range(3):
@@ -346,6 +404,16 @@ func _add_hand(
 			-palm_size.z * 0.25
 		)
 		palm.add_child(finger)
+
+	if is_right:
+		var trig_mesh: BoxMesh = BoxMesh.new()
+		trig_mesh.size = Vector3(0.020, 0.020, 0.056)
+		var trig: MeshInstance3D = MeshInstance3D.new()
+		trig.mesh = trig_mesh
+		trig.material_override = skin_mat
+		trig.position = Vector3(-palm_size.x * 0.36, 0.022, -0.025)
+		palm.add_child(trig)
+		_trigger_finger = trig
 
 
 func _orient_mesh_between(node: Node3D, start_pos: Vector3, end_pos: Vector3) -> void:

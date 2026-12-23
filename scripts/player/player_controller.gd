@@ -8,6 +8,11 @@ signal stepped
 @export var hollow_sphere_path: NodePath
 @export var walk_speed: float = 9.5
 @export var sprint_speed: float = 15.8
+@export var crouch_speed: float = 5.6
+@export var standing_height: float = 2.35
+@export var crouch_height: float = 1.50
+@export var standing_eye_y: float = 2.12
+@export var crouch_eye_y: float = 1.32
 @export var ground_accel: float = 14.0
 @export var air_accel: float = 4.5
 @export var gravity: float = 22.0
@@ -22,10 +27,13 @@ signal stepped
 
 @onready var _camera_pivot: Node3D = $CameraPivot
 @onready var _camera: Camera3D = $CameraPivot/Camera3D
+@onready var _collision_shape: CollisionShape3D = $CollisionShape3D
 
 var horizontal_speed_ratio: float = 0.0
 var vertical_velocity_local: float = 0.0
 var is_grounded: bool = false
+var is_crouching: bool = false
+var walk_cycle_phase: float = 0.0
 var last_mouse_delta: Vector2 = Vector2.ZERO
 
 var _sphere_center: Vector3 = Vector3.ZERO
@@ -33,6 +41,7 @@ var _pitch: float = 0.0
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
 var _step_timer: float = 0.25
+var _current_height: float = 2.35
 
 
 func _ready() -> void:
@@ -41,6 +50,8 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(58.0)
 	floor_snap_length = 0.45
 	floor_stop_on_slope = true
+	_current_height = standing_height
+	_apply_height(standing_height, standing_eye_y)
 
 	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
 	if hollow_sphere != null:
@@ -124,7 +135,19 @@ func _physics_process(delta: float) -> void:
 	if wish_dir.length_squared() > 0.0001:
 		wish_dir = wish_dir.normalized()
 
-	var speed: float = sprint_speed if Input.is_action_pressed("sprint") else walk_speed
+	var want_crouch: bool = Input.is_action_pressed("crouch") or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C)
+	if want_crouch:
+		is_crouching = true
+	elif is_crouching and _can_stand_up(target_up):
+		is_crouching = false
+
+	var target_h: float = crouch_height if is_crouching else standing_height
+	var target_eye: float = crouch_eye_y if is_crouching else standing_eye_y
+	_current_height = lerpf(_current_height, target_h, clampf(delta * 11.0, 0.0, 1.0))
+	var eye_y: float = lerpf(_camera_pivot.position.y if _camera_pivot != null else target_eye, target_eye, clampf(delta * 11.0, 0.0, 1.0))
+	_apply_height(_current_height, eye_y)
+
+	var speed: float = crouch_speed if is_crouching else (sprint_speed if Input.is_action_pressed("sprint") else walk_speed)
 	var accel: float = ground_accel if is_on_floor() else air_accel
 	horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
 
@@ -152,16 +175,24 @@ func _physics_process(delta: float) -> void:
 	if is_grounded and not was_grounded and prev_vertical_speed < -2.5:
 		landed.emit(absf(prev_vertical_speed))
 
+	if is_grounded and horizontal_speed_ratio > 0.1:
+		walk_cycle_phase += delta * (6.5 + horizontal_speed_ratio * 5.0)
+
 	if is_grounded and horizontal_speed_ratio > 0.25:
 		_step_timer -= delta
 		if _step_timer <= 0.0:
 			stepped.emit()
-			_step_timer = 0.28 if Input.is_action_pressed("sprint") else 0.42
+			if is_crouching:
+				_step_timer = 0.56
+			elif Input.is_action_pressed("sprint"):
+				_step_timer = 0.28
+			else:
+				_step_timer = 0.42
 	else:
 		_step_timer = minf(_step_timer, 0.14)
 
 	if _camera != null:
-		var target_fov: float = 87.0 if (Input.is_action_pressed("sprint") and horizontal_speed_ratio > 0.8) else 80.0
+		var target_fov: float = 87.0 if (not is_crouching and Input.is_action_pressed("sprint") and horizontal_speed_ratio > 0.8) else 80.0
 		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
 
 
@@ -169,6 +200,26 @@ func consume_mouse_delta() -> Vector2:
 	var delta: Vector2 = last_mouse_delta
 	last_mouse_delta = Vector2.ZERO
 	return delta
+
+
+func _apply_height(height: float, eye_y: float) -> void:
+	if _collision_shape != null:
+		var cap: CapsuleShape3D = _collision_shape.shape as CapsuleShape3D
+		if cap != null:
+			cap.height = height
+		_collision_shape.position.y = height * 0.5
+	if _camera_pivot != null:
+		_camera_pivot.position.y = eye_y
+
+
+func _can_stand_up(target_up: Vector3) -> bool:
+	var from_pos: Vector3 = global_position + target_up * crouch_height
+	var to_pos: Vector3 = from_pos + target_up * 0.90
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_pos, to_pos)
+	query.collision_mask = 1 | 2
+	query.exclude = [get_rid()]
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.is_empty()
 
 
 func _align_basis_immediate(target_up: Vector3) -> void:

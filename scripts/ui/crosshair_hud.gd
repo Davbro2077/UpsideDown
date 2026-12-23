@@ -77,7 +77,7 @@ func _build_ui() -> void:
 	_update_crosshair_rects()
 
 	var hint: Label = Label.new()
-	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | ЛКМ — огонь | 1–6 — бластер | R — новый раунд | Esc — курсор"
+	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | C/Ctrl — присесть | ЛКМ — огонь | 1–6 — бластер | R — новый раунд | Esc — курсор"
 	hint.position = Vector2(18.0, 14.0)
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
