@@ -81,6 +81,9 @@ func _build_prop() -> void:
 
 	var aabb: AABB = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 1.0, 0.8))
 	var built_from_glb: bool = false
+	var model_scale: float = 1.0
+	var model_offset: Vector3 = Vector3.ZERO
+	var model_ref: Node3D = null
 
 	if asset_path != "" and ResourceLoader.exists(asset_path):
 		var packed: PackedScene = null
@@ -103,15 +106,17 @@ func _build_prop() -> void:
 					if resource_pool.has("aabb"):
 						(resource_pool["aabb"] as Dictionary)[asset_path] = raw_aabb
 				var raw_h: float = maxf(raw_aabb.size.y, 0.05)
-				var s: float = target_height / raw_h
-				model.scale = Vector3.ONE * s
+				model_scale = target_height / raw_h
+				model.scale = Vector3.ONE * model_scale
 				# Center horizontally and rest bottom strictly at local Y = 0.
-				var center: Vector3 = (raw_aabb.position + raw_aabb.size * 0.5) * s
-				model.position = Vector3(-center.x, -raw_aabb.position.y * s, -center.z)
+				var center: Vector3 = (raw_aabb.position + raw_aabb.size * 0.5) * model_scale
+				model_offset = Vector3(-center.x, -raw_aabb.position.y * model_scale, -center.z)
+				model.position = model_offset
 				aabb = AABB(
-					Vector3(-raw_aabb.size.x * s * 0.5, 0.0, -raw_aabb.size.z * s * 0.5),
-					raw_aabb.size * s
+					Vector3(-raw_aabb.size.x * model_scale * 0.5, 0.0, -raw_aabb.size.z * model_scale * 0.5),
+					raw_aabb.size * model_scale
 				)
+				model_ref = model
 				built_from_glb = true
 
 	if not built_from_glb:
@@ -170,22 +175,59 @@ func _build_prop() -> void:
 		band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_visual_root.add_child(band)
 
-	var col: CollisionShape3D = CollisionShape3D.new()
-	if kind == PropKind.EXPLOSIVE_BARREL:
-		var cyl_shape: CylinderShape3D = CylinderShape3D.new()
-		cyl_shape.radius = maxf(aabb.size.x, aabb.size.z) * 0.52
-		cyl_shape.height = maxf(aabb.size.y, 0.4)
-		col.shape = cyl_shape
-	else:
-		var box_shape: BoxShape3D = BoxShape3D.new()
-		box_shape.size = Vector3(
-			maxf(aabb.size.x, 0.4),
-			maxf(aabb.size.y, 0.4),
-			maxf(aabb.size.z, 0.4)
-		)
-		col.shape = box_shape
-	col.position = Vector3(0.0, aabb.size.y * 0.5, 0.0)
-	add_child(col)
+	# Attach exact 1:1 per-mesh ConvexPolygonShape3D matching the 3D prop model.
+	var added_convex: bool = false
+	if built_from_glb and model_ref != null:
+		var convex_cache: Dictionary = resource_pool["convex_cache"] as Dictionary if resource_pool.has("convex_cache") else {}
+		var entries: Array
+		if convex_cache.has(asset_path):
+			entries = convex_cache[asset_path] as Array
+		else:
+			entries = _build_convex_entries(model_ref)
+			if resource_pool.has("convex_cache"):
+				convex_cache[asset_path] = entries
+		for e_var: Variant in entries:
+			var entry: Dictionary = e_var as Dictionary
+			var c_col: CollisionShape3D = CollisionShape3D.new()
+			c_col.shape = entry["shape"] as Shape3D
+			var rel_xf: Transform3D = entry["xform"] as Transform3D
+			c_col.transform = Transform3D(rel_xf.basis.scaled(Vector3.ONE * model_scale), model_offset + rel_xf.origin * model_scale)
+			add_child(c_col)
+			added_convex = true
+
+	if not added_convex:
+		var col: CollisionShape3D = CollisionShape3D.new()
+		if kind == PropKind.EXPLOSIVE_BARREL:
+			var cyl_shape: CylinderShape3D = CylinderShape3D.new()
+			cyl_shape.radius = maxf(aabb.size.x, aabb.size.z) * 0.52
+			cyl_shape.height = maxf(aabb.size.y, 0.4)
+			col.shape = cyl_shape
+		else:
+			var box_shape: BoxShape3D = BoxShape3D.new()
+			box_shape.size = Vector3(
+				maxf(aabb.size.x, 0.4),
+				maxf(aabb.size.y, 0.4),
+				maxf(aabb.size.z, 0.4)
+			)
+			col.shape = box_shape
+		col.position = Vector3(0.0, aabb.size.y * 0.5, 0.0)
+		add_child(col)
+
+
+func _build_convex_entries(model: Node3D) -> Array:
+	var out: Array = []
+	var list: Array[MeshInstance3D] = []
+	_collect_meshes(model, list)
+	for mi: MeshInstance3D in list:
+		if mi.mesh == null:
+			continue
+		var convex: ConvexPolygonShape3D = mi.mesh.create_convex_shape(true, false)
+		if convex != null:
+			out.append({
+				"shape": convex,
+				"xform": _rel_transform(model, mi),
+			})
+	return out
 
 
 func _fix_materials(node: Node, hazard_red: bool) -> void:

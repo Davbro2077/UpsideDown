@@ -43,6 +43,8 @@ var _sense_timer: float = 0.0
 var _cached_steer_dir: Vector3 = Vector3.ZERO
 var _cached_should_hop: bool = false
 var _cached_underwater: bool = false
+var _flinch_amount: float = 0.0
+var _head_yaw_cur: float = 0.0
 var _anim_skip: int = 0
 
 var _visual_root: Node3D = null
@@ -203,6 +205,8 @@ func _build_visual() -> void:
 
 			if _head != null:
 				_attach_glowing_eyes(_head, eye_col, Vector3(0.0, 0.105, 0.095), 0.022, 0.036)
+			if archetype == Archetype.BRUTE:
+				_attach_brute_armor()
 			built_from_glb = true
 
 	if not built_from_glb:
@@ -266,6 +270,47 @@ func _attach_glowing_eyes(head_node: Node3D, col: Color, center_pos: Vector3, ey
 		head_node.add_child(eye)
 
 
+func _attach_brute_armor() -> void:
+	var armor_mat: StandardMaterial3D = StandardMaterial3D.new()
+	armor_mat.albedo_color = Color(0.18, 0.13, 0.14)
+	armor_mat.roughness = 0.55
+	armor_mat.metallic = 0.35
+
+	var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.albedo_color = Color(1.0, 0.22, 0.14)
+
+	var pauldron_mesh: BoxMesh = BoxMesh.new()
+	pauldron_mesh.size = Vector3(0.11, 0.075, 0.13)
+
+	if _arm_left != null:
+		var pl: MeshInstance3D = MeshInstance3D.new()
+		pl.mesh = pauldron_mesh
+		pl.material_override = armor_mat
+		pl.position = Vector3(0.02, 0.015, 0.0)
+		pl.rotation = Vector3(0.0, 0.0, -0.22)
+		_arm_left.add_child(pl)
+	if _arm_right != null:
+		var pr: MeshInstance3D = MeshInstance3D.new()
+		pr.mesh = pauldron_mesh
+		pr.material_override = armor_mat
+		pr.position = Vector3(-0.02, 0.015, 0.0)
+		pr.rotation = Vector3(0.0, 0.0, 0.22)
+		_arm_right.add_child(pr)
+	if _torso != null:
+		var core_mesh: SphereMesh = SphereMesh.new()
+		core_mesh.radius = 0.042
+		core_mesh.height = 0.084
+		core_mesh.radial_segments = 8
+		core_mesh.rings = 4
+		var core: MeshInstance3D = MeshInstance3D.new()
+		core.mesh = core_mesh
+		core.material_override = core_mat
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		core.position = Vector3(0.0, 0.11, 0.095)
+		_torso.add_child(core)
+
+
 func _build_hp_bar() -> void:
 	_hp_bar_root = Node3D.new()
 	_hp_bar_root.name = "HPBar"
@@ -322,6 +367,8 @@ func _physics_process(delta: float) -> void:
 		_hit_flash_timer = maxf(_hit_flash_timer - delta, 0.0)
 		if _hit_flash_timer <= 0.0:
 			_restore_colors()
+	if _flinch_amount > 0.0:
+		_flinch_amount = maxf(_flinch_amount - delta * 7.5, 0.0)
 
 	var center: Vector3 = hollow_sphere.global_position if hollow_sphere != null else Vector3.ZERO
 	var offset: Vector3 = global_position - center
@@ -426,8 +473,9 @@ func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
 	var final_dmg: float = damage * (2.0 if is_headshot else 1.0)
 	_hp -= final_dmg
 
-	# Hit knockback + brief white/crimson flash.
+	# Hit knockback + brief flash + flinch snap.
 	velocity += (-hit_normal.normalized() * 4.5) + (up_direction * 1.4)
+	_flinch_amount = 1.4 if is_headshot else 1.0
 	_apply_hit_flash()
 
 	if _hp_bar_root != null and _hp_bar_fill != null:
@@ -441,32 +489,90 @@ func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
 
 	if _hp <= 0.0:
 		_dead = true
+		collision_layer = 0
+		collision_mask = 0
+		if _hp_bar_root != null:
+			_hp_bar_root.visible = false
 		var death_pos: Vector3 = global_position + up_direction * (zombie_height * 0.5)
 		_spawn_burst(death_pos, Color(0.32, 0.85, 0.24, 0.95) if archetype != Archetype.BRUTE else Color(0.95, 0.25, 0.18, 0.95), 9, 3.4)
 		died.emit(self, points, global_position, up_direction, archetype == Archetype.BRUTE)
-		queue_free()
+		if _visual_root != null:
+			var collapse: Tween = create_tween()
+			collapse.set_parallel(true)
+			collapse.tween_property(_visual_root, "rotation:x", -1.45, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			collapse.tween_property(_visual_root, "position:y", 0.14, 0.28)
+			collapse.tween_property(_visual_root, "scale", Vector3.ONE * 0.05, 0.34)
+			collapse.set_parallel(false)
+			collapse.tween_callback(queue_free)
+		else:
+			queue_free()
 
 
 func _animate_limbs(delta: float, speed_ratio: float) -> void:
-	var rate: float = 5.5 if archetype == Archetype.SHAMBLER else (9.2 if archetype == Archetype.RUNNER else 4.2)
+	var sr: float = clampf(speed_ratio, 0.15, 1.35)
+	var rate: float = 5.4 if archetype == Archetype.SHAMBLER else (9.6 if archetype == Archetype.RUNNER else 4.1)
 	_walk_phase += delta * rate * clampf(speed_ratio, 0.25, 1.4)
-	var swing: float = sin(_walk_phase) * 0.52 * clampf(speed_ratio, 0.0, 1.2)
-	var swipe: float = sin(_attack_anim * PI) * 0.85
+	var base_swing: float = sin(_walk_phase) * 0.54 * sr
+	var swipe: float = sin(_attack_anim * PI) * 0.95
+	var flinch_kick: float = _flinch_amount * 0.36
 
-	if _leg_left != null:
-		_leg_left.rotation.x = _leg_base_rot_l.x + swing
-	if _leg_right != null:
-		_leg_right.rotation.x = _leg_base_rot_r.x - swing
-	if _arm_left != null:
-		# Outstretched zombie reaching arms (+Z inside rotated GLB model faces -Z in world).
-		_arm_left.rotation.x = _arm_base_rot_l.x - 1.32 + sin(_walk_phase * 0.7) * 0.14 - swipe
-	if _arm_right != null:
-		_arm_right.rotation.x = _arm_base_rot_r.x - 1.32 - sin(_walk_phase * 0.7) * 0.14 - swipe * 1.15
-	if _torso != null:
-		_torso.rotation.z = _torso_base_rot.z + sin(_walk_phase) * 0.07 * clampf(speed_ratio, 0.2, 1.2)
-		_torso.rotation.x = _torso_base_rot.x + 0.12 + swipe * 0.18
+	if _visual_root != null and not _dead:
+		var bounce_amp: float = 0.06 if archetype == Archetype.RUNNER else (0.045 if archetype == Archetype.BRUTE else 0.032)
+		_visual_root.position.y = absf(sin(_walk_phase)) * bounce_amp * sr
+
+	if archetype == Archetype.RUNNER:
+		if _leg_left != null:
+			_leg_left.rotation.x = _leg_base_rot_l.x + base_swing * 1.25
+		if _leg_right != null:
+			_leg_right.rotation.x = _leg_base_rot_r.x - base_swing * 1.25
+		if _arm_left != null:
+			_arm_left.rotation.x = _arm_base_rot_l.x - 0.78 - base_swing * 1.15 - swipe
+		if _arm_right != null:
+			_arm_right.rotation.x = _arm_base_rot_r.x - 0.78 + base_swing * 1.15 - swipe * 1.15
+		if _torso != null:
+			_torso.rotation.x = _torso_base_rot.x + 0.30 + swipe * 0.20 - flinch_kick
+			_torso.rotation.z = _torso_base_rot.z + sin(_walk_phase) * 0.06 * sr
+	elif archetype == Archetype.BRUTE:
+		if _leg_left != null:
+			_leg_left.rotation.x = _leg_base_rot_l.x + base_swing * 0.85
+		if _leg_right != null:
+			_leg_right.rotation.x = _leg_base_rot_r.x - base_swing * 0.85
+		var slam: float = swipe * 1.45
+		if _arm_left != null:
+			_arm_left.rotation.x = _arm_base_rot_l.x - 1.18 + sin(_walk_phase * 0.7) * 0.12 - slam
+		if _arm_right != null:
+			_arm_right.rotation.x = _arm_base_rot_r.x - 1.18 - sin(_walk_phase * 0.7) * 0.12 - slam
+		if _torso != null:
+			_torso.rotation.x = _torso_base_rot.x + 0.14 + swipe * 0.28 - flinch_kick * 0.65
+			_torso.rotation.z = _torso_base_rot.z + sin(_walk_phase) * 0.11 * sr
+	else:
+		# Shambler: asymmetric limping gait with reaching claws.
+		if _leg_left != null:
+			_leg_left.rotation.x = _leg_base_rot_l.x + base_swing * 1.18
+		if _leg_right != null:
+			_leg_right.rotation.x = _leg_base_rot_r.x - base_swing * 0.72
+		if _arm_left != null:
+			_arm_left.rotation.x = _arm_base_rot_l.x - 1.32 + sin(_walk_phase * 0.8) * 0.22 - swipe
+		if _arm_right != null:
+			_arm_right.rotation.x = _arm_base_rot_r.x - 1.24 - cos(_walk_phase * 0.75) * 0.24 - swipe * 1.15
+		if _torso != null:
+			_torso.rotation.x = _torso_base_rot.x + 0.14 + swipe * 0.18 - flinch_kick
+			_torso.rotation.z = _torso_base_rot.z + sin(_walk_phase) * 0.10 * sr
+
 	if _head != null:
-		_head.rotation.z = sin(_walk_phase * 0.5) * 0.08
+		var target_yaw: float = 0.0
+		if player != null and not player.is_dead:
+			var to_p: Vector3 = player.global_position - global_position
+			if to_p.length_squared() < 576.0:
+				var tangent_p: Vector3 = (to_p - up_direction * to_p.dot(up_direction)).normalized()
+				var fwd: Vector3 = (-global_transform.basis.z)
+				fwd = (fwd - up_direction * fwd.dot(up_direction)).normalized()
+				if tangent_p.length_squared() > 0.01 and fwd.length_squared() > 0.01:
+					target_yaw = clampf(fwd.signed_angle_to(tangent_p, up_direction), -0.55, 0.55)
+		_head_yaw_cur = lerpf(_head_yaw_cur, target_yaw, clampf(delta * 6.0, 0.0, 1.0))
+		_head.rotation.y = _head_yaw_cur
+		_head.rotation.x = -_flinch_amount * 0.32
+		_head.rotation.z = sin(_walk_phase * 0.5) * 0.09
 
 
 func _steer_around_obstacles(desired_dir: Vector3, up_dir: Vector3) -> Vector3:

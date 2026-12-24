@@ -12,8 +12,12 @@ signal target_destroyed(points: int, target_node: SphereTarget)
 @export var spin_speed: float = 1.4
 @export var bob_amp: float = 0.22
 
+var hollow_sphere: HollowSphere = null
+var base_dir: Vector3 = Vector3.DOWN
+
 var _hp: float = 50.0
 var _visual_pivot: Node3D = null
+var _thruster_ring: Node3D = null
 var _col_shape: CollisionShape3D = null
 var _time: float = 0.0
 var _base_visual_y: float = 0.0
@@ -67,30 +71,111 @@ func _ready() -> void:
 	_col_shape.rotation.z = PI * 0.5
 	add_child(_col_shape)
 
-	# Glowing vertical tether visually anchoring the target to the inner sphere wall.
-	var pole_mesh: CylinderMesh = CylinderMesh.new()
-	pole_mesh.top_radius = 0.04
-	pole_mesh.bottom_radius = 0.08
-	pole_mesh.height = 1.9
-	pole_mesh.radial_segments = 8
+	if is_moving:
+		# Sci-fi hover-drone thruster pod instead of a dangling mid-air stick.
+		var pod_mat: StandardMaterial3D = StandardMaterial3D.new()
+		pod_mat.albedo_color = Color(0.18, 0.22, 0.28)
+		pod_mat.roughness = 0.50
+		pod_mat.metallic = 0.45
 
-	var pole_mat: StandardMaterial3D = StandardMaterial3D.new()
-	pole_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	pole_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	pole_mat.albedo_color = Color(0.95, 0.35, 0.25, 0.65)
+		var pod_mesh: CylinderMesh = CylinderMesh.new()
+		pod_mesh.top_radius = 0.34
+		pod_mesh.bottom_radius = 0.18
+		pod_mesh.height = 0.28
+		pod_mesh.radial_segments = 10
+		var pod: MeshInstance3D = MeshInstance3D.new()
+		pod.mesh = pod_mesh
+		pod.material_override = pod_mat
+		pod.position = Vector3(0.0, -0.74, 0.0)
+		add_child(pod)
 
-	var pole: MeshInstance3D = MeshInstance3D.new()
-	pole.mesh = pole_mesh
-	pole.material_override = pole_mat
-	pole.position = Vector3(0.0, -0.95, 0.0)
-	pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(pole)
+		var ring_mesh: TorusMesh = TorusMesh.new()
+		ring_mesh.inner_radius = 0.32
+		ring_mesh.outer_radius = 0.42
+		ring_mesh.rings = 16
+		ring_mesh.ring_segments = 8
+		var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.albedo_color = Color(0.24, 0.94, 1.0)
+		var ring: MeshInstance3D = MeshInstance3D.new()
+		ring.mesh = ring_mesh
+		ring.material_override = ring_mat
+		ring.position = Vector3(0.0, -0.76, 0.0)
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ring)
+		_thruster_ring = ring
+
+		var core_mesh: SphereMesh = SphereMesh.new()
+		core_mesh.radius = 0.14
+		core_mesh.height = 0.28
+		core_mesh.radial_segments = 8
+		core_mesh.rings = 4
+		var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		core_mat.albedo_color = Color(1.0, 0.72, 0.24, 0.88)
+		var core: MeshInstance3D = MeshInstance3D.new()
+		core.mesh = core_mesh
+		core.material_override = core_mat
+		core.position = Vector3(0.0, -0.92, 0.0)
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(core)
+	else:
+		# Grounded stationary pedestal embedded firmly into any slope.
+		var post_mat: StandardMaterial3D = StandardMaterial3D.new()
+		post_mat.albedo_color = Color(0.24, 0.27, 0.32)
+		post_mat.roughness = 0.62
+		post_mat.metallic = 0.35
+
+		var pole_mesh: CylinderMesh = CylinderMesh.new()
+		pole_mesh.top_radius = 0.055
+		pole_mesh.bottom_radius = 0.095
+		pole_mesh.height = 2.30
+		pole_mesh.radial_segments = 8
+		var pole: MeshInstance3D = MeshInstance3D.new()
+		pole.mesh = pole_mesh
+		pole.material_override = post_mat
+		pole.position = Vector3(0.0, -1.15, 0.0)
+		add_child(pole)
+
+		var base_mesh: CylinderMesh = CylinderMesh.new()
+		base_mesh.top_radius = 0.44
+		base_mesh.bottom_radius = 0.54
+		base_mesh.height = 0.34
+		base_mesh.radial_segments = 10
+		var base_plate: MeshInstance3D = MeshInstance3D.new()
+		base_plate.mesh = base_mesh
+		base_plate.material_override = post_mat
+		base_plate.position = Vector3(0.0, -2.02, 0.0)
+		add_child(base_plate)
+
+		var stand_col: CollisionShape3D = CollisionShape3D.new()
+		var stand_cyl: CylinderShape3D = CylinderShape3D.new()
+		stand_cyl.radius = 0.095
+		stand_cyl.height = 2.0
+		stand_col.shape = stand_cyl
+		stand_col.position = Vector3(0.0, -1.0, 0.0)
+		add_child(stand_col)
 
 
 func _process(delta: float) -> void:
 	_time += delta
 	if is_moving:
-		global_position = _base_position + _move_axis * sin(_time * move_speed) * move_radius
+		if hollow_sphere != null:
+			var ang_off: float = sin(_time * move_speed) * (move_radius / maxf(hollow_sphere.sphere_radius, 10.0))
+			var patrol_dir: Vector3 = (base_dir + _move_axis * ang_off).normalized()
+			var up_dir: Vector3 = -patrol_dir
+			var is_water: bool = hollow_sphere.is_underwater_at(patrol_dir, 0.0)
+			var anchor_pos: Vector3 = (patrol_dir * hollow_sphere.get_water_radius()) if is_water else (hollow_sphere.get_exact_surface_hit(patrol_dir)["pos"] as Vector3)
+			global_position = anchor_pos + up_dir * 2.95
+			var bank: float = cos(_time * move_speed) * 0.14
+			if _visual_pivot != null:
+				_visual_pivot.rotation.z = bank
+		else:
+			global_position = _base_position + _move_axis * sin(_time * move_speed) * move_radius
+		if _thruster_ring != null:
+			_thruster_ring.rotation.y += delta * 4.2
+			_thruster_ring.rotation.z = sin(_time * 2.8) * 0.16
 	var bob_y: float = _base_visual_y + sin(_time * 2.4) * bob_amp
 	if _visual_pivot != null:
 		_visual_pivot.rotation.y += spin_speed * delta

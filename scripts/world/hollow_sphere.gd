@@ -20,6 +20,13 @@ var _ridge_noise: FastNoiseLite = FastNoiseLite.new()
 var _trail_noise: FastNoiseLite = FastNoiseLite.new()
 var _noise_ready: bool = false
 
+var _unit_verts: PackedVector3Array = PackedVector3Array()
+var _displaced_verts: PackedVector3Array = PackedVector3Array()
+var _root_faces: Array[Vector3i] = []
+var _level_faces: Array = []
+var _oriented_faces: Array[Vector3i] = []
+var _obstacles: Array[Dictionary] = []
+
 
 func _ready() -> void:
 	_setup_noise()
@@ -115,6 +122,138 @@ func get_surface_point_at(unit_dir: Vector3) -> Vector3:
 	return dir * get_surface_radius_at(dir)
 
 
+func clear_obstacles() -> void:
+	_obstacles.clear()
+
+
+func register_obstacle(unit_dir: Vector3, radius_m: float) -> void:
+	_obstacles.append({
+		"dir": unit_dir.normalized(),
+		"radius": maxf(radius_m, 0.25),
+	})
+
+
+func is_space_free(unit_dir: Vector3, radius_m: float) -> bool:
+	var dir: Vector3 = unit_dir.normalized()
+	var probe_pos: Vector3 = dir * sphere_radius
+	for obs: Dictionary in _obstacles:
+		var obs_dir: Vector3 = obs["dir"] as Vector3
+		var obs_r: float = float(obs["radius"])
+		var min_dist: float = radius_m + obs_r
+		if probe_pos.distance_squared_to(obs_dir * sphere_radius) < (min_dist * min_dist):
+			return false
+	return true
+
+
+func get_exact_surface_hit(unit_dir: Vector3) -> Dictionary:
+	var dir: Vector3 = unit_dir.normalized()
+	if _oriented_faces.is_empty() or _root_faces.is_empty() or _displaced_verts.is_empty():
+		return {
+			"pos": get_surface_point_at(dir),
+			"normal": -dir,
+			"slope_deg": 0.0,
+		}
+
+	# Hierarchical icosphere triangle lookup: O(20 + 4 * subdivisions) dot/cross ops.
+	var best_idx: int = 0
+	var best_score: float = -2.0
+	for i: int in range(_root_faces.size()):
+		var rf: Vector3i = _root_faces[i]
+		var s: float = _tri_containment_score(rf, dir)
+		if s > best_score:
+			best_score = s
+			best_idx = i
+
+	for lvl: int in range(_level_faces.size()):
+		var lvl_arr: Array = _level_faces[lvl] as Array
+		var base_child: int = best_idx * 4
+		var child_best_idx: int = base_child
+		var child_best_score: float = -2.0
+		for k: int in range(4):
+			var ci: int = base_child + k
+			if ci >= lvl_arr.size():
+				continue
+			var cf: Vector3i = lvl_arr[ci] as Vector3i
+			var cs: float = _tri_containment_score(cf, dir)
+			if cs > child_best_score:
+				child_best_score = cs
+				child_best_idx = ci
+		best_idx = child_best_idx
+
+	if best_idx >= _oriented_faces.size():
+		return {
+			"pos": get_surface_point_at(dir),
+			"normal": -dir,
+			"slope_deg": 0.0,
+		}
+
+	var f: Vector3i = _oriented_faces[best_idx]
+	var v0: Vector3 = _displaced_verts[f.x]
+	var v1: Vector3 = _displaced_verts[f.y]
+	var v2: Vector3 = _displaced_verts[f.z]
+	var radial_up: Vector3 = -dir
+	var tri_n: Vector3 = (v2 - v0).cross(v1 - v0)
+	if tri_n.length_squared() < 0.0000001:
+		tri_n = radial_up
+	else:
+		tri_n = tri_n.normalized()
+	if tri_n.dot(radial_up) < 0.0:
+		tri_n = -tri_n
+
+	var denom: float = dir.dot(tri_n)
+	var hit_pos: Vector3
+	if absf(denom) > 0.0001:
+		var r_hit: float = v0.dot(tri_n) / denom
+		hit_pos = dir * r_hit
+	else:
+		hit_pos = get_surface_point_at(dir)
+
+	var slope_cos: float = clampf(tri_n.dot(radial_up), 0.0, 1.0)
+	var slope_deg: float = rad_to_deg(acos(slope_cos))
+	return {
+		"pos": hit_pos,
+		"normal": tri_n,
+		"slope_deg": slope_deg,
+	}
+
+
+func compute_grounded_transform(
+	unit_dir: Vector3,
+	yaw: float,
+	scale_vec: Vector3,
+	align_to_slope: float,
+	footprint_radius: float,
+	base_embed: float
+) -> Transform3D:
+	var dir: Vector3 = unit_dir.normalized()
+	var hit: Dictionary = get_exact_surface_hit(dir)
+	var hit_pos: Vector3 = hit["pos"] as Vector3
+	var tri_n: Vector3 = hit["normal"] as Vector3
+	var radial_up: Vector3 = -dir
+	var chosen_up: Vector3 = radial_up.lerp(tri_n, clampf(align_to_slope, 0.0, 1.0)).normalized()
+
+	var rem_cos: float = clampf(tri_n.dot(chosen_up), 0.35, 1.0)
+	var rem_tan: float = sqrt(maxf(0.0, 1.0 - rem_cos * rem_cos)) / rem_cos
+	var sink: float = footprint_radius * rem_tan + base_embed
+
+	var ref_axis: Vector3 = Vector3.FORWARD if absf(chosen_up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+	var right: Vector3 = ref_axis.cross(chosen_up).normalized()
+	var forward: Vector3 = chosen_up.cross(right).normalized()
+	var basis: Basis = Basis(right, chosen_up, forward).rotated(chosen_up, yaw).scaled(scale_vec)
+	return Transform3D(basis, hit_pos - chosen_up * sink)
+
+
+func _tri_containment_score(face: Vector3i, dir: Vector3) -> float:
+	var u0: Vector3 = _unit_verts[face.x]
+	var u1: Vector3 = _unit_verts[face.y]
+	var u2: Vector3 = _unit_verts[face.z]
+	var sgn: float = 1.0 if u0.cross(u1).dot(u2) >= 0.0 else -1.0
+	var e0: float = u0.cross(u1).dot(dir) * sgn
+	var e1: float = u1.cross(u2).dot(dir) * sgn
+	var e2: float = u2.cross(u0).dot(dir) * sgn
+	return minf(e0, minf(e1, e2))
+
+
 func rebuild() -> void:
 	if _mesh_instance == null:
 		_mesh_instance = get_node_or_null("SphereMeshInstance") as MeshInstance3D
@@ -124,6 +263,7 @@ func rebuild() -> void:
 		return
 
 	_setup_noise()
+	_obstacles.clear()
 
 	var mesh: ArrayMesh = _generate_icosphere_mesh()
 	_mesh_instance.mesh = mesh
@@ -166,6 +306,9 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		Vector3i(4, 9, 5), Vector3i(2, 4, 11), Vector3i(6, 2, 10), Vector3i(8, 6, 7), Vector3i(9, 8, 1),
 	]
 
+	_root_faces = faces.duplicate()
+	_level_faces.clear()
+
 	var midpoint_cache: Dictionary = {}
 	for _s: int in range(subdivisions):
 		var new_faces: Array[Vector3i] = []
@@ -178,6 +321,7 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 			new_faces.append(Vector3i(f.z, c, b))
 			new_faces.append(Vector3i(a, b, c))
 		faces = new_faces
+		_level_faces.append(faces)
 
 	var vert_count: int = vertices.size()
 	var displaced: Array[Vector3] = []
@@ -186,13 +330,18 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 	displaced.resize(vert_count)
 	vert_colors.resize(vert_count)
 	smooth_normals.resize(vert_count)
+	_unit_verts.resize(vert_count)
+	_displaced_verts.resize(vert_count)
 
 	for i: int in range(vert_count):
 		var dir: Vector3 = vertices[i]
 		var elev: float = get_elevation_at(dir)
 		var trail: float = get_trail_mask_at(dir)
 		var wetness: float = 1.0 - smoothstep(water_level_elevation - 0.15, water_level_elevation + 0.55, elev)
-		displaced[i] = dir * (sphere_radius - elev)
+		var pos: Vector3 = dir * (sphere_radius - elev)
+		displaced[i] = pos
+		_unit_verts[i] = dir
+		_displaced_verts[i] = pos
 		vert_colors[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, 1.0)
 		smooth_normals[i] = Vector3.ZERO
 
@@ -225,6 +374,8 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		smooth_normals[i1] += fn
 		smooth_normals[i2] += fn
 		oriented_faces[fi] = Vector3i(i0, i1, i2)
+
+	_oriented_faces = oriented_faces
 
 	for i: int in range(vert_count):
 		if smooth_normals[i].length_squared() > 0.00001:

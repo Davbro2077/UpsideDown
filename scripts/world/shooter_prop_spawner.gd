@@ -50,6 +50,8 @@ var _round_token: int = 0
 var _packed_cache: Dictionary = {}
 var _aabb_cache: Dictionary = {}
 var _mat_cache: Dictionary = {}
+var _shape_cache: Dictionary = {}
+var _convex_cache: Dictionary = {}
 var _prop_pool: Dictionary = {}
 
 
@@ -121,6 +123,7 @@ func _build_prop_pool() -> void:
 		"packed": _packed_cache,
 		"aabb": _aabb_cache,
 		"mat_cache": _mat_cache,
+		"convex_cache": _convex_cache,
 		"hazard_mat": hazard_mat,
 		"band_mat": band_mat,
 		"band_mesh": band_mesh,
@@ -172,43 +175,51 @@ func _spawn_static_cover() -> void:
 		if trail > 0.52 and _rng.randf() < 0.85:
 			continue
 
-		var surface_pos: Vector3 = _hollow_sphere.get_surface_point_at(dir)
+		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
+		if float(hit["slope_deg"]) > 23.0:
+			continue
+		var surface_pos: Vector3 = hit["pos"] as Vector3
 		if surface_pos.distance_to(_spawn_point) < spawn_clear_radius:
+			continue
+		if not _hollow_sphere.is_space_free(dir, 1.65):
 			continue
 
 		var chosen_path: String = valid_covers[_rng.randi_range(0, valid_covers.size() - 1)]
 		var target_h: float = _rng.randf_range(1.28, 1.50)
-		var up: Vector3 = -dir
-		var basis: Basis = _basis_from_up(up, _rng.randf_range(0.0, TAU))
-
-		var cover_node: StaticBody3D = _build_static_cover_body(chosen_path, target_h)
-		if cover_node == null:
+		var built: Dictionary = _build_static_cover_body(chosen_path, target_h)
+		if built.is_empty():
 			continue
-		cover_node.transform = Transform3D(basis, surface_pos - dir * 0.06)
+		var cover_node: StaticBody3D = built["body"] as StaticBody3D
+		var fp_r: float = float(built["footprint_r"])
+		var yaw: float = _rng.randf_range(0.0, TAU)
+		cover_node.transform = _hollow_sphere.compute_grounded_transform(dir, yaw, Vector3.ONE, 0.94, fp_r, 0.03)
 		_static_root.add_child(cover_node)
+		_hollow_sphere.register_obstacle(dir, maxf(fp_r + 0.55, 1.55))
 		_cover_anchors.append(dir)
 
-		# Occasionally stack a second smaller crate beside/atop cover for 2-tier silhouette.
-		if chosen_path.contains("box") and _rng.randf() < 0.42:
-			var side_dir: Vector3 = (dir + basis.x * 0.022).normalized()
-			if _is_valid_land_dir(side_dir):
-				var side_pos: Vector3 = _hollow_sphere.get_surface_point_at(side_dir)
+		# Harmonious micro-composition: place a companion crate beside cargo cover.
+		if chosen_path.contains("box") and _rng.randf() < 0.45:
+			var side_dir: Vector3 = (dir + cover_node.transform.basis.x * 0.028).normalized()
+			if _is_valid_land_dir(side_dir) and float(_hollow_sphere.get_exact_surface_hit(side_dir)["slope_deg"]) <= 24.0:
 				var extra_h: float = _rng.randf_range(1.05, 1.32)
-				var extra_node: StaticBody3D = _build_static_cover_body(chosen_path, extra_h)
-				if extra_node != null:
-					extra_node.transform = Transform3D(_basis_from_up(-side_dir, _rng.randf_range(0.0, TAU)), side_pos - side_dir * 0.05)
+				var extra_built: Dictionary = _build_static_cover_body(chosen_path, extra_h)
+				if not extra_built.is_empty():
+					var extra_node: StaticBody3D = extra_built["body"] as StaticBody3D
+					var e_fp: float = float(extra_built["footprint_r"])
+					extra_node.transform = _hollow_sphere.compute_grounded_transform(side_dir, yaw + _rng.randf_range(-0.35, 0.35), Vector3.ONE, 0.94, e_fp, 0.03)
 					_static_root.add_child(extra_node)
+					_hollow_sphere.register_obstacle(side_dir, maxf(e_fp + 0.35, 1.15))
 
 		placed += 1
 
 
-func _build_static_cover_body(asset_path: String, target_h: float) -> StaticBody3D:
+func _build_static_cover_body(asset_path: String, target_h: float) -> Dictionary:
 	var packed: PackedScene = _get_cached_packed(asset_path)
 	if packed == null:
-		return null
+		return {}
 	var model: Node3D = packed.instantiate() as Node3D
 	if model == null:
-		return null
+		return {}
 
 	var body: StaticBody3D = StaticBody3D.new()
 	body.collision_layer = 2
@@ -219,21 +230,57 @@ func _build_static_cover_body(asset_path: String, target_h: float) -> StaticBody
 	var raw_aabb: AABB = _get_cached_aabb(asset_path, model)
 	var raw_h: float = maxf(raw_aabb.size.y, 0.05)
 	var s: float = target_h / raw_h
-	model.scale = Vector3.ONE * s
 	var center: Vector3 = (raw_aabb.position + raw_aabb.size * 0.5) * s
-	model.position = Vector3(-center.x, -raw_aabb.position.y * s, -center.z)
+	var model_offset: Vector3 = Vector3(-center.x, -raw_aabb.position.y * s, -center.z)
+	model.scale = Vector3.ONE * s
+	model.position = model_offset
 
 	var col: CollisionShape3D = CollisionShape3D.new()
-	var box: BoxShape3D = BoxShape3D.new()
-	box.size = Vector3(
-		maxf(raw_aabb.size.x * s, 0.5),
-		maxf(raw_aabb.size.y * s, 0.5),
-		maxf(raw_aabb.size.z * s, 0.5)
-	)
-	col.shape = box
-	col.position = Vector3(0.0, box.size.y * 0.5, 0.0)
+	col.shape = _get_cached_trimesh(asset_path, model)
+	col.scale = Vector3.ONE * s
+	col.position = model_offset
 	body.add_child(col)
-	return body
+
+	var fp_r: float = maxf(raw_aabb.size.x, raw_aabb.size.z) * s * 0.5
+	return {"body": body, "footprint_r": fp_r}
+
+
+func _get_cached_trimesh(asset_path: String, model: Node3D) -> Shape3D:
+	if _shape_cache.has(asset_path):
+		return _shape_cache[asset_path] as Shape3D
+
+	var list: Array[MeshInstance3D] = []
+	_collect_meshes(model, list)
+	var combined: ArrayMesh = ArrayMesh.new()
+	var added: int = 0
+	for mi: MeshInstance3D in list:
+		if mi.mesh == null:
+			continue
+		var rel: Transform3D = _rel_transform(model, mi)
+		for s: int in range(mi.mesh.get_surface_count()):
+			var arrays: Array = mi.mesh.surface_get_arrays(s)
+			if arrays.is_empty():
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			if verts.is_empty():
+				continue
+			var tv: PackedVector3Array = PackedVector3Array()
+			tv.resize(verts.size())
+			for i: int in range(verts.size()):
+				tv[i] = rel * verts[i]
+			arrays[Mesh.ARRAY_VERTEX] = tv
+			combined.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			added += 1
+
+	var out_shape: Shape3D = null
+	if added > 0:
+		out_shape = combined.create_trimesh_shape()
+	if out_shape == null:
+		var box: BoxShape3D = BoxShape3D.new()
+		box.size = Vector3.ONE
+		out_shape = box
+	_shape_cache[asset_path] = out_shape
+	return out_shape
 
 
 func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
@@ -257,8 +304,13 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 
 		if not _is_valid_land_dir(dir):
 			continue
-		var surface_pos: Vector3 = _hollow_sphere.get_surface_point_at(dir)
+		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
+		if float(hit["slope_deg"]) > 24.0:
+			continue
+		var surface_pos: Vector3 = hit["pos"] as Vector3
 		if surface_pos.distance_to(_spawn_point) < spawn_clear_radius:
+			continue
+		if not _hollow_sphere.is_space_free(dir, 0.90):
 			continue
 		chosen_dir = dir
 		found = true
@@ -266,10 +318,6 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 
 	if not found:
 		return
-
-	var prop_pos: Vector3 = _hollow_sphere.get_surface_point_at(chosen_dir)
-	var up: Vector3 = -chosen_dir
-	var basis: Basis = _basis_from_up(up, _rng.randf_range(0.0, TAU))
 
 	var prop: DestructibleProp = DestructibleProp.new()
 	prop.kind = kind
@@ -281,22 +329,22 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 	else:
 		prop.target_height = _rng.randf_range(0.95, 1.18)
 		prop.max_hp = 50.0
-	prop.transform = Transform3D(basis, prop_pos - chosen_dir * 0.04)
+	var yaw: float = _rng.randf_range(0.0, TAU)
+	prop.transform = _hollow_sphere.compute_grounded_transform(chosen_dir, yaw, Vector3.ONE, 0.94, 0.52, 0.03)
 	prop.destroyed.connect(_on_prop_destroyed)
 	_dynamic_root.add_child(prop)
 
 	# Occasionally spawn a partner explosive barrel nearby for satisfying domino chain reactions.
 	if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL and _rng.randf() < 0.35:
-		var mate_dir: Vector3 = (chosen_dir + basis.x * 0.032).normalized()
-		if _is_valid_land_dir(mate_dir):
-			var mate_pos: Vector3 = _hollow_sphere.get_surface_point_at(mate_dir)
+		var mate_dir: Vector3 = (chosen_dir + prop.transform.basis.x * 0.022).normalized()
+		if _is_valid_land_dir(mate_dir) and float(_hollow_sphere.get_exact_surface_hit(mate_dir)["slope_deg"]) <= 24.0:
 			var mate: DestructibleProp = DestructibleProp.new()
 			mate.kind = DestructibleProp.PropKind.EXPLOSIVE_BARREL
 			mate.asset_path = prop.asset_path
 			mate.resource_pool = _prop_pool
 			mate.target_height = 1.25
 			mate.max_hp = 25.0
-			mate.transform = Transform3D(_basis_from_up(-mate_dir, _rng.randf_range(0.0, TAU)), mate_pos - mate_dir * 0.04)
+			mate.transform = _hollow_sphere.compute_grounded_transform(mate_dir, _rng.randf_range(0.0, TAU), Vector3.ONE, 0.94, 0.45, 0.03)
 			mate.destroyed.connect(_on_prop_destroyed)
 			_dynamic_root.add_child(mate)
 

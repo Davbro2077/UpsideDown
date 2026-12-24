@@ -47,6 +47,10 @@ var _land_vel: float = 0.0
 var _flash_timer: float = 0.0
 var _trigger_pull: float = 0.0
 var _trigger_finger: Node3D = null
+var _left_arm_root: Node3D = null
+var _sprint_blend: float = 0.0
+var _crouch_blend: float = 0.0
+var _fire_sprint_lock: float = 0.0
 var _optic_offset: Vector3 = Vector3(0.0, 0.24, 0.04)
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -150,9 +154,30 @@ func _process(delta: float) -> void:
 	var ads_pos: Vector3 = Vector3(-_optic_offset.x, -_optic_offset.y, -0.34)
 	var target_base: Vector3 = base_position.lerp(ads_pos, ads_blend)
 
+	if _fire_sprint_lock > 0.0:
+		_fire_sprint_lock = maxf(_fire_sprint_lock - delta, 0.0)
+	var want_sprint_pose: bool = (
+		_player != null
+		and grounded
+		and not _player.is_crouching
+		and not _player.is_aiming
+		and _fire_sprint_lock <= 0.0
+		and Input.is_action_pressed("sprint")
+		and speed_ratio > 0.9
+	)
+	_sprint_blend = lerpf(_sprint_blend, 1.0 if want_sprint_pose else 0.0, clampf(delta * 9.5, 0.0, 1.0))
+	var want_crouch: bool = _player != null and _player.is_crouching
+	_crouch_blend = lerpf(_crouch_blend, 1.0 if want_crouch else 0.0, clampf(delta * 10.0, 0.0, 1.0))
+
+	var sprint_pos: Vector3 = Vector3(-0.065, -0.045, 0.035) * _sprint_blend * (1.0 - ads_blend)
+	var sprint_rot: Vector3 = Vector3(-0.12, 0.32, -0.18) * _sprint_blend * (1.0 - ads_blend)
+	var crouch_pos: Vector3 = Vector3(0.0, -0.015, 0.0) * _crouch_blend * (1.0 - ads_blend)
+	var crouch_rot: Vector3 = Vector3(0.0, 0.0, -0.075) * _crouch_blend * (1.0 - ads_blend)
+	var air_pitch: float = clampf(-vertical_vel * 0.006, -0.08, 0.08) * (0.0 if grounded else motion_scale)
+
 	if _weapon_rig != null:
-		_weapon_rig.position = target_base + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
-		_weapon_rig.rotation = (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4, 0.0, 0.0)
+		_weapon_rig.position = target_base + sprint_pos + crouch_pos + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
+		_weapon_rig.rotation = sprint_rot + crouch_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
 
 	# Muzzle flash timer
 	if _flash_timer > 0.0:
@@ -206,6 +231,10 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 		]
 		_muzzle_point.position = muzzle_offsets[clamped_idx]
 
+	if _left_arm_root != null:
+		var foregrip_zs: Array[float] = [0.0, 0.02, 0.07, 0.06, -0.04, -0.05]
+		_left_arm_root.position.z = foregrip_zs[clamped_idx]
+
 	if animate:
 		_equip_offset = 0.24
 
@@ -223,6 +252,7 @@ func trigger_fire() -> void:
 	_recoil_pos += Vector3(0.0, 0.024, 0.095) * recoil_scale
 	_recoil_rot += Vector3(0.13, 0.0, _rng.randf_range(-0.03, 0.03)) * recoil_scale
 	_trigger_pull = 1.0
+	_fire_sprint_lock = 0.28
 	_flash_timer = 0.05
 	if _muzzle_flash != null:
 		_muzzle_flash.visible = true
@@ -308,11 +338,14 @@ func _build_stylized_arms(parent: Node3D) -> void:
 	_add_arm_limb(parent, right_shoulder, right_wrist, 0.068, 0.052, sleeve_mat, cuff_mat, bracer_mat, null)
 	_add_hand(parent, right_wrist + Vector3(-0.005, 0.01, -0.025), Vector3(0.075, 0.085, 0.095), glove_mat, skin_mat, bracer_mat, true)
 
-	# Left arm supporting the blaster forend (with glowing cyan wrist indicator)
+	# Left arm supporting the blaster forend (shifted per blaster length)
+	_left_arm_root = Node3D.new()
+	_left_arm_root.name = "LeftArmRoot"
+	parent.add_child(_left_arm_root)
 	var left_wrist: Vector3 = Vector3(-0.04, -0.06, -0.18)
 	var left_shoulder: Vector3 = Vector3(-0.46, -0.38, 0.46)
-	_add_arm_limb(parent, left_shoulder, left_wrist, 0.068, 0.050, sleeve_mat, cuff_mat, bracer_mat, holo_mat)
-	_add_hand(parent, left_wrist + Vector3(0.02, 0.018, -0.01), Vector3(0.085, 0.065, 0.10), glove_mat, skin_mat, bracer_mat, false)
+	_add_arm_limb(_left_arm_root, left_shoulder, left_wrist, 0.068, 0.050, sleeve_mat, cuff_mat, bracer_mat, holo_mat)
+	_add_hand(_left_arm_root, left_wrist + Vector3(0.02, 0.018, -0.01), Vector3(0.085, 0.065, 0.10), glove_mat, skin_mat, bracer_mat, false)
 
 
 func _add_arm_limb(
