@@ -221,7 +221,7 @@ func _build_convex_entries(model: Node3D) -> Array:
 	for mi: MeshInstance3D in list:
 		if mi.mesh == null:
 			continue
-		var convex: ConvexPolygonShape3D = mi.mesh.create_convex_shape(true, false)
+		var convex: ConvexPolygonShape3D = mi.mesh.create_convex_shape(true, true)
 		if convex != null:
 			out.append({
 				"shape": convex,
@@ -350,8 +350,8 @@ func _spawn_crate_shards(origin: Vector3, up_dir: Vector3) -> void:
 		shard.mesh = shard_mesh
 		shard.material_override = shard_mat
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		shard.global_position = origin + up_dir * 0.5
 		scene_root.add_child(shard)
+		shard.global_position = origin + up_dir * 0.5
 
 		var vel_dir: Vector3 = Vector3(
 			_rng.randf_range(-1.0, 1.0),
@@ -396,8 +396,8 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 	fb.mesh = fb_mesh
 	fb.material_override = fb_mat
 	fb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	fb.global_position = center_pos
 	scene_root.add_child(fb)
+	fb.global_position = center_pos
 
 	var fb_tween: Tween = fb.create_tween()
 	fb_tween.set_parallel(true)
@@ -425,8 +425,8 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 	var ref_axis: Vector3 = Vector3.FORWARD if absf(up_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
 	var right: Vector3 = ref_axis.cross(up_dir).normalized()
 	var forward: Vector3 = up_dir.cross(right).normalized()
-	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.35)
 	scene_root.add_child(ring)
+	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.35)
 
 	var ring_tween: Tween = ring.create_tween()
 	ring_tween.set_parallel(true)
@@ -440,8 +440,8 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 	flash.light_color = Color(1.0, 0.58, 0.18)
 	flash.light_energy = 6.0
 	flash.omni_range = 18.0
-	flash.global_position = center_pos
 	scene_root.add_child(flash)
+	flash.global_position = center_pos
 
 	var light_tween: Tween = flash.create_tween()
 	light_tween.tween_property(flash, "light_energy", 0.0, 0.26)
@@ -462,8 +462,8 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 		shard.mesh = shard_mesh
 		shard.material_override = shard_mat
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		shard.global_position = center_pos
 		scene_root.add_child(shard)
+		shard.global_position = center_pos
 
 		var vel_dir: Vector3 = Vector3(
 			_rng.randf_range(-1.0, 1.0),

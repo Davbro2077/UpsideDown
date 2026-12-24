@@ -235,52 +235,45 @@ func _build_static_cover_body(asset_path: String, target_h: float) -> Dictionary
 	model.scale = Vector3.ONE * s
 	model.position = model_offset
 
-	var col: CollisionShape3D = CollisionShape3D.new()
-	col.shape = _get_cached_trimesh(asset_path, model)
-	col.scale = Vector3.ONE * s
-	col.position = model_offset
-	body.add_child(col)
+	var convex_entries: Array = _get_cached_convex_entries(asset_path, model)
+	for entry_var: Variant in convex_entries:
+		var entry: Dictionary = entry_var as Dictionary
+		var col: CollisionShape3D = CollisionShape3D.new()
+		col.shape = entry["shape"] as Shape3D
+		var rel_xf: Transform3D = entry["xform"] as Transform3D
+		col.transform = Transform3D(rel_xf.basis.scaled(Vector3.ONE * s), model_offset + rel_xf.origin * s)
+		body.add_child(col)
 
 	var fp_r: float = maxf(raw_aabb.size.x, raw_aabb.size.z) * s * 0.5
 	return {"body": body, "footprint_r": fp_r}
 
 
-func _get_cached_trimesh(asset_path: String, model: Node3D) -> Shape3D:
+func _get_cached_convex_entries(asset_path: String, model: Node3D) -> Array:
 	if _shape_cache.has(asset_path):
-		return _shape_cache[asset_path] as Shape3D
+		return _shape_cache[asset_path] as Array
 
+	var out: Array = []
 	var list: Array[MeshInstance3D] = []
 	_collect_meshes(model, list)
-	var combined: ArrayMesh = ArrayMesh.new()
-	var added: int = 0
 	for mi: MeshInstance3D in list:
 		if mi.mesh == null:
 			continue
-		var rel: Transform3D = _rel_transform(model, mi)
-		for s: int in range(mi.mesh.get_surface_count()):
-			var arrays: Array = mi.mesh.surface_get_arrays(s)
-			if arrays.is_empty():
-				continue
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			if verts.is_empty():
-				continue
-			var tv: PackedVector3Array = PackedVector3Array()
-			tv.resize(verts.size())
-			for i: int in range(verts.size()):
-				tv[i] = rel * verts[i]
-			arrays[Mesh.ARRAY_VERTEX] = tv
-			combined.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			added += 1
+		var convex: ConvexPolygonShape3D = mi.mesh.create_convex_shape(true, true)
+		if convex != null:
+			out.append({
+				"shape": convex,
+				"xform": _rel_transform(model, mi),
+			})
 
-	var out_shape: Shape3D = null
-	if added > 0:
-		out_shape = combined.create_trimesh_shape()
-	if out_shape == null:
+	if out.is_empty():
 		var box: BoxShape3D = BoxShape3D.new()
 		box.size = Vector3.ONE
-		out_shape = box
-	_shape_cache[asset_path] = out_shape
-	return out_shape
+		out.append({
+			"shape": box,
+			"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.5, 0.0)),
+		})
+	_shape_cache[asset_path] = out
+	return out
 
 
 func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
@@ -355,9 +348,9 @@ func _on_prop_destroyed(_prop: DestructibleProp, kind: int, world_pos: Vector3, 
 		crate_broken_sfx.emit()
 		if _rng.randf() < 0.70 and _pickups_root != null:
 			var pickup: EnergyPickup = EnergyPickup.new()
-			pickup.global_transform = Transform3D(_basis_from_up(up_dir, 0.0), world_pos + up_dir * 0.75)
 			pickup.collected.connect(_on_pickup_collected)
 			_pickups_root.add_child(pickup)
+			pickup.global_transform = Transform3D(_basis_from_up(up_dir, 0.0), world_pos + up_dir * 0.75)
 		get_tree().create_timer(crate_respawn_delay).timeout.connect(func() -> void:
 			if token == _round_token:
 				_spawn_destructible(DestructibleProp.PropKind.SUPPLY_CRATE, false)

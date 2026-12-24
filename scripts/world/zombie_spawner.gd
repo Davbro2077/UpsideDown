@@ -119,6 +119,7 @@ func _build_resource_pool() -> void:
 		"hp_fill_mesh": hp_fill_mesh,
 		"hp_fill_mat": hp_fill_mat,
 		"shard_mesh": shard_mesh,
+		"burst_mats": {},
 	}
 
 
@@ -270,9 +271,9 @@ func _on_zombie_died(zombie: ZombieNPC, pts: int, world_pos: Vector3, up_dir: Ve
 		var right: Vector3 = ref_axis.cross(up).normalized()
 		var forward: Vector3 = up.cross(right).normalized()
 		var pickup: EnergyPickup = EnergyPickup.new()
-		pickup.global_transform = Transform3D(Basis(right, up, forward), world_pos + up * 0.85)
 		pickup.collected.connect(func(bonus: int) -> void: pickup_collected.emit(bonus))
 		_pickups_root.add_child(pickup)
+		pickup.global_transform = Transform3D(Basis(right, up, forward), world_pos + up * 0.85)
 
 
 func _on_zombie_attack() -> void:

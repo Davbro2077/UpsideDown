@@ -67,11 +67,14 @@ func get_trail_mask_at(unit_dir: Vector3) -> float:
 	return clampf(maxf(trail, spawn_clear * 0.85), 0.0, 1.0)
 
 
-func get_elevation_at(unit_dir: Vector3) -> float:
+func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 	if not _noise_ready:
 		_setup_noise()
-	var dir: Vector3 = unit_dir.normalized()
 	var pos3d: Vector3 = dir * sphere_radius
+	var n: float = absf(_trail_noise.get_noise_3dv(pos3d))
+	var trail_raw: float = 1.0 - smoothstep(0.032, 0.105, n)
+	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
+	var trail: float = clampf(maxf(trail_raw, spawn_clear * 0.85), 0.0, 1.0)
 
 	var hills: float = _macro_noise.get_noise_3dv(pos3d) * hill_amplitude
 
@@ -89,7 +92,6 @@ func get_elevation_at(unit_dir: Vector3) -> float:
 		elev = lerpf(elev, water_level_elevation - basin_t * 1.15, 0.76)
 
 	# Keep trails as dry sandy causeways between lakes.
-	var trail: float = get_trail_mask_at(dir)
 	var trail_target: float = maxf(elev * 0.28 - 0.22, water_level_elevation + 0.34)
 	elev = lerpf(elev, trail_target, trail * 0.90)
 
@@ -97,7 +99,26 @@ func get_elevation_at(unit_dir: Vector3) -> float:
 	elev = lerpf(elev, 0.0, spawn_flat)
 
 	# Clamp max depth below crouch eye height (1.32 m) so camera never clips underwater.
-	return clampf(elev, water_level_elevation - max_water_depth, 9.5)
+	return {
+		"elev": clampf(elev, water_level_elevation - max_water_depth, 9.5),
+		"trail": trail,
+	}
+
+
+func sample_surface_fast(unit_dir: Vector3) -> Dictionary:
+	var dir: Vector3 = unit_dir.normalized()
+	var s: Dictionary = _eval_elev_and_trail(dir)
+	var elev: float = float(s["elev"])
+	return {
+		"elev": elev,
+		"trail": float(s["trail"]),
+		"pos": dir * (sphere_radius - elev),
+	}
+
+
+func get_elevation_at(unit_dir: Vector3) -> float:
+	var dir: Vector3 = unit_dir.normalized()
+	return float(_eval_elev_and_trail(dir)["elev"])
 
 
 func get_water_radius() -> float:

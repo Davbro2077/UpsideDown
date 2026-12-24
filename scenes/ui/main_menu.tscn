@@ -165,6 +165,7 @@ grass_count = 20000
 [node name="PropScatter" type="Node3D" parent="."]
 script = ExtResource("8_props")
 hollow_sphere_path = NodePath("../HollowSphere")
+create_colliders = false
 cliff_count = 10
 rock_count = 24
 rockpath_count = 24

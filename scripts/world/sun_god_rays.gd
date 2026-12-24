@@ -1,7 +1,7 @@
 class_name SunGodRays
 extends Node3D
 
-@export var beam_count: int = 16
+@export var beam_count: int = 12
 @export var rotation_speed: float = 0.025
 
 
@@ -38,7 +38,7 @@ func _build_beams() -> void:
 
 		var beam_len: float = rng.randf_range(54.0, 64.0)
 		var top_r: float = rng.randf_range(1.2, 1.7)
-		var bottom_r: float = rng.randf_range(8.5, 12.0)
+		var bottom_r: float = rng.randf_range(7.5, 10.2)
 		var seed_u: float = float(i) / float(maxi(beam_count, 1))
 
 		var ref_axis: Vector3 = Vector3.FORWARD if absf(dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT

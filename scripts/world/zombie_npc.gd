@@ -379,9 +379,9 @@ func _physics_process(delta: float) -> void:
 	var vert_speed: float = velocity.dot(target_up)
 	var horiz_vel: Vector3 = velocity - target_up * vert_speed
 
-	var radial_dir: Vector3 = offset.normalized()
+	var radial_dir: Vector3 = offset.normalized() if offset.length_squared() > 0.0001 else Vector3.DOWN
 	var desired_dir: Vector3 = Vector3.ZERO
-	var dist_to_player: float = 999.0
+	var dist_to_player: float = global_position.distance_to(player.global_position) if (player != null and not player.is_dead) else 999.0
 	_sense_timer -= delta
 	var run_sense: bool = _sense_timer <= 0.0
 	if run_sense:
@@ -389,7 +389,7 @@ func _physics_process(delta: float) -> void:
 		_cached_underwater = hollow_sphere != null and hollow_sphere.is_underwater_at(radial_dir, 0.04)
 
 	var speed_mult: float = 0.75 if _cached_underwater else 1.0
-	if _cached_underwater and hollow_sphere != null:
+	if _cached_underwater and hollow_sphere != null and dist_to_player < 42.0:
 		_water_ripple_timer -= delta
 		if _water_ripple_timer <= 0.0 and water_sphere != null:
 			_water_ripple_timer = 0.55
@@ -422,17 +422,22 @@ func _physics_process(delta: float) -> void:
 					vert_speed = 8.6
 
 		if _sidestep_timer > 0.0:
-			var side_axis: Vector3 = desired_dir.cross(target_up).normalized()
-			desired_dir = (desired_dir + side_axis * (_sidestep_sign * 0.95)).normalized()
+			var side_raw: Vector3 = desired_dir.cross(target_up)
+			if side_raw.length_squared() > 0.0001:
+				var side_axis: Vector3 = side_raw.normalized()
+				var steered: Vector3 = desired_dir + side_axis * (_sidestep_sign * 0.95)
+				if steered.length_squared() > 0.0001:
+					desired_dir = steered.normalized()
 
 		if is_on_floor() and _cached_should_hop:
 			vert_speed = 8.8
 			_cached_should_hop = false
 
 		# Rotate smoothly around target_up to face movement direction (-Z forward).
-		var cur_fwd: Vector3 = -global_transform.basis.z
-		cur_fwd = (cur_fwd - target_up * cur_fwd.dot(target_up)).normalized()
-		if cur_fwd.length_squared() > 0.001 and desired_dir.length_squared() > 0.001:
+		var cur_fwd_raw: Vector3 = -global_transform.basis.z
+		cur_fwd_raw -= target_up * cur_fwd_raw.dot(target_up)
+		if cur_fwd_raw.length_squared() > 0.001 and desired_dir.length_squared() > 0.001:
+			var cur_fwd: Vector3 = cur_fwd_raw.normalized()
 			var turn_angle: float = cur_fwd.signed_angle_to(desired_dir, target_up)
 			rotate_object_local(Vector3.UP, clampf(turn_angle, -delta * 5.2, delta * 5.2))
 
@@ -474,7 +479,8 @@ func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
 	_hp -= final_dmg
 
 	# Hit knockback + brief flash + flinch snap.
-	velocity += (-hit_normal.normalized() * 4.5) + (up_direction * 1.4)
+	var safe_n: Vector3 = hit_normal.normalized() if hit_normal.length_squared() > 0.0001 else Vector3.UP
+	velocity += (-safe_n * 4.5) + (up_direction * 1.4)
 	_flinch_amount = 1.4 if is_headshot else 1.0
 	_apply_hit_flash()
 
@@ -564,10 +570,12 @@ func _animate_limbs(delta: float, speed_ratio: float) -> void:
 		if player != null and not player.is_dead:
 			var to_p: Vector3 = player.global_position - global_position
 			if to_p.length_squared() < 576.0:
-				var tangent_p: Vector3 = (to_p - up_direction * to_p.dot(up_direction)).normalized()
-				var fwd: Vector3 = (-global_transform.basis.z)
-				fwd = (fwd - up_direction * fwd.dot(up_direction)).normalized()
-				if tangent_p.length_squared() > 0.01 and fwd.length_squared() > 0.01:
+				var tangent_p_raw: Vector3 = to_p - up_direction * to_p.dot(up_direction)
+				var fwd_raw: Vector3 = -global_transform.basis.z
+				fwd_raw -= up_direction * fwd_raw.dot(up_direction)
+				if tangent_p_raw.length_squared() > 0.01 and fwd_raw.length_squared() > 0.01:
+					var tangent_p: Vector3 = tangent_p_raw.normalized()
+					var fwd: Vector3 = fwd_raw.normalized()
 					target_yaw = clampf(fwd.signed_angle_to(tangent_p, up_direction), -0.55, 0.55)
 		_head_yaw_cur = lerpf(_head_yaw_cur, target_yaw, clampf(delta * 6.0, 0.0, 1.0))
 		_head.rotation.y = _head_yaw_cur
@@ -665,10 +673,23 @@ func _spawn_burst(origin: Vector3, color_val: Color, count: int, spread_dist: fl
 	if scene_root == null:
 		return
 
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = color_val
+	var mat: StandardMaterial3D = null
+	var burst_key: String = "%s" % color_val.to_html(true)
+	if resource_pool.has("burst_mats"):
+		var b_mats: Dictionary = resource_pool["burst_mats"] as Dictionary
+		if b_mats.has(burst_key):
+			mat = b_mats[burst_key] as StandardMaterial3D
+		else:
+			mat = StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color = color_val
+			b_mats[burst_key] = mat
+	if mat == null:
+		mat = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = color_val
 
 	var mesh: BoxMesh = resource_pool["shard_mesh"] as BoxMesh if resource_pool.has("shard_mesh") else null
 	if mesh == null:
@@ -680,10 +701,11 @@ func _spawn_burst(origin: Vector3, color_val: Color, count: int, spread_dist: fl
 		shard.mesh = mesh
 		shard.material_override = mat
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		shard.global_position = origin
 		scene_root.add_child(shard)
+		shard.global_position = origin
 
-		var dir: Vector3 = Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0)).normalized()
+		var dir_raw: Vector3 = Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0))
+		var dir: Vector3 = dir_raw.normalized() if dir_raw.length_squared() > 0.0001 else Vector3.UP
 		var target_pos: Vector3 = origin + dir * _rng.randf_range(0.9, spread_dist)
 		var target_rot: Vector3 = Vector3(_rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0))
 
@@ -697,13 +719,25 @@ func _spawn_burst(origin: Vector3, color_val: Color, count: int, spread_dist: fl
 
 
 func _align_basis_smooth(target_up: Vector3, delta: float) -> void:
-	var current_up: Vector3 = global_transform.basis.y.normalized()
-	var align_quat: Quaternion = Quaternion(current_up, target_up)
+	var cur_up_raw: Vector3 = global_transform.basis.y
+	if cur_up_raw.length_squared() < 0.000001 or target_up.length_squared() < 0.000001:
+		return
+	var current_up: Vector3 = cur_up_raw.normalized()
+	var tgt_up: Vector3 = target_up.normalized()
+	var dot_val: float = current_up.dot(tgt_up)
+	var align_quat: Quaternion
+	if dot_val < -0.999:
+		var flip_axis: Vector3 = Vector3.RIGHT if absf(current_up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+		align_quat = Quaternion(current_up.cross(flip_axis).normalized(), PI)
+	else:
+		align_quat = Quaternion(current_up, tgt_up)
 	var target_basis: Basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
 	var current_quat: Quaternion = global_transform.basis.get_rotation_quaternion()
 	var target_quat: Quaternion = target_basis.get_rotation_quaternion()
 	var t: float = clampf(_align_speed * delta, 0.0, 1.0)
-	global_transform.basis = Basis(current_quat.slerp(target_quat, t)).orthonormalized()
+	var new_basis: Basis = Basis(current_quat.slerp(target_quat, t)).orthonormalized()
+	if new_basis.is_finite():
+		global_transform.basis = new_basis
 
 
 func _compute_model_aabb(root: Node3D) -> AABB:

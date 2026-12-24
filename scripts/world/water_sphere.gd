@@ -11,6 +11,8 @@ var _mesh_instance: MeshInstance3D = null
 var _water_mat: ShaderMaterial = null
 var _splash_ring_mesh: CylinderMesh = null
 var _splash_drop_mesh: SphereMesh = null
+var _splash_ring_mat: StandardMaterial3D = null
+var _splash_drop_mat: StandardMaterial3D = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -27,6 +29,16 @@ func _ready() -> void:
 	_splash_drop_mesh.height = 0.16
 	_splash_drop_mesh.radial_segments = 6
 	_splash_drop_mesh.rings = 4
+
+	_splash_ring_mat = StandardMaterial3D.new()
+	_splash_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_splash_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_splash_ring_mat.albedo_color = Color(0.92, 0.99, 1.0, 0.65)
+
+	_splash_drop_mat = StandardMaterial3D.new()
+	_splash_drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_splash_drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_splash_drop_mat.albedo_color = Color(0.84, 0.96, 1.0, 0.88)
 	_hollow_sphere = get_node_or_null(hollow_sphere_path) as HollowSphere
 	if not central_sun_path.is_empty():
 		_sun = get_node_or_null(central_sun_path) as Node3D
@@ -76,39 +88,26 @@ func spawn_splash(world_pos: Vector3, up_dir: Vector3, intensity: float = 0.7) -
 	var forward: Vector3 = up.cross(right).normalized()
 	var basis: Basis = Basis(right, up, forward)
 
-	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.albedo_color = Color(0.92, 0.99, 1.0, clampf(0.55 * intensity, 0.3, 0.92))
-
 	var ring: MeshInstance3D = MeshInstance3D.new()
 	ring.mesh = _splash_ring_mesh
-	ring.material_override = ring_mat
+	ring.material_override = _splash_ring_mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.global_transform = Transform3D(basis, world_pos + up * 0.06)
 	scene_root.add_child(ring)
+	ring.global_transform = Transform3D(basis, world_pos + up * 0.06)
 
 	var end_scale: float = 1.9 + intensity * 2.2
 	var r_tween: Tween = ring.create_tween()
-	r_tween.set_parallel(true)
-	r_tween.tween_property(ring, "scale", Vector3(end_scale, 1.0, end_scale), 0.40)
-	r_tween.tween_property(ring_mat, "albedo_color:a", 0.0, 0.40)
-	r_tween.set_parallel(false)
+	r_tween.tween_property(ring, "scale", Vector3(end_scale, 0.05, end_scale), 0.38)
 	r_tween.tween_callback(ring.queue_free)
-
-	var drop_mat: StandardMaterial3D = StandardMaterial3D.new()
-	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	drop_mat.albedo_color = Color(0.84, 0.96, 1.0, 0.88)
 
 	var drop_count: int = clampi(int(3.0 + intensity * 3.0), 4, 6)
 	for i: int in range(drop_count):
 		var drop: MeshInstance3D = MeshInstance3D.new()
 		drop.mesh = _splash_drop_mesh
-		drop.material_override = drop_mat
+		drop.material_override = _splash_drop_mat
 		drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		drop.global_position = world_pos + up * 0.10
 		scene_root.add_child(drop)
+		drop.global_position = world_pos + up * 0.10
 
 		var ang: float = (float(i) / float(drop_count)) * TAU + _rng.randf_range(-0.3, 0.3)
 		var out_dir: Vector3 = (right * cos(ang) + forward * sin(ang)).normalized()
@@ -117,8 +116,7 @@ func spawn_splash(world_pos: Vector3, up_dir: Vector3, intensity: float = 0.7) -
 		var d_tween: Tween = drop.create_tween()
 		d_tween.set_parallel(true)
 		d_tween.tween_property(drop, "global_position", peak_pos, 0.36)
-		d_tween.tween_property(drop, "scale", Vector3.ONE * 0.15, 0.36)
-		d_tween.tween_property(drop_mat, "albedo_color:a", 0.0, 0.36)
+		d_tween.tween_property(drop, "scale", Vector3.ONE * 0.02, 0.36)
 		d_tween.set_parallel(false)
 		d_tween.tween_callback(drop.queue_free)
 

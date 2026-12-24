@@ -1,5 +1,5 @@
 class_name SphereTarget
-extends StaticBody3D
+extends AnimatableBody3D
 
 signal target_destroyed(points: int, target_node: SphereTarget)
 
@@ -28,6 +28,7 @@ var _move_axis: Vector3 = Vector3.RIGHT
 
 
 func _ready() -> void:
+	sync_to_physics = false
 	collision_layer = 8
 	collision_mask = 0
 	_rng.randomize()
@@ -64,11 +65,9 @@ func _ready() -> void:
 		_visual_pivot.add_child(fallback)
 
 	_col_shape = CollisionShape3D.new()
-	var cyl: CylinderShape3D = CylinderShape3D.new()
-	cyl.radius = 0.58 if is_small else 0.83
-	cyl.height = 0.45 if is_small else 0.55
-	_col_shape.shape = cyl
-	_col_shape.rotation.z = PI * 0.5
+	var hit_sphere: SphereShape3D = SphereShape3D.new()
+	hit_sphere.radius = 0.62 if is_small else 0.86
+	_col_shape.shape = hit_sphere
 	add_child(_col_shape)
 
 	if is_moving:
@@ -158,31 +157,34 @@ func _ready() -> void:
 		add_child(stand_col)
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	if not is_moving:
+		return
 	_time += delta
-	if is_moving:
-		if hollow_sphere != null:
-			var ang_off: float = sin(_time * move_speed) * (move_radius / maxf(hollow_sphere.sphere_radius, 10.0))
-			var patrol_dir: Vector3 = (base_dir + _move_axis * ang_off).normalized()
-			var up_dir: Vector3 = -patrol_dir
-			var is_water: bool = hollow_sphere.is_underwater_at(patrol_dir, 0.0)
-			var anchor_pos: Vector3 = (patrol_dir * hollow_sphere.get_water_radius()) if is_water else (hollow_sphere.get_exact_surface_hit(patrol_dir)["pos"] as Vector3)
-			global_position = anchor_pos + up_dir * 2.95
-			var bank: float = cos(_time * move_speed) * 0.14
-			if _visual_pivot != null:
-				_visual_pivot.rotation.z = bank
-		else:
-			global_position = _base_position + _move_axis * sin(_time * move_speed) * move_radius
-		if _thruster_ring != null:
-			_thruster_ring.rotation.y += delta * 4.2
-			_thruster_ring.rotation.z = sin(_time * 2.8) * 0.16
+	if hollow_sphere != null:
+		var ang_off: float = sin(_time * move_speed) * (move_radius / maxf(hollow_sphere.sphere_radius, 10.0))
+		var patrol_dir: Vector3 = (base_dir + _move_axis * ang_off).normalized()
+		var up_dir: Vector3 = -patrol_dir
+		var is_water: bool = hollow_sphere.is_underwater_at(patrol_dir, 0.0)
+		var anchor_pos: Vector3 = (patrol_dir * hollow_sphere.get_water_radius()) if is_water else hollow_sphere.get_surface_point_at(patrol_dir)
+		global_position = anchor_pos + up_dir * 2.95
+		var bank: float = cos(_time * move_speed) * 0.14
+		if _visual_pivot != null:
+			_visual_pivot.rotation.z = bank
+	else:
+		global_position = _base_position + _move_axis * sin(_time * move_speed) * move_radius
+
+
+func _process(delta: float) -> void:
+	if not is_moving:
+		_time += delta
+	elif _thruster_ring != null:
+		_thruster_ring.rotation.y += delta * 4.2
+		_thruster_ring.rotation.z = sin(_time * 2.8) * 0.16
 	var bob_y: float = _base_visual_y + sin(_time * 2.4) * bob_amp
 	if _visual_pivot != null:
 		_visual_pivot.rotation.y += spin_speed * delta
 		_visual_pivot.position.y = bob_y
-	if _col_shape != null and _visual_pivot != null:
-		_col_shape.rotation.y = _visual_pivot.rotation.y
-		_col_shape.position.y = bob_y
 
 
 func on_hit(damage: float, _hit_pos: Vector3, _hit_normal: Vector3) -> void:
@@ -220,8 +222,8 @@ func _spawn_destroy_burst() -> void:
 		shard.mesh = shard_mesh
 		shard.material_override = shard_mat
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		shard.global_position = origin
 		scene_root.add_child(shard)
+		shard.global_position = origin
 
 		var vel_dir: Vector3 = Vector3(
 			_rng.randf_range(-1.0, 1.0),

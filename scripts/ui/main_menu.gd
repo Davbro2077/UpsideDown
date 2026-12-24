@@ -12,6 +12,7 @@ var _orbit_angle: float = 0.35
 var _mouse_offset: Vector2 = Vector2.ZERO
 var _settings_panel: PanelContainer = null
 var _fade_rect: ColorRect = null
+var _loading_label: Label = null
 var _transitioning: bool = false
 
 var _zombie_val_label: Label = null
@@ -174,6 +175,20 @@ func _build_ui() -> void:
 	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(_fade_rect)
 
+	_loading_label = Label.new()
+	_loading_label.text = "ЗАГРУЗКА МИРА..."
+	_loading_label.set_anchors_preset(Control.PRESET_CENTER)
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_loading_label.offset_left = -220.0
+	_loading_label.offset_right = 220.0
+	_loading_label.offset_top = -28.0
+	_loading_label.offset_bottom = 28.0
+	_loading_label.add_theme_font_size_override("font_size", 28)
+	_loading_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.78, 0.96))
+	_loading_label.visible = false
+	_fade_rect.add_child(_loading_label)
+
 
 func _build_settings_panel() -> PanelContainer:
 	var panel: PanelContainer = PanelContainer.new()
@@ -283,9 +298,11 @@ func _on_play_pressed() -> void:
 	get_tree().paused = false
 	var tween: Tween = create_tween()
 	tween.tween_property(_fade_rect, "color:a", 1.0, 0.22)
-	tween.tween_callback(func() -> void:
-		get_tree().change_scene_to_file("res://scenes/main.tscn")
-	)
+	await tween.finished
+	if _loading_label != null:
+		_loading_label.visible = true
+	await get_tree().process_frame
+	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
 func _on_settings_pressed() -> void:

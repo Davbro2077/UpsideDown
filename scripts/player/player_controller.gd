@@ -365,16 +365,38 @@ func _can_stand_up(target_up: Vector3) -> bool:
 
 
 func _align_basis_immediate(target_up: Vector3) -> void:
-	var current_up: Vector3 = global_transform.basis.y.normalized()
-	var align_quat: Quaternion = Quaternion(current_up, target_up)
-	global_transform.basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
+	var cur_up_raw: Vector3 = global_transform.basis.y
+	if cur_up_raw.length_squared() < 0.000001 or target_up.length_squared() < 0.000001:
+		return
+	var current_up: Vector3 = cur_up_raw.normalized()
+	var tgt_up: Vector3 = target_up.normalized()
+	var align_quat: Quaternion
+	if current_up.dot(tgt_up) < -0.999:
+		var flip_axis: Vector3 = Vector3.RIGHT if absf(current_up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+		align_quat = Quaternion(current_up.cross(flip_axis).normalized(), PI)
+	else:
+		align_quat = Quaternion(current_up, tgt_up)
+	var new_basis: Basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
+	if new_basis.is_finite():
+		global_transform.basis = new_basis
 
 
 func _align_basis_smooth(target_up: Vector3, delta: float) -> void:
-	var current_up: Vector3 = global_transform.basis.y.normalized()
-	var align_quat: Quaternion = Quaternion(current_up, target_up)
+	var cur_up_raw: Vector3 = global_transform.basis.y
+	if cur_up_raw.length_squared() < 0.000001 or target_up.length_squared() < 0.000001:
+		return
+	var current_up: Vector3 = cur_up_raw.normalized()
+	var tgt_up: Vector3 = target_up.normalized()
+	var align_quat: Quaternion
+	if current_up.dot(tgt_up) < -0.999:
+		var flip_axis: Vector3 = Vector3.RIGHT if absf(current_up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+		align_quat = Quaternion(current_up.cross(flip_axis).normalized(), PI)
+	else:
+		align_quat = Quaternion(current_up, tgt_up)
 	var target_basis: Basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
 	var current_quat: Quaternion = global_transform.basis.get_rotation_quaternion()
 	var target_quat: Quaternion = target_basis.get_rotation_quaternion()
 	var t: float = clampf(align_speed * delta, 0.0, 1.0)
-	global_transform.basis = Basis(current_quat.slerp(target_quat, t)).orthonormalized()
+	var new_basis: Basis = Basis(current_quat.slerp(target_quat, t)).orthonormalized()
+	if new_basis.is_finite():
+		global_transform.basis = new_basis

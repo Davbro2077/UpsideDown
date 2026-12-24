@@ -53,13 +53,14 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		)
 		var dir: Vector3 = (base_dir + jitter).normalized()
 
-		# Keep ochre-sand trails and lakebeds clean.
-		if hollow_sphere.get_trail_mask_at(dir) > 0.46:
+		# Keep ochre-sand trails and lakebeds clean (single-pass surface sample).
+		var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
+		if float(sample["trail"]) > 0.46:
 			continue
-		if hollow_sphere.is_underwater_at(dir, 0.04):
+		if float(sample["elev"]) < (hollow_sphere.water_level_elevation + 0.04):
 			continue
 
-		var pos: Vector3 = hollow_sphere.get_surface_point_at(dir) - dir * 0.03
+		var pos: Vector3 = (sample["pos"] as Vector3) - dir * 0.03
 		var up: Vector3 = -dir
 
 		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT

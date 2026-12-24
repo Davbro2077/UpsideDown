@@ -5,6 +5,7 @@ extends Node3D
 @export var nature_assets_dir: String = "res://assets/models/stylized_nature"
 @export var scatter_seed: int = 202
 @export var spawn_clear_radius: float = 10.0
+@export var create_colliders: bool = true
 
 # Strict metric hierarchy relative to player height (2.35 m standing, 2.12 m eyes, 1.32 m crouch eyes)
 @export var cliff_count: int = 18
@@ -82,27 +83,27 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	var autumn_anchors: Array[Vector3] = []
 	var meadow_anchors: Array[Vector3] = []
 
-	# Tier 4 — Cliff outcrops (3.40 .. 5.80 m height, exact 1:1 mesh_trimesh collider).
-	_spawn_solid_group(rocks_root, hollow_sphere, cliff_count, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.10, "mesh_trimesh", true, 0.0, 0.0, cliff_anchors, [], 0.0, true, true, 0.5, 99.0, 0.45, 48.0, 0.28, 0.42, -1)
+	# Tier 4 — Cliff outcrops (3.40 .. 5.80 m height, exact 1:1 convex hull collider).
+	_spawn_solid_group(rocks_root, hollow_sphere, cliff_count, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.10, "convex", true, 0.0, 0.0, cliff_anchors, [], 0.0, true, true, 0.5, 99.0, 0.45, 48.0, 0.28, 0.42, -1)
 
-	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, exact 1:1 mesh_trimesh collider).
-	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.08, "mesh_trimesh", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.25, true, true, -99.0, 99.0, 0.65, 38.0, 0.34, 0.45, -1)
+	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, exact 1:1 convex hull collider).
+	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.08, "convex", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.25, true, true, -99.0, 99.0, 0.65, 38.0, 0.34, 0.45, -1)
 
-	# Tier 0 — Stepping-stone path plates with exact mesh_trimesh collider flush along trail slope.
+	# Tier 0 — Stepping-stone path plates batched via MultiMesh flush along trail slope.
 	if not trail_dirs.is_empty():
 		_spawn_trail_stones(rocks_root, hollow_sphere, rockpath_count, rockpaths, trail_dirs, spawn_point, rng)
 
 	# Tier 6 — Giant fiery-orange autumn landmark trees in Biome 1 sanctuaries (13.50 .. 18.00 m tall).
-	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(13.50, 18.00), false, 0.03, "bark_trimesh", true, 0.14, 0.92, autumn_anchors, [], 0.0, true, true, 0.4, 99.0, 0.18, 33.0, 0.052, 0.14, 1)
+	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(13.50, 18.00), false, 0.03, "bark_model", true, 0.14, 0.92, autumn_anchors, [], 0.0, true, true, 0.4, 99.0, 0.18, 33.0, 0.052, 0.14, 1)
 
-	# Tier 5 — Tall pine groves concentrated in Biome 0 conifer highlands (10.00 .. 15.00 m tall, exact bark_trimesh).
-	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.03, "bark_trimesh", true, 0.11, 0.0, pine_anchors, pine_anchors, 0.52, true, true, -99.0, 99.0, 0.18, 33.0, 0.050, 0.14, 0)
+	# Tier 5 — Tall pine groves concentrated in Biome 0 conifer highlands (10.00 .. 15.00 m tall, compound bark convex).
+	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.03, "bark_model", true, 0.11, 0.0, pine_anchors, pine_anchors, 0.52, true, true, -99.0, 99.0, 0.18, 33.0, 0.050, 0.14, 0)
 
 	# Tier 5 — Forest canopy deciduous groves in Biome 2 emerald glades (8.50 .. 12.50 m tall, golden autumn on ridges).
-	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(8.50, 12.50), false, 0.03, "bark_trimesh", true, 0.15, -1.0, meadow_anchors, meadow_anchors, 0.48, true, true, -99.0, 99.0, 0.18, 33.0, 0.052, 0.14, 2)
+	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(8.50, 12.50), false, 0.03, "bark_model", true, 0.15, -1.0, meadow_anchors, meadow_anchors, 0.48, true, true, -99.0, 99.0, 0.18, 33.0, 0.052, 0.14, 2)
 
-	# Tier 5 — Dead contrast trees near cliffs/ridges (8.50 .. 12.00 m tall, exact bark_trimesh).
-	_spawn_solid_group(trees_root, hollow_sphere, dead_tree_count, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.03, "bark_trimesh", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.55, true, true, 0.0, 99.0, 0.18, 35.0, 0.052, 0.15, -1)
+	# Tier 5 — Dead contrast trees near cliffs/ridges (8.50 .. 12.00 m tall, compound bark convex).
+	_spawn_solid_group(trees_root, hollow_sphere, dead_tree_count, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.03, "bark_model", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.55, true, true, 0.0, 99.0, 0.18, 35.0, 0.052, 0.15, -1)
 
 	for ad: Vector3 in autumn_anchors:
 		anchor_dirs.append(ad)
@@ -181,7 +182,8 @@ func _spawn_shoreline_decor(
 				continue
 			root.add_child(model)
 			_apply_cached_materials(model, true, 0.0, 0.0, true)
-			_attach_cached_hitbox(root, model, path, "mesh_trimesh")
+			if create_colliders:
+				_attach_cached_hitbox(root, model, path, "convex")
 			var target_size: float = rng.randf_range(0.65, 1.35)
 			var is_flat: bool = path.contains("RockPath")
 			var s: float = _compute_scale_for_target(path, target_size, is_flat)
@@ -243,14 +245,10 @@ func _spawn_shore_multimesh(
 			var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
 			xform = Transform3D(basis, dir * (water_r + 0.008))
 		else:
-			xform = hollow_sphere.compute_grounded_transform(
-				dir,
-				rng.randf_range(0.0, TAU),
-				Vector3(s, s, s),
-				0.72,
-				target_size * 0.25,
-				target_size * embed_ratio
-			)
+			var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
+			var base_embed: float = maxf(target_size * embed_ratio, 0.05)
+			var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+			xform = Transform3D(basis, (sample["pos"] as Vector3) + dir * base_embed)
 		var bucket: Array[Transform3D] = buckets[idx] as Array[Transform3D]
 		bucket.append(xform)
 
@@ -351,39 +349,56 @@ func _spawn_trail_stones(
 	if asset_paths.is_empty():
 		return
 
+	var buckets: Array = []
+	buckets.resize(asset_paths.size())
+	for i: int in range(asset_paths.size()):
+		var arr: Array[Transform3D] = []
+		buckets[i] = arr
+
 	var placed: int = 0
 	var attempts: int = 0
 	while placed < count and attempts < count * 8:
 		attempts += 1
 		var dir: Vector3 = trail_dirs[rng.randi_range(0, trail_dirs.size() - 1)]
-		if hollow_sphere.is_underwater_at(dir, 0.12):
+		var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
+		if float(sample["elev"]) < (hollow_sphere.water_level_elevation + 0.12):
 			continue
-		var hit: Dictionary = hollow_sphere.get_exact_surface_hit(dir)
-		var surface_pos: Vector3 = hit["pos"] as Vector3
+		var surface_pos: Vector3 = sample["pos"] as Vector3
 		if surface_pos.distance_to(spawn_point) < 4.0:
 			continue
 		if not hollow_sphere.is_space_free(dir, 0.95):
 			continue
 
-		var chosen_path: String = asset_paths[rng.randi_range(0, asset_paths.size() - 1)]
-		var packed: PackedScene = load(chosen_path) as PackedScene
-		if packed == null:
-			continue
-
-		var root: Node3D = Node3D.new()
-		var model: Node3D = packed.instantiate() as Node3D
-		if model == null:
-			continue
-		root.add_child(model)
-		_apply_cached_materials(model, false, 0.0, 0.0, true)
-		_attach_cached_hitbox(root, model, chosen_path, "mesh_trimesh")
-
+		var idx: int = rng.randi_range(0, asset_paths.size() - 1)
+		var chosen_path: String = asset_paths[idx]
 		var target_size: float = rng.randf_range(1.40, 2.30)
 		var s: float = _compute_scale_for_target(chosen_path, target_size, true)
-		root.transform = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3(s, s, s), 0.95, target_size * 0.45, 0.015)
-		parent.add_child(root)
+		var xform: Transform3D = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3(s, s, s), 0.95, target_size * 0.45, 0.02)
+		var bucket: Array[Transform3D] = buckets[idx] as Array[Transform3D]
+		bucket.append(xform)
 		hollow_sphere.register_obstacle(dir, target_size * 0.48)
 		placed += 1
+
+	for i: int in range(asset_paths.size()):
+		var bucket: Array[Transform3D] = buckets[i] as Array[Transform3D]
+		if bucket.is_empty():
+			continue
+		var path: String = asset_paths[i]
+		var prepared_mesh: ArrayMesh = _extract_batched_mesh(path, 0.0, 0.0, true, false, false)
+		if prepared_mesh == null:
+			continue
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = prepared_mesh
+		mm.instance_count = bucket.size()
+		for j: int in range(bucket.size()):
+			mm.set_instance_transform(j, bucket[j])
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.name = "MM_Trail_" + path.get_file().get_basename()
+		mmi.multimesh = mm
+		mmi.custom_aabb = _world_aabb
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mmi)
 
 
 func _spawn_solid_group(
@@ -444,7 +459,7 @@ func _spawn_solid_group(
 			continue
 
 		var target_size: float = rng.randf_range(size_range.x, size_range.y)
-		var obs_radius: float = maxf(target_size * obstacle_radius_ratio, 1.45 if hitbox_mode == "bark_trimesh" else 0.75)
+		var obs_radius: float = maxf(target_size * obstacle_radius_ratio, 1.45 if hitbox_mode == "bark_model" else 0.75)
 		if not hollow_sphere.is_space_free(dir, obs_radius):
 			continue
 
@@ -464,12 +479,11 @@ func _spawn_solid_group(
 			autumn_mix = 0.75 if (elev > 0.6 and rng.randf() < 0.28) else 0.0
 
 		_apply_cached_materials(model, cast_shadows, wind_strength, autumn_mix, true)
-		if hitbox_mode != "none":
+		if create_colliders and hitbox_mode != "none":
 			_attach_cached_hitbox(root, model, chosen_path, hitbox_mode)
 
 		var s: float = _compute_scale_for_target(chosen_path, target_size, measure_by_width)
-		var width_var: float = rng.randf_range(0.91, 1.10)
-		var scale_vec: Vector3 = Vector3(s * width_var, s, s * width_var)
+		var scale_vec: Vector3 = Vector3(s, s, s)
 		var fp_r: float = target_size * footprint_ratio
 		var base_emb: float = target_size * embed_ratio
 		root.transform = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), scale_vec, align_to_slope, fp_r, base_emb)
@@ -538,23 +552,30 @@ func _spawn_multimesh_group(
 		else:
 			dir = _pick_direction(rng, cluster_anchors, cluster_chance, 0.12)
 
-		if avoid_trails and hollow_sphere.get_trail_mask_at(dir) > 0.42:
+		var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
+		if avoid_trails and float(sample["trail"]) > 0.42:
 			continue
-		if hollow_sphere.is_underwater_at(dir, 0.08):
+		if float(sample["elev"]) < (hollow_sphere.water_level_elevation + 0.08):
 			continue
 
 		var idx: int = rng.randi_range(0, asset_paths.size() - 1)
 		var chosen_path: String = asset_paths[idx]
 		var target_size: float = rng.randf_range(size_range.x, size_range.y)
 		var s: float = _compute_scale_for_target(chosen_path, target_size, measure_by_width)
-		var xform: Transform3D = hollow_sphere.compute_grounded_transform(
-			dir,
-			rng.randf_range(0.0, TAU),
-			Vector3(s, s, s),
-			align_to_slope,
-			target_size * 0.28,
-			target_size * embed_ratio
-		)
+		var xform: Transform3D
+		if size_range.x >= 0.90:
+			xform = hollow_sphere.compute_grounded_transform(
+				dir,
+				rng.randf_range(0.0, TAU),
+				Vector3(s, s, s),
+				align_to_slope,
+				target_size * 0.28,
+				target_size * embed_ratio
+			)
+		else:
+			var base_embed: float = maxf(target_size * embed_ratio, 0.05)
+			var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+			xform = Transform3D(basis, (sample["pos"] as Vector3) + dir * base_embed)
 
 		var bucket: Array[Transform3D] = transforms_per_path[idx] as Array[Transform3D]
 		bucket.append(xform)
@@ -721,41 +742,32 @@ func _is_foliage_material(mat_name: String) -> bool:
 func _attach_cached_hitbox(root: Node3D, model: Node3D, asset_path: String, hitbox_mode: String) -> void:
 	var cache_key: String = "%s|%s" % [hitbox_mode, asset_path]
 	if not _hitbox_cache.has(cache_key):
-		if hitbox_mode == "bark_trimesh":
-			_hitbox_cache[cache_key] = _build_trimesh_shape(model, true)
-		elif hitbox_mode == "mesh_trimesh":
-			_hitbox_cache[cache_key] = _build_trimesh_shape(model, false)
+		if hitbox_mode == "bark_model":
+			_hitbox_cache[cache_key] = _build_bark_compound_convex(model)
 		elif hitbox_mode == "convex":
+			_hitbox_cache[cache_key] = _build_convex_shapes(model)
+		else:
 			_hitbox_cache[cache_key] = _build_convex_shapes(model)
 
 	var body: StaticBody3D = StaticBody3D.new()
 	body.collision_layer = 2
 	body.collision_mask = 0
 
-	if hitbox_mode == "bark_trimesh" or hitbox_mode == "mesh_trimesh":
-		var shape: Shape3D = _hitbox_cache[cache_key] as Shape3D
-		if shape != null:
+	var entries: Array = _hitbox_cache[cache_key] as Array
+	if entries != null and not entries.is_empty():
+		for entry_var: Variant in entries:
+			var entry: Dictionary = entry_var as Dictionary
 			var sn: CollisionShape3D = CollisionShape3D.new()
-			sn.shape = shape
-			if shape is CylinderShape3D:
-				sn.position = Vector3(0.0, (shape as CylinderShape3D).height * 0.5, 0.0)
+			sn.shape = entry["shape"] as Shape3D
+			sn.transform = entry["xform"] as Transform3D
 			body.add_child(sn)
-			root.add_child(body)
-	elif hitbox_mode == "convex":
-		var entries: Array = _hitbox_cache[cache_key] as Array
-		if entries != null and not entries.is_empty():
-			for entry_var: Variant in entries:
-				var entry: Dictionary = entry_var as Dictionary
-				var sn: CollisionShape3D = CollisionShape3D.new()
-				sn.shape = entry["shape"] as Shape3D
-				sn.transform = entry["xform"] as Transform3D
-				body.add_child(sn)
-			root.add_child(body)
+		root.add_child(body)
 
 
-func _build_trimesh_shape(model: Node3D, bark_only: bool) -> Shape3D:
-	var combined_mesh: ArrayMesh = ArrayMesh.new()
-	var added_surfaces: int = 0
+func _build_bark_compound_convex(model: Node3D) -> Array:
+	var all_pts: Array[Vector3] = []
+	var min_y: float = INF
+	var max_y: float = -INF
 	var mesh_instances: Array[MeshInstance3D] = []
 	_collect_mesh_instances(model, mesh_instances)
 
@@ -765,41 +777,97 @@ func _build_trimesh_shape(model: Node3D, bark_only: bool) -> Shape3D:
 		var rel_xform: Transform3D = _relative_transform(model, mi)
 		var surface_count: int = mi.mesh.get_surface_count()
 		var has_bark_surface: bool = false
-		if bark_only:
-			for s: int in range(surface_count):
-				var mat: Material = mi.get_active_material(s)
-				if mat != null and mat.resource_name.to_lower().contains("bark"):
-					has_bark_surface = true
-					break
+		for s: int in range(surface_count):
+			var mat: Material = mi.get_active_material(s)
+			if mat != null and mat.resource_name.to_lower().contains("bark"):
+				has_bark_surface = true
+				break
 
 		for s: int in range(surface_count):
 			var mat: Material = mi.get_active_material(s)
 			var mat_name: String = mat.resource_name.to_lower() if mat != null else ""
-			if bark_only and has_bark_surface and not mat_name.contains("bark"):
+			if has_bark_surface and not mat_name.contains("bark"):
 				continue
 			var arrays: Array = mi.mesh.surface_get_arrays(s)
 			if arrays.is_empty():
 				continue
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			if verts.is_empty():
-				continue
-			var transformed_verts: PackedVector3Array = PackedVector3Array()
-			transformed_verts.resize(verts.size())
-			for i: int in range(verts.size()):
-				transformed_verts[i] = rel_xform * verts[i]
-			arrays[Mesh.ARRAY_VERTEX] = transformed_verts
-			combined_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			added_surfaces += 1
+			for v: Vector3 in verts:
+				var tv: Vector3 = rel_xform * v
+				all_pts.append(tv)
+				if tv.y < min_y:
+					min_y = tv.y
+				if tv.y > max_y:
+					max_y = tv.y
 
-	if added_surfaces > 0:
-		var trimesh: ConcavePolygonShape3D = combined_mesh.create_trimesh_shape()
-		if trimesh != null:
-			return trimesh
+	var result: Array = []
+	if all_pts.size() >= 8 and max_y > min_y:
+		var h: float = maxf(max_y - min_y, 0.1)
+		var slices: Array[Vector2] = [
+			Vector2(0.00, 0.20),
+			Vector2(0.17, 0.39),
+			Vector2(0.36, 0.58),
+		]
+		for sl: Vector2 in slices:
+			var y0: float = min_y + h * sl.x
+			var y1: float = min_y + h * sl.y
+			var slice_pts: Array[Vector3] = []
+			var ext_min_x: Vector3 = Vector3(INF, 0.0, 0.0)
+			var ext_max_x: Vector3 = Vector3(-INF, 0.0, 0.0)
+			var ext_min_z: Vector3 = Vector3(0.0, 0.0, INF)
+			var ext_max_z: Vector3 = Vector3(0.0, 0.0, -INF)
+			var ext_min_y: Vector3 = Vector3(0.0, INF, 0.0)
+			var ext_max_y: Vector3 = Vector3(0.0, -INF, 0.0)
+
+			for pt: Vector3 in all_pts:
+				if pt.y >= y0 and pt.y <= y1:
+					slice_pts.append(pt)
+					if pt.x < ext_min_x.x:
+						ext_min_x = pt
+					if pt.x > ext_max_x.x:
+						ext_max_x = pt
+					if pt.z < ext_min_z.z:
+						ext_min_z = pt
+					if pt.z > ext_max_z.z:
+						ext_max_z = pt
+					if pt.y < ext_min_y.y:
+						ext_min_y = pt
+					if pt.y > ext_max_y.y:
+						ext_max_y = pt
+
+			if slice_pts.size() >= 8:
+				var hull_pts: PackedVector3Array = PackedVector3Array()
+				var max_samples: int = 66
+				var step: float = maxf(float(slice_pts.size()) / float(max_samples), 1.0)
+				var cursor: float = 0.0
+				while int(cursor) < slice_pts.size() and hull_pts.size() < max_samples:
+					hull_pts.append(slice_pts[int(cursor)])
+					cursor += step
+				hull_pts.append(ext_min_x)
+				hull_pts.append(ext_max_x)
+				hull_pts.append(ext_min_z)
+				hull_pts.append(ext_max_z)
+				hull_pts.append(ext_min_y)
+				hull_pts.append(ext_max_y)
+
+				var convex: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
+				convex.points = hull_pts
+				result.append({
+					"shape": convex,
+					"xform": Transform3D.IDENTITY,
+				})
+
+	if not result.is_empty():
+		return result
 
 	var cyl: CylinderShape3D = CylinderShape3D.new()
 	cyl.radius = 0.48
 	cyl.height = 4.6
-	return cyl
+	result.append({
+		"shape": cyl,
+		"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, cyl.height * 0.5, 0.0)),
+	})
+	return result
 
 
 func _build_convex_shapes(model: Node3D) -> Array:
