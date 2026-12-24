@@ -18,11 +18,13 @@ var _transitioning: bool = false
 var _zombie_val_label: Label = null
 var _sens_val_label: Label = null
 var _vol_val_label: Label = null
+var _cel_outline_quad: MeshInstance3D = null
 
 
 func _ready() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_cel_outline_quad = StylizedPostFX.attach_outline(_menu_camera)
 	_apply_gi_settings()
 	_build_ui()
 	_update_camera(0.0)
@@ -77,6 +79,8 @@ func _apply_gi_settings() -> void:
 		_god_rays.visible = high_gi
 	if _ambient_particles != null:
 		_ambient_particles.visible = high_gi
+	if _cel_outline_quad != null:
+		_cel_outline_quad.visible = high_gi
 
 
 func _build_ui() -> void:

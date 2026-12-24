@@ -547,10 +547,12 @@ func _fix_static_materials(node: Node) -> void:
 							Color.WHITE,
 							Color(0.24, 0.36, 0.54, 1.0),
 							Color(0.96, 0.88, 0.68, 1.0),
-							0.22,
+							0.20,
 							3.0,
 							_prop_normal_tex,
-							0.42
+							0.42,
+							true,
+							0.08
 						)
 						if cached == src_mat:
 							var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D

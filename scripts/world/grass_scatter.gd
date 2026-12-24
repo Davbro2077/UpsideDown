@@ -61,7 +61,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 			continue
 
 		# Inside a hollow sphere +dir pushes roots outward INTO the ground so blades never float.
-		var pos: Vector3 = (sample["pos"] as Vector3) + dir * 0.045
+		var pos: Vector3 = (sample["pos"] as Vector3) + dir * 0.055
 		var up: Vector3 = -dir
 
 		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT

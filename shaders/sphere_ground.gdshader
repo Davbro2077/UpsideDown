@@ -7,9 +7,12 @@ uniform vec3 highland_color : source_color = vec3(0.49, 0.67, 0.16);
 uniform vec3 trail_color : source_color = vec3(0.76, 0.60, 0.31);
 uniform vec3 trail_edge_color : source_color = vec3(0.44, 0.40, 0.20);
 uniform vec3 rock_color : source_color = vec3(0.46, 0.50, 0.47);
-uniform float noise_scale = 0.065;
-uniform float detail_scale = 0.26;
-uniform float bump_strength = 0.16;
+uniform vec3 cel_shadow_tint : source_color = vec3(0.18, 0.38, 0.42);
+uniform float noise_scale = 0.052;
+uniform float detail_scale = 0.14;
+uniform float cel_steps = 3.0;
+uniform float cel_smoothness : hint_range(0.05, 0.48) = 0.30;
+uniform float cel_shadow_amount : hint_range(0.0, 0.6) = 0.20;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -55,61 +58,66 @@ void vertex() {
 void fragment() {
 	float macro = value_noise_3d(v_world_pos * noise_scale);
 	float detail = value_noise_3d(v_world_pos * detail_scale + vec3(17.3, 5.1, 11.7));
-	float micro = value_noise_3d(v_world_pos * 1.1 + vec3(2.7, 13.9, 6.3));
-	float patch_mix = clamp(macro * 0.62 + detail * 0.26 + micro * 0.12, 0.0, 1.0);
+	float patch_mix = clamp(macro * 0.72 + detail * 0.28, 0.0, 1.0);
 
 	// Base Ghibli meadow with sunlit lime clearings and warm highland plateaus.
 	vec3 col = mix(grass_color, lush_color, smoothstep(0.24, 0.78, patch_mix));
 	float height_norm = v_terrain_data.g;
 	float highland_mask = smoothstep(0.62, 0.90, height_norm) * smoothstep(0.35, 0.85, macro);
-	col = mix(col, highland_color, highland_mask * 0.62);
+	col = mix(col, highland_color, highland_mask * 0.58);
 
 	// Cool olive-gray cliff rock on steeper slopes.
 	vec3 sphere_up = normalize(-v_world_pos);
 	float slope = 1.0 - clamp(dot(normalize(v_world_normal), sphere_up), 0.0, 1.0);
-	float rock_mask = smoothstep(0.14, 0.32, slope + (detail - 0.5) * 0.06);
-	col = mix(col, rock_color * (0.90 + detail * 0.20), rock_mask);
+	float rock_mask = smoothstep(0.15, 0.34, slope + (detail - 0.5) * 0.05);
+	col = mix(col, rock_color * (0.93 + detail * 0.14), rock_mask);
 
-	// Warm ochre-sand winding trails with soft olive transition border.
-	float trail_raw = v_terrain_data.r + (detail - 0.5) * 0.22;
-	float edge_mask = smoothstep(0.22, 0.52, trail_raw) * (1.0 - rock_mask * 0.85);
-	float core_mask = smoothstep(0.42, 0.74, trail_raw) * (1.0 - rock_mask * 0.85);
-	col = mix(col, trail_edge_color, edge_mask * 0.78);
-	col = mix(col, trail_color * (0.92 + micro * 0.16), core_mask * 0.94);
+	// Smooth warm ochre-sand winding trails with soft olive transition border.
+	float trail_raw = v_terrain_data.r + (detail - 0.5) * 0.14;
+	float edge_mask = smoothstep(0.20, 0.52, trail_raw) * (1.0 - rock_mask * 0.85);
+	float core_mask = smoothstep(0.42, 0.76, trail_raw) * (1.0 - rock_mask * 0.85);
+	col = mix(col, trail_edge_color, edge_mask * 0.76);
+	col = mix(col, trail_color * (0.95 + detail * 0.10), core_mask * 0.94);
 
 	// Damp golden shoreline sand and smooth mossy pebble lakebed.
 	float wet_mask = clamp(v_terrain_data.b, 0.0, 1.0);
-	vec3 shore_sand = vec3(0.66, 0.56, 0.36) * (0.90 + micro * 0.18);
-	vec3 lakebed_col = vec3(0.32, 0.44, 0.38) * (0.88 + detail * 0.22);
+	vec3 shore_sand = vec3(0.66, 0.56, 0.36) * (0.94 + detail * 0.12);
+	vec3 lakebed_col = vec3(0.32, 0.44, 0.38) * (0.90 + detail * 0.18);
 	float deep_bed_mask = smoothstep(0.48, 0.92, wet_mask);
 	float shore_rim_mask = wet_mask * (1.0 - smoothstep(0.55, 0.95, wet_mask)) * 2.0;
 	col = mix(col, shore_sand, smoothstep(0.10, 0.58, wet_mask) * 0.88);
 	col = mix(col, lakebed_col, deep_bed_mask * 0.85);
 
-	// Soft cavity/crest tonal shading so rolling hills read cleanly without harsh facets.
-	float cavity = mix(0.86, 1.10, smoothstep(0.18, 0.78, height_norm) * (1.0 - slope * 0.55));
+	// Soft cavity/crest tonal shading so rolling hills read cleanly without harsh facets or pits.
+	float cavity = mix(0.89, 1.08, smoothstep(0.18, 0.78, height_norm) * (1.0 - slope * 0.45));
 	col *= cavity;
 
-	// Subtle procedural micro-bump for sunlit texture depth (skipped beyond 44 m).
 	float cam_dist = distance(v_world_pos, CAMERA_POSITION_WORLD);
 	// Soft distance meadow brightening so distant hills match the lush grass carpet.
 	float dist_meadow = smoothstep(42.0, 82.0, cam_dist) * (1.0 - rock_mask) * (1.0 - core_mask) * (1.0 - deep_bed_mask);
-	col = mix(col, lush_color * 1.04, dist_meadow * 0.24);
-	if (cam_dist < 44.0) {
-		float bump_fade = 1.0 - smoothstep(28.0, 44.0, cam_dist);
-		float eps = 0.28;
-		vec3 bp = v_world_pos * 0.85;
-		float h0 = value_noise_3d(bp);
-		float hx = value_noise_3d(bp + vec3(eps, 0.0, 0.0));
-		float hy = value_noise_3d(bp + vec3(0.0, eps, 0.0));
-		float hz = value_noise_3d(bp + vec3(0.0, 0.0, eps));
-		vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / eps;
-		vec3 view_grad = (VIEW_MATRIX * vec4(grad, 0.0)).xyz;
-		NORMAL = normalize(NORMAL - view_grad * (bump_strength * bump_fade * (1.0 - core_mask * 0.45) * (1.0 - deep_bed_mask * 0.5)));
-	}
+	col = mix(col, lush_color * 1.03, dist_meadow * 0.24);
 
 	ALBEDO = col;
 	float base_rough = mix(0.93, 0.84, rock_mask);
-	ROUGHNESS = mix(base_rough, 0.36, clamp(shore_rim_mask, 0.0, 1.0));
-	SPECULAR = mix(0.06, 0.32, clamp(shore_rim_mask, 0.0, 1.0));
+	ROUGHNESS = mix(base_rough, 0.38, clamp(shore_rim_mask, 0.0, 1.0));
+	SPECULAR = mix(0.05, 0.26, clamp(shore_rim_mask, 0.0, 1.0));
+}
+
+void light() {
+	// Stylized Cel-Banded terrain lighting (Godot Shaders pattern) scaled per light energy.
+	float wrap_ndotl = clamp(dot(NORMAL, LIGHT) * 0.65 + 0.35, 0.0, 1.0);
+	float lit = wrap_ndotl * ATTENUATION;
+	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * ATTENUATION, 0.0, 2.0);
+	float light_weight = clamp(light_lum / 1.95, 0.0, 1.0);
+
+	float scaled = lit * cel_steps;
+	float base_band = floor(scaled);
+	float frac_band = smoothstep(0.5 - cel_smoothness, 0.5 + cel_smoothness, scaled - base_band);
+	float banded = clamp((base_band + frac_band) / cel_steps, 0.0, 1.0);
+	float final_lit = mix(lit, banded, 0.58);
+
+	vec3 light_col_norm = LIGHT_COLOR / PI;
+	vec3 diffuse = light_col_norm * final_lit;
+	diffuse += cel_shadow_tint * (1.0 - final_lit) * cel_shadow_amount * light_weight;
+	DIFFUSE_LIGHT += diffuse;
 }

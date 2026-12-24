@@ -4,10 +4,10 @@ extends Node3D
 
 @export var sphere_radius: float = 72.0
 @export_range(1, 6, 1) var subdivisions: int = 6
-@export var hill_amplitude: float = 5.8
-@export var terrace_amplitude: float = 2.35
-@export var terrace_steps: float = 2.5
-@export var detail_amplitude: float = 0.14
+@export var hill_amplitude: float = 5.6
+@export var terrace_amplitude: float = 1.85
+@export var terrace_steps: float = 2.0
+@export var detail_amplitude: float = 0.0
 @export var water_level_elevation: float = -1.75
 @export var max_water_depth: float = 1.18
 @export var noise_seed: int = 42
@@ -35,23 +35,23 @@ func _ready() -> void:
 
 func _setup_noise() -> void:
 	_macro_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_macro_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_macro_noise.fractal_octaves = 2
-	_macro_noise.frequency = 0.0135
+	_macro_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_macro_noise.fractal_octaves = 1
+	_macro_noise.frequency = 0.0115
 	_macro_noise.seed = noise_seed
 
 	_ridge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_ridge_noise.fractal_octaves = 2
-	_ridge_noise.frequency = 0.017
+	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_ridge_noise.fractal_octaves = 1
+	_ridge_noise.frequency = 0.0135
 	_ridge_noise.seed = noise_seed + 17
 
 	_trail_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_trail_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
-	_trail_noise.frequency = 0.019
+	_trail_noise.frequency = 0.016
 	_trail_noise.domain_warp_enabled = true
-	_trail_noise.domain_warp_amplitude = 18.0
-	_trail_noise.domain_warp_frequency = 0.02
+	_trail_noise.domain_warp_amplitude = 10.5
+	_trail_noise.domain_warp_frequency = 0.014
 	_trail_noise.seed = noise_seed + 53
 
 	_noise_ready = true
@@ -62,7 +62,7 @@ func get_trail_mask_at(unit_dir: Vector3) -> float:
 		_setup_noise()
 	var dir: Vector3 = unit_dir.normalized()
 	var n: float = absf(_trail_noise.get_noise_3dv(dir * sphere_radius))
-	var trail: float = 1.0 - smoothstep(0.036, 0.122, n)
+	var trail: float = 1.0 - smoothstep(0.032, 0.165, n)
 	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
 	return clampf(maxf(trail, spawn_clear * 0.85), 0.0, 1.0)
 
@@ -72,7 +72,7 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 		_setup_noise()
 	var pos3d: Vector3 = dir * sphere_radius
 	var n: float = absf(_trail_noise.get_noise_3dv(pos3d))
-	var trail_raw: float = 1.0 - smoothstep(0.036, 0.122, n)
+	var trail_raw: float = 1.0 - smoothstep(0.032, 0.165, n)
 	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
 	var trail: float = clampf(maxf(trail_raw, spawn_clear * 0.85), 0.0, 1.0)
 
@@ -80,20 +80,18 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 
 	var raw_ridge: float = clampf((_ridge_noise.get_noise_3dv(pos3d) + 1.0) * 0.5, 0.0, 1.0)
 	var scaled_r: float = raw_ridge * terrace_steps
-	var stepped: float = (floorf(scaled_r) + smoothstep(0.18, 0.86, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
+	var stepped: float = (floorf(scaled_r) + smoothstep(0.12, 0.90, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
 	var terraces: float = (stepped - 0.35) * terrace_amplitude
 
-	var micro: float = _macro_noise.get_noise_3dv(pos3d * 1.65) * detail_amplitude
-	var elev: float = hills + terraces + micro
+	var elev: float = hills + terraces
 
-	# Smoothly deepen natural basins into swimmable/wadeable lake beds.
-	if elev < -1.10:
-		var basin_t: float = smoothstep(-1.10, -3.50, elev)
-		elev = lerpf(elev, water_level_elevation - basin_t * 1.15, 0.76)
+	# Smoothly deepen natural basins into swimmable/wadeable lake beds without harsh rims.
+	var basin_t: float = smoothstep(-0.85, -3.40, elev)
+	elev = lerpf(elev, water_level_elevation - basin_t * 1.15, basin_t * 0.72)
 
-	# Keep trails as dry sandy causeways between lakes.
-	var trail_target: float = maxf(elev * 0.28 - 0.22, water_level_elevation + 0.34)
-	elev = lerpf(elev, trail_target, trail * 0.90)
+	# Keep trails as gentle dry sandy causeways without carving grooves into hillsides.
+	var trail_target: float = maxf(lerpf(elev, -0.15, 0.55), water_level_elevation + 0.38)
+	elev = lerpf(elev, trail_target, trail * 0.68)
 
 	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(Vector3.DOWN))
 	elev = lerpf(elev, 0.0, spawn_flat)
@@ -366,6 +364,42 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		_displaced_verts[i] = pos
 		colors_packed[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, 1.0)
 		smooth_normals[i] = Vector3.ZERO
+
+	# 2-pass radial Laplacian positional smoothing removes micro-pits while preserving uniform vertex spacing.
+	var neighbor_sums: PackedVector3Array = PackedVector3Array()
+	var neighbor_counts: PackedInt32Array = PackedInt32Array()
+	var smoothed_pos: PackedVector3Array = PackedVector3Array()
+	neighbor_sums.resize(vert_count)
+	neighbor_counts.resize(vert_count)
+	smoothed_pos.resize(vert_count)
+	var smooth_lambda: float = 0.42
+	for _pass: int in range(2):
+		neighbor_sums.fill(Vector3.ZERO)
+		neighbor_counts.fill(0)
+		for fi: int in range(faces.size()):
+			var f: Vector3i = faces[fi]
+			var p0: Vector3 = displaced_packed[f.x]
+			var p1: Vector3 = displaced_packed[f.y]
+			var p2: Vector3 = displaced_packed[f.z]
+			neighbor_sums[f.x] += p1 + p2
+			neighbor_counts[f.x] += 2
+			neighbor_sums[f.y] += p0 + p2
+			neighbor_counts[f.y] += 2
+			neighbor_sums[f.z] += p0 + p1
+			neighbor_counts[f.z] += 2
+		for i: int in range(vert_count):
+			var c: int = neighbor_counts[i]
+			if c > 0:
+				var avg: Vector3 = neighbor_sums[i] / float(c)
+				var udir: Vector3 = _unit_verts[i]
+				var new_r: float = lerpf(displaced_packed[i].dot(udir), avg.dot(udir), smooth_lambda)
+				smoothed_pos[i] = udir * new_r
+			else:
+				smoothed_pos[i] = displaced_packed[i]
+		var swap_arr: PackedVector3Array = displaced_packed
+		displaced_packed = smoothed_pos
+		smoothed_pos = swap_arr
+	_displaced_verts = displaced_packed
 
 	# Orient winding inward and accumulate raw smooth vertex normals.
 	var oriented_faces: Array[Vector3i] = []

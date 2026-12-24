@@ -706,8 +706,12 @@ func _setup_glb_materials(node: Node, tint: Color) -> void:
 						tint,
 						Color(0.20, 0.28, 0.42, 1.0),
 						rim_col,
-						0.42,
-						3.0
+						0.36,
+						3.0,
+						null,
+						0.38,
+						true,
+						0.09
 					)
 					if shared_mat == src_mat:
 						var dup: StandardMaterial3D

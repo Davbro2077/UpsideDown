@@ -17,6 +17,7 @@ extends Node3D
 @onready var _grass_scatter: GrassScatter = $GrassScatter
 
 var _high_gi_enabled: bool = true
+var _cel_outline_quad: MeshInstance3D = null
 
 
 func _ready() -> void:
@@ -29,6 +30,11 @@ func _ready() -> void:
 		_hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	if _sfx != null:
 		_sfx.process_mode = Node.PROCESS_MODE_ALWAYS
+
+	if _player != null:
+		var player_cam: Camera3D = _player.get_node_or_null("CameraPivot/Camera3D") as Camera3D
+		if player_cam != null:
+			_cel_outline_quad = StylizedPostFX.attach_outline(player_cam)
 
 	var gs: Node = get_node_or_null("/root/GameSettings")
 	if gs != null:
@@ -193,5 +199,7 @@ func _apply_graphics_mode() -> void:
 		_sky_clouds.set_shadows_enabled(_high_gi_enabled)
 	if _grass_scatter != null:
 		_grass_scatter.set_density_scale(1.0 if _high_gi_enabled else 0.52)
+	if _cel_outline_quad != null:
+		_cel_outline_quad.visible = _high_gi_enabled
 	if _hud != null:
 		_hud.set_graphics_mode("Высокое GI" if _high_gi_enabled else "Производительность")

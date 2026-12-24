@@ -262,10 +262,12 @@ func _fix_materials(node: Node, hazard_red: bool) -> void:
 								Color.WHITE,
 								Color(0.24, 0.36, 0.54, 1.0),
 								Color(1.0, 0.90, 0.65, 1.0),
-								0.24,
+								0.22,
 								3.0,
 								prop_n,
-								0.42
+								0.42,
+								true,
+								0.08
 							)
 							if cached == src_mat:
 								var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D

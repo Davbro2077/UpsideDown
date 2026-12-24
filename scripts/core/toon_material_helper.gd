@@ -2,6 +2,7 @@ class_name ToonMaterialHelper
 extends RefCounted
 
 const TOON_SHADER_PATH: String = "res://shaders/toon/stylized.gdshader"
+const HALFTONE_CACHE_KEY: String = "__halftone_pattern_tex__"
 
 
 static func create_toon_material(
@@ -15,7 +16,10 @@ static func create_toon_material(
 	rim_blend: float = 0.28,
 	steps: float = 3.0,
 	fallback_normal: Texture2D = null,
-	normal_strength: float = 0.38
+	normal_strength: float = 0.38,
+	use_pattern: bool = false,
+	pattern_blend: float = 0.08,
+	max_specular: float = -1.0
 ) -> Material:
 	if shader == null or src_mat == null:
 		return src_mat
@@ -43,8 +47,11 @@ static func create_toon_material(
 	smat.set_shader_parameter("steps", steps)
 	smat.set_shader_parameter("step_smoothness", 0.24)
 	smat.set_shader_parameter("shadow_tint", shadow_tint)
-	smat.set_shader_parameter("shadow_tint_amount", 0.42)
-	smat.set_shader_parameter("specular", 0.08 if base.metallic < 0.2 else 0.28)
+	smat.set_shader_parameter("shadow_tint_amount", 0.38)
+	var spec_val: float = 0.08 if base.metallic < 0.2 else 0.24
+	if max_specular >= 0.0:
+		spec_val = minf(spec_val, max_specular)
+	smat.set_shader_parameter("specular", spec_val)
 	var n_tex: Texture2D = base.normal_texture if (base.normal_enabled and base.normal_texture != null) else fallback_normal
 	if n_tex != null:
 		smat.set_shader_parameter("normal_texture", n_tex)
@@ -57,8 +64,74 @@ static func create_toon_material(
 	smat.set_shader_parameter("rim_smoothness", 0.25)
 	smat.set_shader_parameter("rim_mask_shadow", 0.65)
 	smat.set_shader_parameter("rim_blend", rim_blend)
-	smat.set_shader_parameter("use_pattern", false)
-	smat.set_shader_parameter("pattern_blend", 0.0)
+	if use_pattern and pattern_blend > 0.005:
+		var pat_tex: Texture2D = get_or_create_halftone_pattern(cache)
+		smat.set_shader_parameter("use_pattern", true)
+		smat.set_shader_parameter("pattern_texture", pat_tex)
+		smat.set_shader_parameter("pattern_uv_mode", 1)
+		smat.set_shader_parameter("pattern_tiling", 46.0)
+		smat.set_shader_parameter("pattern_amount", 0.38)
+		smat.set_shader_parameter("pattern_smoothness", 0.28)
+		smat.set_shader_parameter("pattern_blend", pattern_blend)
+	else:
+		smat.set_shader_parameter("use_pattern", false)
+		smat.set_shader_parameter("pattern_blend", 0.0)
 
 	cache[cache_key] = smat
 	return smat
+
+
+static func clamp_viewmodel_accent_material(
+	src_mat: Material,
+	cache: Dictionary,
+	cache_key: String,
+	max_emission_energy: float = 0.18
+) -> Material:
+	if not (src_mat is BaseMaterial3D):
+		return src_mat
+	var base: BaseMaterial3D = src_mat as BaseMaterial3D
+	if not base.emission_enabled and base.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
+		return src_mat
+
+	var clamped_key: String = "vm_clamp|" + cache_key
+	if cache.has(clamped_key):
+		return cache[clamped_key] as Material
+
+	var dup: BaseMaterial3D = base.duplicate() as BaseMaterial3D
+	if dup.emission_enabled:
+		dup.emission_energy_multiplier = minf(dup.emission_energy_multiplier, max_emission_energy)
+		var em: Color = dup.emission
+		dup.emission = Color(minf(em.r, 0.72), minf(em.g, 0.78), minf(em.b, 0.84), em.a)
+		var ac: Color = dup.albedo_color
+		dup.albedo_color = Color(minf(ac.r, 0.74), minf(ac.g, 0.80), minf(ac.b, 0.84), ac.a)
+		dup.metallic = minf(dup.metallic, 0.08)
+		dup.roughness = maxf(dup.roughness, 0.52)
+	elif dup.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+		var uac: Color = dup.albedo_color
+		dup.albedo_color = Color(minf(uac.r, 0.88), minf(uac.g, 0.88), minf(uac.b, 0.88), uac.a)
+
+	cache[clamped_key] = dup
+	return dup
+
+
+static func get_or_create_halftone_pattern(cache: Dictionary) -> Texture2D:
+	if cache.has(HALFTONE_CACHE_KEY):
+		return cache[HALFTONE_CACHE_KEY] as Texture2D
+
+	var size: int = 64
+	var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var cell: float = 8.0
+	for y: int in range(size):
+		for x: int in range(size):
+			# Subtle diagonal halftone dot grid for stylized comic/cel shading.
+			var row: float = floorf(float(y) / cell)
+			var u: float = fposmod(float(x) + row * (cell * 0.5), cell) / cell - 0.5
+			var v: float = fposmod(float(y), cell) / cell - 0.5
+			var d: float = sqrt(u * u + v * v)
+			var diag: float = 0.5 + 0.5 * sin((float(x) + float(y)) * 0.785398)
+			var val: float = clampf(0.28 + (1.0 - smoothstep(0.14, 0.42, d)) * 0.48 + diag * 0.14, 0.0, 1.0)
+			img.set_pixel(x, y, Color(val, val, val, 1.0))
+
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+	cache[HALFTONE_CACHE_KEY] = tex
+	return tex

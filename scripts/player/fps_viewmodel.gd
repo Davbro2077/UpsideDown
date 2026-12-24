@@ -342,7 +342,7 @@ func _build_stylized_arms(parent: Node3D) -> void:
 
 	var holo_mat: StandardMaterial3D = StandardMaterial3D.new()
 	holo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	holo_mat.albedo_color = Color(0.22, 0.92, 0.98)
+	holo_mat.albedo_color = Color(0.16, 0.76, 0.84)
 
 	# Right arm gripping the blaster handle
 	var right_wrist: Vector3 = Vector3(0.01, -0.10, 0.14)
@@ -604,11 +604,18 @@ func _apply_toon_recursive(node: Node) -> void:
 					_toon_mat_cache,
 					key,
 					Color.WHITE,
-					Color(0.24, 0.34, 0.52, 1.0),
-					Color(0.55, 0.90, 1.0, 1.0),
-					0.24,
-					3.0
+					Color(0.22, 0.30, 0.44, 1.0),
+					Color(0.42, 0.62, 0.75, 1.0),
+					0.08,
+					3.0,
+					null,
+					0.32,
+					false,
+					0.0,
+					0.04
 				)
+				if toon_mat == src_mat:
+					toon_mat = ToonMaterialHelper.clamp_viewmodel_accent_material(src_mat, _toon_mat_cache, key, 0.18)
 				if toon_mat != src_mat:
 					mi.set_surface_override_material(s, toon_mat)
 	for child: Node in node.get_children():
