@@ -8,8 +8,12 @@ signal aim_toggled(is_aiming: bool)
 signal overcharge_changed(remaining: float)
 signal water_stepped
 signal water_splashed(world_pos: Vector3, up_dir: Vector3, intensity: float)
+signal health_changed(current: float, maximum: float)
+signal player_damaged(amount: float)
+signal player_died
 
 @export var hollow_sphere_path: NodePath
+@export var max_hp: float = 100.0
 @export var walk_speed: float = 9.5
 @export var sprint_speed: float = 15.8
 @export var crouch_speed: float = 5.6
@@ -46,6 +50,8 @@ var is_aiming: bool = false
 var ads_blend: float = 0.0
 var custom_ads_fov: float = 54.0
 var overcharge_timer: float = 0.0
+var current_hp: float = 100.0
+var is_dead: bool = false
 var walk_cycle_phase: float = 0.0
 var last_mouse_delta: Vector2 = Vector2.ZERO
 
@@ -56,15 +62,19 @@ var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
 var _step_timer: float = 0.25
 var _current_height: float = 2.35
+var _hurt_cooldown: float = 0.0
+var _regen_delay: float = 0.0
 
 
 func _ready() -> void:
 	collision_layer = 4
-	collision_mask = 11
+	collision_mask = 27
 	floor_max_angle = deg_to_rad(58.0)
 	floor_snap_length = 0.45
 	floor_stop_on_slope = true
 	_current_height = standing_height
+	current_hp = max_hp
+	is_dead = false
 	_apply_height(standing_height, standing_eye_y)
 
 	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
@@ -84,14 +94,12 @@ func _ready() -> void:
 	if _camera != null:
 		_camera.current = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	health_changed.emit(current_hp, max_hp)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		var ke: InputEventKey = event as InputEventKey
-		if ke.pressed and ke.keycode == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			return
+	if is_dead:
+		return
 
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
@@ -104,7 +112,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		last_mouse_delta += mm.relative
-		var sens: float = mouse_sensitivity * lerpf(1.0, ads_sensitivity_scale, ads_blend)
+		var gs_scale: float = 1.0
+		var gs: Node = get_node_or_null("/root/GameSettings")
+		if gs != null:
+			gs_scale = float(gs.get("mouse_sensitivity_scale"))
+		var sens: float = mouse_sensitivity * gs_scale * lerpf(1.0, ads_sensitivity_scale, ads_blend)
 		rotate_object_local(Vector3.UP, -mm.relative.x * sens)
 		_pitch = clampf(
 			_pitch - mm.relative.y * sens,
@@ -116,6 +128,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if is_dead:
+		return
+
+	if _hurt_cooldown > 0.0:
+		_hurt_cooldown = maxf(_hurt_cooldown - delta, 0.0)
+	if _regen_delay > 0.0:
+		_regen_delay = maxf(_regen_delay - delta, 0.0)
+	elif current_hp < max_hp:
+		current_hp = minf(max_hp, current_hp + 4.0 * delta)
+		health_changed.emit(current_hp, max_hp)
+
 	var offset: Vector3 = global_position - _sphere_center
 
 	# Guard against reaching or passing through the sphere center singularity.
@@ -260,10 +283,65 @@ func consume_mouse_delta() -> Vector2:
 func activate_overcharge(duration: float = 8.0) -> void:
 	overcharge_timer = maxf(overcharge_timer, duration)
 	overcharge_changed.emit(overcharge_timer)
+	heal(30.0)
 
 
 func apply_impulse(impulse: Vector3) -> void:
 	velocity += impulse
+
+
+func take_damage(amount: float, attacker_pos: Vector3) -> void:
+	if is_dead or _hurt_cooldown > 0.0:
+		return
+	_hurt_cooldown = 0.35
+	_regen_delay = 5.0
+	current_hp = maxf(0.0, current_hp - amount)
+	player_damaged.emit(amount)
+	health_changed.emit(current_hp, max_hp)
+
+	# Knockback radially away from attacker + slight upward pop.
+	var away: Vector3 = global_position - attacker_pos
+	var tangent: Vector3 = away - up_direction * away.dot(up_direction)
+	if tangent.length_squared() < 0.01:
+		tangent = global_transform.basis.z
+	velocity += (tangent.normalized() * 6.8) + (up_direction * 3.2)
+
+	# Subtle camera flinch upwards.
+	_pitch = clampf(_pitch + 0.065, deg_to_rad(-85.0), deg_to_rad(85.0))
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x = _pitch
+
+	if current_hp <= 0.0:
+		is_dead = true
+		player_died.emit()
+
+
+func heal(amount: float) -> void:
+	if is_dead or amount <= 0.0:
+		return
+	current_hp = minf(max_hp, current_hp + amount)
+	health_changed.emit(current_hp, max_hp)
+
+
+func reset_vitality() -> void:
+	current_hp = max_hp
+	is_dead = false
+	overcharge_timer = 0.0
+	_hurt_cooldown = 0.0
+	_regen_delay = 0.0
+	velocity = Vector3.ZERO
+	_pitch = 0.0
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x = 0.0
+	if _hollow_sphere != null:
+		var spawn_dir: Vector3 = Vector3.DOWN
+		var surface_pos: Vector3 = _hollow_sphere.get_surface_point_at(spawn_dir)
+		global_position = surface_pos - spawn_dir * spawn_height_offset
+		var initial_up: Vector3 = (_sphere_center - global_position).normalized()
+		up_direction = initial_up
+		_align_basis_immediate(initial_up)
+	overcharge_changed.emit(0.0)
+	health_changed.emit(current_hp, max_hp)
 
 
 func _apply_height(height: float, eye_y: float) -> void:

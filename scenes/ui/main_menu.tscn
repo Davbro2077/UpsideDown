@@ -1,0 +1,191 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
+[ext_resource type="PackedScene" path="res://scenes/world/hollow_sphere.tscn" id="2_hollow"]
+[ext_resource type="Script" path="res://scripts/world/water_sphere.gd" id="3_water"]
+[ext_resource type="Script" path="res://scripts/world/central_sun.gd" id="4_sun"]
+[ext_resource type="Script" path="res://scripts/world/sun_god_rays.gd" id="5_rays"]
+[ext_resource type="Script" path="res://scripts/world/sky_clouds.gd" id="6_clouds"]
+[ext_resource type="Script" path="res://scripts/world/grass_scatter.gd" id="7_grass"]
+[ext_resource type="Script" path="res://scripts/world/prop_scatter.gd" id="8_props"]
+[ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="9_sfx"]
+
+[sub_resource type="Environment" id="Environment_menu"]
+background_mode = 1
+background_color = Color(0.42, 0.76, 0.96, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.34, 0.54, 0.62, 1)
+ambient_light_energy = 0.52
+tonemap_mode = 2
+tonemap_exposure = 1.04
+ssao_enabled = true
+ssao_radius = 1.15
+ssao_intensity = 1.35
+ssao_detail = 0.55
+ssao_light_affect = 0.18
+ssil_enabled = true
+ssil_radius = 3.2
+ssil_intensity = 0.82
+ssil_sharpness = 0.92
+ssil_normal_rejection = 1.0
+glow_enabled = true
+glow_intensity = 0.62
+glow_bloom = 0.02
+glow_hdr_threshold = 1.08
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.76, 0.91, 0.96, 1)
+fog_density = 0.18
+fog_depth_begin = 54.0
+fog_depth_end = 195.0
+adjustment_enabled = true
+adjustment_brightness = 1.02
+adjustment_contrast = 1.06
+adjustment_saturation = 1.15
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
+shading_mode = 0
+albedo_color = Color(3.2, 2.35, 0.85, 1)
+
+[sub_resource type="SphereMesh" id="SphereMesh_sun"]
+radius = 4.6
+height = 9.2
+radial_segments = 24
+rings = 16
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_halo"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.78, 0.28, 0.24)
+
+[sub_resource type="SphereMesh" id="SphereMesh_halo"]
+radius = 7.4
+height = 14.8
+radial_segments = 24
+rings = 16
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_pollen"]
+emission_shape = 1
+emission_sphere_radius = 60.0
+direction = Vector3(0.4, 0.15, 0.3)
+spread = 180.0
+initial_velocity_min = 0.35
+initial_velocity_max = 1.25
+gravity = Vector3(0, 0, 0)
+scale_min = 0.6
+scale_max = 1.45
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pollen"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.94, 0.65, 0.74)
+
+[sub_resource type="SphereMesh" id="SphereMesh_pollen"]
+material = SubResource("StandardMaterial3D_pollen")
+radius = 0.14
+height = 0.28
+radial_segments = 6
+rings = 4
+
+[node name="MainMenu" type="Node3D"]
+script = ExtResource("1_menu")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_menu")
+
+[node name="HollowSphere" parent="." instance=ExtResource("2_hollow")]
+
+[node name="WaterSphere" type="Node3D" parent="."]
+script = ExtResource("3_water")
+hollow_sphere_path = NodePath("../HollowSphere")
+central_sun_path = NodePath("../CentralSun")
+
+[node name="CentralSun" type="Node3D" parent="."]
+script = ExtResource("4_sun")
+sky_bounce_path = NodePath("../SkyBounceLight")
+meadow_bounce_path = NodePath("../MeadowBounceLight")
+
+[node name="SunMesh" type="MeshInstance3D" parent="CentralSun"]
+material_override = SubResource("StandardMaterial3D_sun")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_sun")
+
+[node name="SunHalo" type="MeshInstance3D" parent="CentralSun"]
+material_override = SubResource("StandardMaterial3D_halo")
+cast_shadow = 0
+mesh = SubResource("SphereMesh_halo")
+
+[node name="SunLight" type="OmniLight3D" parent="CentralSun"]
+light_color = Color(1, 0.92, 0.74, 1)
+light_energy = 1.95
+shadow_enabled = true
+shadow_bias = 0.08
+shadow_normal_bias = 1.5
+shadow_blur = 1.5
+omni_range = 185.0
+omni_attenuation = 0.0
+omni_shadow_mode = 1
+
+[node name="AmbientParticles" type="GPUParticles3D" parent="CentralSun"]
+cast_shadow = 0
+amount = 180
+lifetime = 12.0
+preprocess = 6.0
+visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
+process_material = SubResource("ParticleProcessMaterial_pollen")
+draw_pass_1 = SubResource("SphereMesh_pollen")
+
+[node name="GodRays" type="Node3D" parent="CentralSun"]
+script = ExtResource("5_rays")
+
+[node name="SkyBounceLight" type="OmniLight3D" parent="."]
+position = Vector3(-12, -9, 10)
+light_color = Color(0.42, 0.76, 0.96, 1)
+light_energy = 0.42
+omni_range = 180.0
+omni_attenuation = 0.0
+
+[node name="MeadowBounceLight" type="OmniLight3D" parent="."]
+position = Vector3(10, -10, -12)
+light_color = Color(0.58, 0.86, 0.36, 1)
+light_energy = 0.26
+omni_range = 180.0
+omni_attenuation = 0.0
+
+[node name="SkyClouds" type="Node3D" parent="."]
+script = ExtResource("6_clouds")
+central_sun_path = NodePath("../CentralSun")
+cloud_count = 14
+
+[node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
+script = ExtResource("7_grass")
+hollow_sphere_path = NodePath("../HollowSphere")
+grass_count = 20000
+
+[node name="PropScatter" type="Node3D" parent="."]
+script = ExtResource("8_props")
+hollow_sphere_path = NodePath("../HollowSphere")
+cliff_count = 10
+rock_count = 24
+rockpath_count = 24
+twisted_tree_count = 14
+common_tree_count = 28
+pine_count = 22
+dead_tree_count = 4
+bush_count = 55
+grass_3d_count = 700
+fern_count = 40
+rosette_count = 24
+flower_count = 90
+clover_count = 60
+mushroom_count = 35
+pebble_count = 70
+
+[node name="MenuCamera" type="Camera3D" parent="."]
+current = true
+fov = 72.0
+near = 0.1
+far = 250.0
+
+[node name="SFXManager" type="Node" parent="."]
+script = ExtResource("9_sfx")

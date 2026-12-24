@@ -16,6 +16,21 @@ var _high_gi_enabled: bool = true
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().paused = false
+	for child: Node in get_children():
+		if child != _hud and child != _sfx:
+			child.process_mode = Node.PROCESS_MODE_PAUSABLE
+	if _hud != null:
+		_hud.process_mode = Node.PROCESS_MODE_ALWAYS
+	if _sfx != null:
+		_sfx.process_mode = Node.PROCESS_MODE_ALWAYS
+
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	if gs != null:
+		_high_gi_enabled = bool(gs.get("high_gi_enabled"))
+	_apply_graphics_mode()
+
 	if _target_spawner != null:
 		if _hud != null:
 			_target_spawner.score_changed.connect(_hud.set_score)
@@ -23,21 +38,30 @@ func _ready() -> void:
 		if _sfx != null:
 			_target_spawner.target_destroyed_sfx.connect(_sfx.play_target_destroy)
 
-	if _player != null and _sfx != null:
-		_player.jumped.connect(_sfx.play_jump)
-		_player.stepped.connect(_sfx.play_step)
-		_player.landed.connect(func(_impact: float) -> void: _sfx.play_land())
-		_player.aim_toggled.connect(_sfx.play_aim)
-		_player.water_stepped.connect(_sfx.play_water_step)
-
-	if _player != null and _water_sphere != null:
-		_player.water_splashed.connect(_water_sphere.spawn_splash)
+	if _player != null:
+		if _sfx != null:
+			_player.jumped.connect(_sfx.play_jump)
+			_player.stepped.connect(_sfx.play_step)
+			_player.landed.connect(func(_impact: float) -> void: _sfx.play_land())
+			_player.aim_toggled.connect(_sfx.play_aim)
+			_player.water_stepped.connect(_sfx.play_water_step)
+		if _water_sphere != null:
+			_player.water_splashed.connect(_water_sphere.spawn_splash)
+		if _hud != null:
+			_player.overcharge_changed.connect(_hud.set_overcharge)
+			_player.health_changed.connect(_hud.set_health)
+			_player.player_damaged.connect(func(_amt: float) -> void:
+				_hud.flash_damage()
+				if _sfx != null:
+					_sfx.play_player_hurt()
+			)
+			_player.player_died.connect(_on_player_died)
+			_hud.set_health(_player.current_hp, _player.max_hp)
 
 	if _weapon_shooter != null and _sfx != null:
+		_weapon_shooter.fired.connect(_sfx.play_shoot)
+		_weapon_shooter.hit_target.connect(_sfx.play_hit)
 		_weapon_shooter.water_hit.connect(_sfx.play_water_step)
-
-	if _player != null and _hud != null:
-		_player.overcharge_changed.connect(_hud.set_overcharge)
 
 	if _shooter_props != null:
 		if _sfx != null:
@@ -47,28 +71,94 @@ func _ready() -> void:
 		if _target_spawner != null:
 			_shooter_props.pickup_collected.connect(_target_spawner.add_bonus_score)
 
-	if _weapon_shooter != null and _sfx != null:
-		_weapon_shooter.fired.connect(_sfx.play_shoot)
-		_weapon_shooter.hit_target.connect(_sfx.play_hit)
-
 	if _viewmodel != null and _hud != null:
 		_viewmodel.blaster_changed.connect(_hud.set_weapon_index)
 		_hud.set_weapon_index(_viewmodel.get_current_blaster_index(), FPSViewmodel.BLASTER_PATHS.size())
+
+	if _hud != null:
+		_hud.stop_pressed.connect(_toggle_pause)
+		_hud.resume_pressed.connect(_resume_game)
+		_hud.restart_pressed.connect(_restart_round)
+		_hud.main_menu_pressed.connect(_go_to_main_menu)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
 		if ke.pressed and not ke.echo:
-			if ke.keycode == KEY_R:
-				if _shooter_props != null:
-					_shooter_props.reset_props()
+			if ke.keycode == KEY_ESCAPE or ke.keycode == KEY_P:
+				if _player == null or not _player.is_dead:
+					_toggle_pause()
+			elif ke.keycode == KEY_TAB:
+				if not get_tree().paused and (_player == null or not _player.is_dead):
+					Input.mouse_mode = (
+						Input.MOUSE_MODE_VISIBLE
+						if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+						else Input.MOUSE_MODE_CAPTURED
+					)
+			elif ke.keycode == KEY_R and not get_tree().paused:
+				_restart_round()
 			elif ke.keycode == KEY_F3:
-				_toggle_graphics_mode()
+				_high_gi_enabled = not _high_gi_enabled
+				var gs: Node = get_node_or_null("/root/GameSettings")
+				if gs != null:
+					gs.set("high_gi_enabled", _high_gi_enabled)
+				_apply_graphics_mode()
 
 
-func _toggle_graphics_mode() -> void:
-	_high_gi_enabled = not _high_gi_enabled
+func _toggle_pause() -> void:
+	if get_tree().paused:
+		_resume_game()
+	else:
+		get_tree().paused = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if _hud != null:
+			_hud.set_paused_overlay(true)
+		if _sfx != null:
+			_sfx.play_ui_click()
+
+
+func _resume_game() -> void:
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if _hud != null:
+		_hud.set_paused_overlay(false)
+	if _sfx != null:
+		_sfx.play_ui_click()
+
+
+func _restart_round() -> void:
+	get_tree().paused = false
+	if _sfx != null:
+		_sfx.play_ui_click()
+	if _hud != null:
+		_hud.set_paused_overlay(false)
+		_hud.hide_game_over()
+	if _player != null:
+		_player.reset_vitality()
+	if _target_spawner != null:
+		_target_spawner.reset_round()
+	if _shooter_props != null:
+		_shooter_props.reset_props()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _go_to_main_menu() -> void:
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _sfx != null:
+		_sfx.play_ui_click()
+	get_tree().change_scene_to_file("res://scenes/ui/main_menu.tscn")
+
+
+func _on_player_died() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _hud != null:
+		var score_val: int = _target_spawner.get_score() if _target_spawner != null else 0
+		_hud.show_game_over(score_val, 0)
+
+
+func _apply_graphics_mode() -> void:
 	if _world_env != null and _world_env.environment != null:
 		_world_env.environment.ssil_enabled = _high_gi_enabled
 		_world_env.environment.ssao_enabled = _high_gi_enabled

@@ -12,9 +12,13 @@ config_version=5
 
 config/name="UpsideDown"
 config/description="FPS shooter inside a hollow sphere with inverted gravity"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/ui/main_menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
+
+[autoload]
+
+GameSettings="*res://scripts/core/game_settings.gd"
 
 [input]
 
@@ -212,8 +216,6 @@ aim={
 
 [rendering]
 
-renderer/rendering_method="forward_plus"
-lights_and_shadows/positional_shadow/atlas_size=4096
 lights_and_shadows/positional_shadow/soft_shadow_filter_quality=3
 environment/ssil/quality=1
 anti_aliasing/quality/msaa_3d=1

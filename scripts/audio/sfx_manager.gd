@@ -19,9 +19,14 @@ var _sfx_explosion: AudioStreamWAV = null
 var _sfx_pickup: AudioStreamWAV = null
 var _sfx_water_step: AudioStreamWAV = null
 var _sfx_water_splash: AudioStreamWAV = null
+var _sfx_ui_click: AudioStreamWAV = null
+var _sfx_player_hurt: AudioStreamWAV = null
+var _sfx_zombie_attack: AudioStreamWAV = null
+var _sfx_zombie_death: AudioStreamWAV = null
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_rng.randomize()
 	for i: int in range(POOL_SIZE):
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
@@ -40,6 +45,10 @@ func _ready() -> void:
 	_sfx_pickup = _build_pickup_wav()
 	_sfx_water_step = _build_water_wav(0.095, 0.34, 620.0)
 	_sfx_water_splash = _build_water_wav(0.19, 0.24, 380.0)
+	_sfx_ui_click = _build_ui_click_wav()
+	_sfx_player_hurt = _build_player_hurt_wav()
+	_sfx_zombie_attack = _build_zombie_attack_wav()
+	_sfx_zombie_death = _build_zombie_death_wav()
 
 
 func play_shoot() -> void:
@@ -89,6 +98,22 @@ func play_water_step() -> void:
 
 func play_water_splash() -> void:
 	_play(_sfx_water_splash, -6.5, _rng.randf_range(0.85, 1.12))
+
+
+func play_ui_click() -> void:
+	_play(_sfx_ui_click, -9.0, _rng.randf_range(0.96, 1.05))
+
+
+func play_player_hurt() -> void:
+	_play(_sfx_player_hurt, -4.5, _rng.randf_range(0.90, 1.08))
+
+
+func play_zombie_attack() -> void:
+	_play(_sfx_zombie_attack, -7.0, _rng.randf_range(0.88, 1.14))
+
+
+func play_zombie_death() -> void:
+	_play(_sfx_zombie_death, -5.5, _rng.randf_range(0.88, 1.12))
 
 
 func _play(stream: AudioStreamWAV, volume_db: float, pitch_scale: float) -> void:
@@ -298,4 +323,81 @@ func _build_water_wav(duration: float, smooth_k: float, bubble_freq: float) -> A
 		var band: float = (prev - prev2 * 0.65) * 1.9
 		var bubble: float = sin(TAU * (bubble_freq + t * 340.0) * secs) * 0.14 * sin(t * PI * 3.0)
 		samples[i] = clampf((band + bubble) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_ui_click_wav() -> AudioStreamWAV:
+	var duration: float = 0.04
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 2.8) * clampf(t * 25.0, 0.0, 1.0)
+		var tone: float = sin(TAU * 1120.0 * secs) * 0.55 + sin(TAU * 1680.0 * secs) * 0.35
+		samples[i] = clampf(tone * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_player_hurt_wav() -> AudioStreamWAV:
+	var duration: float = 0.16
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(150.0, 52.0, pow(t, 0.6))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.55) * clampf(t * 28.0, 0.0, 1.0)
+		var thud: float = sin(phase) * 0.72 + sin(phase * 1.41) * 0.25
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.35)
+		samples[i] = clampf((thud + prev * 0.55) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_zombie_attack_wav() -> AudioStreamWAV:
+	var duration: float = 0.24
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var mod: float = sin(TAU * 28.0 * secs) * 26.0
+		var freq: float = lerpf(145.0, 96.0, t) + mod
+		phase += TAU * maxf(freq, 40.0) / float(MIX_RATE)
+		var env: float = sin(t * PI) * pow(1.0 - t, 0.85)
+		var snarl: float = (sin(phase) * 0.6 + sin(phase * 2.0) * 0.3)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.30)
+		samples[i] = clampf((snarl * 0.65 + prev * 0.65) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_zombie_death_wav() -> AudioStreamWAV:
+	var duration: float = 0.22
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(180.0, 62.0, pow(t, 0.7))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.4)
+		var tone: float = sin(phase) * 0.55 + sin(phase * 0.5) * 0.3
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.28)
+		samples[i] = clampf((tone + prev * 0.7) * env, -1.0, 1.0)
 	return _make_wav(samples)
