@@ -3,7 +3,7 @@ extends Node3D
 
 @export var hollow_sphere_path: NodePath
 @export var central_sun_path: NodePath
-@export_range(4, 5, 1) var subdivisions: int = 5
+@export_range(4, 6, 1) var subdivisions: int = 6
 
 var _hollow_sphere: HollowSphere = null
 var _sun: Node3D = null
@@ -171,8 +171,14 @@ func _generate_water_mesh() -> ArrayMesh:
 		elevs[i] = elev
 		depths[i] = maxf(0.0, water_lvl - elev)
 
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var remap: PackedInt32Array = PackedInt32Array()
+	remap.resize(vert_count)
+	remap.fill(-1)
+
+	var out_verts: PackedVector3Array = PackedVector3Array()
+	var out_normals: PackedVector3Array = PackedVector3Array()
+	var out_uvs: PackedVector2Array = PackedVector2Array()
+	var out_indices: PackedInt32Array = PackedInt32Array()
 
 	var emit_threshold: float = water_lvl + 0.65
 	var emitted: int = 0
@@ -193,32 +199,33 @@ func _generate_water_mesh() -> ArrayMesh:
 			var tmp_i: int = i1
 			i1 = i2
 			i2 = tmp_i
-			var tmp_v: Vector3 = v1
-			v1 = v2
-			v2 = tmp_v
 
-		st.set_normal(-vertices[i0])
-		st.set_uv(Vector2(depths[i0], 0.0))
-		st.add_vertex(v0)
-
-		st.set_normal(-vertices[i1])
-		st.set_uv(Vector2(depths[i1], 0.0))
-		st.add_vertex(v1)
-
-		st.set_normal(-vertices[i2])
-		st.set_uv(Vector2(depths[i2], 0.0))
-		st.add_vertex(v2)
+		for src_i: int in [i0, i1, i2]:
+			if remap[src_i] == -1:
+				remap[src_i] = out_verts.size()
+				out_verts.append(vertices[src_i] * water_r)
+				out_normals.append(-vertices[src_i])
+				out_uvs.append(Vector2(depths[src_i], 0.0))
+			out_indices.append(remap[src_i])
 		emitted += 1
 
 	if emitted == 0:
 		return ArrayMesh.new()
-	return st.commit()
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = out_verts
+	arrays[Mesh.ARRAY_NORMAL] = out_normals
+	arrays[Mesh.ARRAY_TEX_UV] = out_uvs
+	arrays[Mesh.ARRAY_INDEX] = out_indices
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _get_mid(i1: int, i2: int, vertices: Array[Vector3], cache: Dictionary) -> int:
 	var lo: int = mini(i1, i2)
 	var hi: int = maxi(i1, i2)
-	var key: String = "%d_%d" % [lo, hi]
+	var key: int = (lo << 20) | hi
 	if cache.has(key):
 		return cache[key] as int
 	var mid: Vector3 = ((vertices[lo] + vertices[hi]) * 0.5).normalized()

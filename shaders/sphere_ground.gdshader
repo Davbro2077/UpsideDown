@@ -1,9 +1,9 @@
 shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_disabled, diffuse_lambert_wrap;
 
-uniform vec3 grass_color : source_color = vec3(0.22, 0.48, 0.08);
-uniform vec3 lush_color : source_color = vec3(0.42, 0.74, 0.11);
-uniform vec3 highland_color : source_color = vec3(0.54, 0.64, 0.14);
+uniform vec3 grass_color : source_color = vec3(0.19, 0.47, 0.10);
+uniform vec3 lush_color : source_color = vec3(0.38, 0.71, 0.14);
+uniform vec3 highland_color : source_color = vec3(0.49, 0.67, 0.16);
 uniform vec3 trail_color : source_color = vec3(0.76, 0.60, 0.31);
 uniform vec3 trail_edge_color : source_color = vec3(0.44, 0.40, 0.20);
 uniform vec3 rock_color : source_color = vec3(0.46, 0.50, 0.47);
@@ -86,8 +86,15 @@ void fragment() {
 	col = mix(col, shore_sand, smoothstep(0.10, 0.58, wet_mask) * 0.88);
 	col = mix(col, lakebed_col, deep_bed_mask * 0.85);
 
+	// Soft cavity/crest tonal shading so rolling hills read cleanly without harsh facets.
+	float cavity = mix(0.86, 1.10, smoothstep(0.18, 0.78, height_norm) * (1.0 - slope * 0.55));
+	col *= cavity;
+
 	// Subtle procedural micro-bump for sunlit texture depth (skipped beyond 44 m).
 	float cam_dist = distance(v_world_pos, CAMERA_POSITION_WORLD);
+	// Soft distance meadow brightening so distant hills match the lush grass carpet.
+	float dist_meadow = smoothstep(42.0, 82.0, cam_dist) * (1.0 - rock_mask) * (1.0 - core_mask) * (1.0 - deep_bed_mask);
+	col = mix(col, lush_color * 1.04, dist_meadow * 0.24);
 	if (cam_dist < 44.0) {
 		float bump_fade = 1.0 - smoothstep(28.0, 44.0, cam_dist);
 		float eps = 0.28;

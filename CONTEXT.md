@@ -1,6 +1,6 @@
 # CONTEXT.md — UpsideDown
 
-> Состояние проекта после завершения **всех 16 этапов** (включая интеграцию 4 паков с itch.io: Post-Apocalyptic World, Vector Keyboard Controls, Godot Ultimate Toon Shader и Combat Effects Sample).
+> Состояние проекта после завершения **всех 17 этапов** (включая полировку визуала: гладкий рельеф, ковёр травы, наклонные тени в полой сфере и `MSAA 4×` + `alpha_to_coverage`).
 
 ## 1. Общие сведения
 - **Проект:** `UpsideDown` — шутер выживания от 1-го лица внутри полой сферы с инвертированной гравитацией.
@@ -9,7 +9,7 @@
 - **Движок:** Godot 4.8 (`Forward Plus`), CLI: `D:\Work\Godot\Godot_v4.8-stable_win64_console.exe`
 - **Точка входа (`run/main_scene`):** `res://scenes/ui/main_menu.tscn`
 
-## 2. Выполненные этапы (16 / 16)
+## 2. Выполненные этапы (17 / 17)
 - **Шаги 1–4:** Полая сфера, инвертированная гравитация, FPS viewmodel с 6 бластерами, мишени, звук и HUD.
 - **Природа и рельеф:** Quaternius Stylized Nature MegaKit, многослойные холмы и тропы (`72 м`), ветровые шейдеры, орбитальное солнце, тени 4096.
 - **Шаг 5:** Рост игрока `2.35 м`, присед `1.50 м`, видимое тело `PlayerBody`, тень `SHADOWS_ONLY`, sci-fi руки.
@@ -23,7 +23,8 @@
 - **Шаг 13:** Точная посадка на реальные треугольники икосферы (`get_exact_surface_hit`, `compute_grounded_transform`), реестр препятствий (`is_space_free`), точные `1:1` коллизии, 3 биома-рощи без наложений и висения, постаменты стационарных мишеней и парящие дроны без палки, броня Громилы, уникальные походки/трекинг головы/hit-flinch/падение зомби и спринт/присед/хватка левой руки в `FPSViewmodel`.
 - **Шаг 14:** Исправление критического зависания (`3–4 → 145 FPS` headless, `4–6 → 180 FPS` на GTX 1660 SUPER, `0` ошибок). Включён `Jolt Physics`, тени `2048`/`quality = 2`, однопроходный `sample_surface_fast()`, составные `ConvexPolygonShape3D` вместо вогнутых `ConcavePolygonShape3D`, плиты троп в `MultiMesh`, `SphereTarget` на `AnimatableBody3D`, фикс `!is_inside_tree()` / `!v.is_finite()`.
 - **Шаг 15:** Возврат облаков (`ecb594d`) с тенями на земле (`SHADOW_CASTING_SETTING_ON`, переключатель `F3`), запекание `27` ассетов / `220` точных convex-коллайдеров в Blender 5.3.1 (`baked_colliders.json`), генерация и подключение карт нормалей (`rock_stylized_normal.png`, `prop_surface_normal.png` + `Bark_*_Normal.png`), 5 авторских `.glb` моделей (`scifi_fps_arms.glb`, `energy_cell.glb`, `hover_drone_pod.glb`, `target_pedestal.glb`, `brute_armor.glb`).
-- **Шаг 16 (текущий):** Интеграция 4 паков с itch.io — `Post-Apocalyptic World` (10 нормализованных `.glb` через Blender, `37` ассетов в `baked_colliders.json`, 4 лагеря выживших), `Vector Keyboard Controls` (21 UI-иконка в `CrosshairHUD` и `MainMenu`, подсказки перенесены вниз экрана), `Godot Ultimate Toon Shader` (`ToonMaterialHelper` на зомби, руках/оружии и пропах), `Combat Effects Sample` (`loot_rare`, `heal`, `slash_hit` VFX). GPU GTX 1660 SUPER: **`120 FPS (8.33 мс)`**, `0` ошибок.
+- **Шаг 16:** Интеграция 4 паков с itch.io — `Post-Apocalyptic World` (10 нормализованных `.glb` через Blender, `37` ассетов в `baked_colliders.json`, 4 лагеря выживших), `Vector Keyboard Controls` (21 UI-иконка в `CrosshairHUD` и `MainMenu`, подсказки перенесены вниз экрана), `Godot Ultimate Toon Shader` (`ToonMaterialHelper` на зомби, руках/оружии и пропах), `Combat Effects Sample` (`loot_rare`, `heal`, `slash_hit` VFX). GPU GTX 1660 SUPER: **`120 FPS (8.33 мс)`**, `0` ошибок.
+- **Шаг 17 (текущий):** Визуальная полировка — гладкий индексированный `HollowSphere` / `WaterSphere` (`subdivisions = 6`, `81 920` треуг., 1-pass сглаживание нормалей), ковёр травы (`72 000` / `32 000` 5-лепестковых пучков, `Normal Transfer`, совпадение корней с 3D-шумом земли, фикс заглубления `+dir * 0.045`), косые тени в полой сфере (`SunLight` на наклонной орбите `22.5 м` при визуальном солнце по центру + контактные тени зомби), `MSAA 4×` + `alpha_to_coverage` + `FXAA` + `debanding` + анизотропия `16×` + тени `4096`. GPU GTX 1660 SUPER: **`72–76 FPS (13.15–13.88 мс)`**, `0` ошибок.
 
 ## 3. Управление
 - `WASD` — передвижение | `Shift` — спринт | `Space` — прыжок | `C / Ctrl` — присесть

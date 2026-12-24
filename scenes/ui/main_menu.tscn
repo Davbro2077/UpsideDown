@@ -119,10 +119,11 @@ mesh = SubResource("SphereMesh_halo")
 light_color = Color(1, 0.92, 0.74, 1)
 light_energy = 1.95
 shadow_enabled = true
-shadow_bias = 0.08
-shadow_normal_bias = 1.5
-shadow_blur = 1.5
-omni_range = 185.0
+shadow_bias = 0.05
+shadow_normal_bias = 1.25
+shadow_blur = 1.75
+shadow_opacity = 0.86
+omni_range = 195.0
 omni_attenuation = 0.0
 omni_shadow_mode = 1
 
@@ -141,15 +142,15 @@ script = ExtResource("5_rays")
 [node name="SkyBounceLight" type="OmniLight3D" parent="."]
 position = Vector3(-12, -9, 10)
 light_color = Color(0.42, 0.76, 0.96, 1)
-light_energy = 0.42
-omni_range = 180.0
+light_energy = 0.46
+omni_range = 190.0
 omni_attenuation = 0.0
 
 [node name="MeadowBounceLight" type="OmniLight3D" parent="."]
 position = Vector3(10, -10, -12)
 light_color = Color(0.58, 0.86, 0.36, 1)
-light_energy = 0.26
-omni_range = 180.0
+light_energy = 0.30
+omni_range = 190.0
 omni_attenuation = 0.0
 
 [node name="SkyClouds" type="Node3D" parent="."]
@@ -160,7 +161,7 @@ cloud_count = 14
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
 script = ExtResource("7_grass")
 hollow_sphere_path = NodePath("../HollowSphere")
-grass_count = 20000
+grass_count = 32000
 
 [node name="PropScatter" type="Node3D" parent="."]
 script = ExtResource("8_props")

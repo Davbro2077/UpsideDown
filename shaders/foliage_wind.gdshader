@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque;
+render_mode cull_disabled, depth_draw_opaque, alpha_to_coverage, diffuse_lambert_wrap;
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
 uniform vec4 tint_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -14,6 +14,8 @@ uniform float fade_start = 58.0;
 uniform float fade_end = 92.0;
 uniform vec3 backlight_color : source_color = vec3(0.28, 0.40, 0.10);
 
+varying vec3 v_dome_normal;
+
 void vertex() {
 	vec3 world_origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float df = 1.0;
@@ -23,6 +25,9 @@ void vertex() {
 	}
 
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// Soft dome normal pointing radially up toward the central sun to eliminate harsh dark canopy interiors.
+	v_dome_normal = normalize(-world_origin);
+
 	float height_mask = clamp(max(VERTEX.y, 0.0) * wind_height_factor, 0.05, 1.0);
 	float macro = sin(TIME * wind_speed + dot(world_pos, vec3(0.14, 0.11, 0.16)));
 	float flutter = cos(TIME * (wind_speed * 2.3) + dot(world_pos, vec3(0.85, 0.65, 0.75))) * 0.35;
@@ -35,6 +40,9 @@ void vertex() {
 }
 
 void fragment() {
+	vec3 dome_view_n = normalize((VIEW_MATRIX * vec4(v_dome_normal, 0.0)).xyz);
+	NORMAL = normalize(mix(NORMAL, dome_view_n, 0.62));
+
 	vec4 tex = texture(albedo_texture, UV);
 	vec3 base_col = tex.rgb * tint_color.rgb;
 

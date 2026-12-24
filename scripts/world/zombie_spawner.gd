@@ -120,6 +120,23 @@ func _build_resource_pool() -> void:
 	if ResourceLoader.exists(HIT_VFX_PATH):
 		hit_vfx_packed = load(HIT_VFX_PATH) as PackedScene
 
+	var shadow_mesh: QuadMesh = QuadMesh.new()
+	shadow_mesh.size = Vector2(1.15, 1.15)
+	var shadow_shader: Shader = Shader.new()
+	shadow_shader.code = """
+shader_type spatial;
+render_mode unshaded, depth_draw_never, cull_back, blend_mix;
+void fragment() {
+	vec2 d = UV * 2.0 - 1.0;
+	float r = length(d);
+	float alpha = (1.0 - smoothstep(0.18, 0.96, r)) * 0.42;
+	ALBEDO = vec3(0.05, 0.09, 0.06);
+	ALPHA = alpha;
+}
+"""
+	var shadow_mat: ShaderMaterial = ShaderMaterial.new()
+	shadow_mat.shader = shadow_shader
+
 	_resource_pool = {
 		"packed": packed_map,
 		"aabb": aabb_map,
@@ -136,6 +153,8 @@ func _build_resource_pool() -> void:
 		"brute_armor_packed": brute_armor_packed,
 		"toon_shader": toon_shader,
 		"hit_vfx_packed": hit_vfx_packed,
+		"shadow_mesh": shadow_mesh,
+		"shadow_mat": shadow_mat,
 		"burst_mats": {},
 	}
 

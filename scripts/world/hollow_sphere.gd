@@ -3,11 +3,11 @@ class_name HollowSphere
 extends Node3D
 
 @export var sphere_radius: float = 72.0
-@export_range(1, 5, 1) var subdivisions: int = 5
-@export var hill_amplitude: float = 6.2
-@export var terrace_amplitude: float = 3.8
-@export var terrace_steps: float = 3.0
-@export var detail_amplitude: float = 0.45
+@export_range(1, 6, 1) var subdivisions: int = 6
+@export var hill_amplitude: float = 5.8
+@export var terrace_amplitude: float = 2.35
+@export var terrace_steps: float = 2.5
+@export var detail_amplitude: float = 0.14
 @export var water_level_elevation: float = -1.75
 @export var max_water_depth: float = 1.18
 @export var noise_seed: int = 42
@@ -36,14 +36,14 @@ func _ready() -> void:
 func _setup_noise() -> void:
 	_macro_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_macro_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_macro_noise.fractal_octaves = 3
-	_macro_noise.frequency = 0.016
+	_macro_noise.fractal_octaves = 2
+	_macro_noise.frequency = 0.0135
 	_macro_noise.seed = noise_seed
 
 	_ridge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	_ridge_noise.fractal_octaves = 2
-	_ridge_noise.frequency = 0.021
+	_ridge_noise.frequency = 0.017
 	_ridge_noise.seed = noise_seed + 17
 
 	_trail_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -62,7 +62,7 @@ func get_trail_mask_at(unit_dir: Vector3) -> float:
 		_setup_noise()
 	var dir: Vector3 = unit_dir.normalized()
 	var n: float = absf(_trail_noise.get_noise_3dv(dir * sphere_radius))
-	var trail: float = 1.0 - smoothstep(0.032, 0.105, n)
+	var trail: float = 1.0 - smoothstep(0.036, 0.122, n)
 	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
 	return clampf(maxf(trail, spawn_clear * 0.85), 0.0, 1.0)
 
@@ -72,7 +72,7 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 		_setup_noise()
 	var pos3d: Vector3 = dir * sphere_radius
 	var n: float = absf(_trail_noise.get_noise_3dv(pos3d))
-	var trail_raw: float = 1.0 - smoothstep(0.032, 0.105, n)
+	var trail_raw: float = 1.0 - smoothstep(0.036, 0.122, n)
 	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
 	var trail: float = clampf(maxf(trail_raw, spawn_clear * 0.85), 0.0, 1.0)
 
@@ -80,10 +80,10 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 
 	var raw_ridge: float = clampf((_ridge_noise.get_noise_3dv(pos3d) + 1.0) * 0.5, 0.0, 1.0)
 	var scaled_r: float = raw_ridge * terrace_steps
-	var stepped: float = (floorf(scaled_r) + smoothstep(0.55, 0.95, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
+	var stepped: float = (floorf(scaled_r) + smoothstep(0.18, 0.86, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
 	var terraces: float = (stepped - 0.35) * terrace_amplitude
 
-	var micro: float = _macro_noise.get_noise_3dv(pos3d * 3.7) * detail_amplitude
+	var micro: float = _macro_noise.get_noise_3dv(pos3d * 1.65) * detail_amplitude
 	var elev: float = hills + terraces + micro
 
 	# Smoothly deepen natural basins into swimmable/wadeable lake beds.
@@ -345,38 +345,41 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		_level_faces.append(faces)
 
 	var vert_count: int = vertices.size()
-	var displaced: Array[Vector3] = []
-	var vert_colors: Array[Color] = []
-	var smooth_normals: Array[Vector3] = []
-	displaced.resize(vert_count)
-	vert_colors.resize(vert_count)
+	var displaced_packed: PackedVector3Array = PackedVector3Array()
+	var colors_packed: PackedColorArray = PackedColorArray()
+	var smooth_normals: PackedVector3Array = PackedVector3Array()
+	displaced_packed.resize(vert_count)
+	colors_packed.resize(vert_count)
 	smooth_normals.resize(vert_count)
 	_unit_verts.resize(vert_count)
 	_displaced_verts.resize(vert_count)
 
 	for i: int in range(vert_count):
 		var dir: Vector3 = vertices[i]
-		var elev: float = get_elevation_at(dir)
-		var trail: float = get_trail_mask_at(dir)
+		var s: Dictionary = _eval_elev_and_trail(dir)
+		var elev: float = float(s["elev"])
+		var trail: float = float(s["trail"])
 		var wetness: float = 1.0 - smoothstep(water_level_elevation - 0.15, water_level_elevation + 0.55, elev)
 		var pos: Vector3 = dir * (sphere_radius - elev)
-		displaced[i] = pos
+		displaced_packed[i] = pos
 		_unit_verts[i] = dir
 		_displaced_verts[i] = pos
-		vert_colors[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, 1.0)
+		colors_packed[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, 1.0)
 		smooth_normals[i] = Vector3.ZERO
 
-	# Orient winding inward (CW in Godot 4) and accumulate smooth vertex normals.
+	# Orient winding inward and accumulate raw smooth vertex normals.
 	var oriented_faces: Array[Vector3i] = []
 	oriented_faces.resize(faces.size())
+	var indices: PackedInt32Array = PackedInt32Array()
+	indices.resize(faces.size() * 3)
 	for fi: int in range(faces.size()):
 		var f: Vector3i = faces[fi]
 		var i0: int = f.x
 		var i1: int = f.y
 		var i2: int = f.z
-		var v0: Vector3 = displaced[i0]
-		var v1: Vector3 = displaced[i1]
-		var v2: Vector3 = displaced[i2]
+		var v0: Vector3 = displaced_packed[i0]
+		var v1: Vector3 = displaced_packed[i1]
+		var v2: Vector3 = displaced_packed[i2]
 		var center: Vector3 = (v0 + v1 + v2) / 3.0
 		var inward: Vector3 = -center.normalized()
 
@@ -395,6 +398,10 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		smooth_normals[i1] += fn
 		smooth_normals[i2] += fn
 		oriented_faces[fi] = Vector3i(i0, i1, i2)
+		var base_idx: int = fi * 3
+		indices[base_idx] = i0
+		indices[base_idx + 1] = i1
+		indices[base_idx + 2] = i2
 
 	_oriented_faces = oriented_faces
 
@@ -404,23 +411,31 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		else:
 			smooth_normals[i] = -vertices[i]
 
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
+	# 1-pass neighbor normal smoothing for soft rolling Ghibli hills.
+	var smoothed_normals: PackedVector3Array = PackedVector3Array()
+	smoothed_normals.resize(vert_count)
+	for i: int in range(vert_count):
+		smoothed_normals[i] = smooth_normals[i] * 2.0
 	for f: Vector3i in oriented_faces:
-		st.set_normal(smooth_normals[f.x])
-		st.set_color(vert_colors[f.x])
-		st.add_vertex(displaced[f.x])
+		smoothed_normals[f.x] += smooth_normals[f.y] + smooth_normals[f.z]
+		smoothed_normals[f.y] += smooth_normals[f.x] + smooth_normals[f.z]
+		smoothed_normals[f.z] += smooth_normals[f.x] + smooth_normals[f.y]
+	for i: int in range(vert_count):
+		if smoothed_normals[i].length_squared() > 0.00001:
+			smoothed_normals[i] = smoothed_normals[i].normalized()
+		else:
+			smoothed_normals[i] = -vertices[i]
 
-		st.set_normal(smooth_normals[f.y])
-		st.set_color(vert_colors[f.y])
-		st.add_vertex(displaced[f.y])
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = displaced_packed
+	arrays[Mesh.ARRAY_NORMAL] = smoothed_normals
+	arrays[Mesh.ARRAY_COLOR] = colors_packed
+	arrays[Mesh.ARRAY_INDEX] = indices
 
-		st.set_normal(smooth_normals[f.z])
-		st.set_color(vert_colors[f.z])
-		st.add_vertex(displaced[f.z])
-
-	return st.commit()
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _get_midpoint_index(
@@ -431,7 +446,7 @@ func _get_midpoint_index(
 ) -> int:
 	var lo: int = mini(i1, i2)
 	var hi: int = maxi(i1, i2)
-	var key: String = "%d_%d" % [lo, hi]
+	var key: int = (lo << 20) | hi
 	if cache.has(key):
 		return cache[key] as int
 

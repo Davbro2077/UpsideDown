@@ -2,9 +2,9 @@ class_name GrassScatter
 extends MultiMeshInstance3D
 
 @export var hollow_sphere_path: NodePath
-@export var grass_count: int = 55000
-@export var blade_height: float = 0.34
-@export var blade_width: float = 0.15
+@export var grass_count: int = 72000
+@export var blade_height: float = 0.54
+@export var blade_width: float = 0.24
 @export var scatter_seed: int = 101
 
 var _total_placed: int = 0
@@ -55,12 +55,13 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 
 		# Keep ochre-sand trails and lakebeds clean (single-pass surface sample).
 		var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
-		if float(sample["trail"]) > 0.46:
+		if float(sample["trail"]) > 0.52:
 			continue
 		if float(sample["elev"]) < (hollow_sphere.water_level_elevation + 0.04):
 			continue
 
-		var pos: Vector3 = (sample["pos"] as Vector3) - dir * 0.03
+		# Inside a hollow sphere +dir pushes roots outward INTO the ground so blades never float.
+		var pos: Vector3 = (sample["pos"] as Vector3) + dir * 0.045
 		var up: Vector3 = -dir
 
 		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
@@ -69,7 +70,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		var basis: Basis = Basis(right, up, forward)
 
 		basis = basis.rotated(up, rng.randf_range(0.0, TAU))
-		var scale_factor: float = rng.randf_range(0.80, 1.35)
+		var scale_factor: float = rng.randf_range(0.92, 1.48)
 		basis = basis.scaled(Vector3(scale_factor, scale_factor, scale_factor))
 
 		mm.set_instance_transform(placed, Transform3D(basis, pos))
@@ -92,28 +93,62 @@ func _build_tuft_mesh() -> ArrayMesh:
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+	# 5 curved 2-segment ribbons fanned in a natural ring (15 tris/tuft) for seamless Ghibli carpet coverage.
 	var half_w: float = blade_width * 0.5
-	var root_color: Color = Color(0.0, 0.0, 0.0, 1.0)
-	var tip_color: Color = Color(1.0, 1.0, 1.0, 1.0)
+	var blade_count: int = 5
+	var ring_radius: float = 0.20
 
-	for i: int in range(4):
-		var angle: float = (float(i) / 4.0) * PI
+	for i: int in range(blade_count):
+		var angle: float = (float(i) / float(blade_count)) * TAU + float(i % 2) * 0.18
 		var rot: Basis = Basis(Vector3.UP, angle)
-		var tilt_x: float = 0.14 * (float(i % 2) * 2.0 - 1.0)
-		var height_var: float = blade_height * (0.86 + 0.12 * float(i % 3))
+		var g_var: float = float(i) / float(maxi(blade_count - 1, 1))
+		var h_var: float = blade_height * (0.82 + 0.18 * float((i * 3) % 4) / 3.0)
+		var mid_h: float = h_var * 0.56
+		var mid_w: float = half_w * 0.66
+		var lean_mid: float = 0.09 + 0.03 * float(i % 2)
+		var lean_tip: float = 0.24 + 0.06 * float((i + 1) % 2)
+		var offset: Vector3 = rot * Vector3(0.0, 0.0, ring_radius * (0.65 + 0.35 * float(i % 2)))
 
-		var p0: Vector3 = rot * Vector3(-half_w, 0.0, 0.0)
-		var p1: Vector3 = rot * Vector3(half_w, 0.0, 0.0)
-		var p2: Vector3 = rot * Vector3(tilt_x, height_var, 0.12)
+		var b0: Vector3 = offset + rot * Vector3(-half_w, 0.0, 0.0)
+		var b1: Vector3 = offset + rot * Vector3(half_w, 0.0, 0.0)
+		var m0: Vector3 = offset + rot * Vector3(-mid_w, mid_h, lean_mid)
+		var m1: Vector3 = offset + rot * Vector3(mid_w, mid_h, lean_mid)
+		var t0: Vector3 = offset + rot * Vector3((float(i % 2) * 2.0 - 1.0) * 0.03, h_var, lean_tip)
+
+		var c_root: Color = Color(0.0, g_var, 0.0, 1.0)
+		var c_mid: Color = Color(0.55, g_var, 0.0, 1.0)
+		var c_tip: Color = Color(1.0, g_var, 0.0, 1.0)
+
+		# Lower quad (2 triangles)
+		st.set_normal(Vector3.UP)
+		st.set_color(c_root)
+		st.add_vertex(b0)
+		st.set_normal(Vector3.UP)
+		st.set_color(c_root)
+		st.add_vertex(b1)
+		st.set_normal(Vector3.UP)
+		st.set_color(c_mid)
+		st.add_vertex(m1)
 
 		st.set_normal(Vector3.UP)
-		st.set_color(root_color)
-		st.add_vertex(p0)
+		st.set_color(c_root)
+		st.add_vertex(b0)
 		st.set_normal(Vector3.UP)
-		st.set_color(root_color)
-		st.add_vertex(p1)
+		st.set_color(c_mid)
+		st.add_vertex(m1)
 		st.set_normal(Vector3.UP)
-		st.set_color(tip_color)
-		st.add_vertex(p2)
+		st.set_color(c_mid)
+		st.add_vertex(m0)
+
+		# Upper curved tip triangle
+		st.set_normal(Vector3.UP)
+		st.set_color(c_mid)
+		st.add_vertex(m0)
+		st.set_normal(Vector3.UP)
+		st.set_color(c_mid)
+		st.add_vertex(m1)
+		st.set_normal(Vector3.UP)
+		st.set_color(c_tip)
+		st.add_vertex(t0)
 
 	return st.commit()

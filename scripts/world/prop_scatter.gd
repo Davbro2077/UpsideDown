@@ -16,11 +16,11 @@ extends Node3D
 @export var pine_count: int = 38
 @export var dead_tree_count: int = 8
 @export var bush_count: int = 105
-@export var grass_3d_count: int = 1800
+@export var grass_3d_count: int = 2500
 @export var fern_count: int = 95
 @export var rosette_count: int = 45
-@export var flower_count: int = 160
-@export var clover_count: int = 130
+@export var flower_count: int = 210
+@export var clover_count: int = 180
 @export var mushroom_count: int = 80
 @export var pebble_count: int = 150
 
@@ -145,7 +145,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	_spawn_multimesh_group(flora_root, hollow_sphere, bush_count, bushes, rng, Vector2(0.95, 1.40), false, 0.04, 0.09, 0.0, true, anchor_dirs, 0.78, true, true, [], false, 0.45)
 
 	# Tier 2 — Knee/thigh-high 3D grass tufts and ferns (always well below player eyes, distance faded).
-	_spawn_multimesh_group(flora_root, hollow_sphere, grass_3d_count, grasses_3d, rng, Vector2(0.36, 0.68), false, 0.03, 0.11, 0.0, false, anchor_dirs, 0.55, true, true, trail_dirs, true, 0.75)
+	_spawn_multimesh_group(flora_root, hollow_sphere, grass_3d_count, grasses_3d, rng, Vector2(0.44, 0.80), false, 0.03, 0.11, 0.0, false, anchor_dirs, 0.55, true, true, trail_dirs, true, 0.75)
 	_spawn_multimesh_group(flora_root, hollow_sphere, fern_count, ferns, rng, Vector2(0.55, 0.90), false, 0.03, 0.09, 0.0, true, pine_anchors if not pine_anchors.is_empty() else anchor_dirs, 0.78, false, true, [], true, 0.55)
 
 	# Tier 0 — Ground-hugging leaf rosettes (0.60 .. 1.05 m wide, ~0.12–0.20 m tall).

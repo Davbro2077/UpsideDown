@@ -82,6 +82,7 @@ func _ready() -> void:
 	_hp = max_hp
 	_build_collider()
 	_build_visual()
+	_build_contact_shadow()
 	_build_hp_bar()
 	_last_check_pos = global_position
 
@@ -343,6 +344,23 @@ func _attach_brute_armor() -> void:
 		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		core.position = Vector3(0.0, 0.11, 0.095)
 		_torso.add_child(core)
+
+
+func _build_contact_shadow() -> void:
+	var s_mesh: QuadMesh = resource_pool["shadow_mesh"] as QuadMesh if resource_pool.has("shadow_mesh") else null
+	var s_mat: Material = resource_pool["shadow_mat"] as Material if resource_pool.has("shadow_mat") else null
+	if s_mesh == null or s_mat == null:
+		return
+	var decal: MeshInstance3D = MeshInstance3D.new()
+	decal.name = "ContactShadow"
+	decal.mesh = s_mesh
+	decal.material_override = s_mat
+	decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	decal.position = Vector3(0.0, 0.045, 0.0)
+	decal.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	var s: float = 1.28 if archetype == Archetype.BRUTE else (0.92 if archetype == Archetype.RUNNER else 1.0)
+	decal.scale = Vector3(s, s, 1.0)
+	add_child(decal)
 
 
 func _build_hp_bar() -> void:
