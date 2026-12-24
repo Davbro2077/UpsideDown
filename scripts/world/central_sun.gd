@@ -4,10 +4,12 @@ extends Node3D
 @export var orbit_radius: float = 13.0
 @export var orbit_speed: float = 0.04
 @export var sky_bounce_path: NodePath
+@export var meadow_bounce_path: NodePath
 
 @onready var _halo: MeshInstance3D = $SunHalo
 
 var _sky_bounce: OmniLight3D = null
+var _meadow_bounce: OmniLight3D = null
 var _angle: float = 0.6
 var _time: float = 0.0
 
@@ -15,6 +17,8 @@ var _time: float = 0.0
 func _ready() -> void:
 	if not sky_bounce_path.is_empty():
 		_sky_bounce = get_node_or_null(sky_bounce_path) as OmniLight3D
+	if not meadow_bounce_path.is_empty():
+		_meadow_bounce = get_node_or_null(meadow_bounce_path) as OmniLight3D
 	_update_orbit()
 
 
@@ -38,3 +42,5 @@ func _update_orbit() -> void:
 	)
 	if _sky_bounce != null:
 		_sky_bounce.position = -position
+	if _meadow_bounce != null:
+		_meadow_bounce.position = Vector3(-position.z * 0.9, -position.y * 0.45 - 6.0, position.x * 0.9)

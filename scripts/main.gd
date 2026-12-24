@@ -8,6 +8,11 @@ extends Node3D
 @onready var _weapon_shooter: WeaponShooter = $Player/WeaponShooter
 @onready var _viewmodel: FPSViewmodel = $Player/CameraPivot/Camera3D/ViewmodelMount/FPSViewmodel
 @onready var _hud: CrosshairHUD = $Player/CrosshairHUD
+@onready var _world_env: WorldEnvironment = $WorldEnvironment
+@onready var _god_rays: Node3D = $CentralSun/GodRays
+@onready var _ambient_particles: GPUParticles3D = $CentralSun/AmbientParticles
+
+var _high_gi_enabled: bool = true
 
 
 func _ready() -> void:
@@ -54,6 +59,22 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
-		if ke.pressed and not ke.echo and ke.keycode == KEY_R:
-			if _shooter_props != null:
-				_shooter_props.reset_props()
+		if ke.pressed and not ke.echo:
+			if ke.keycode == KEY_R:
+				if _shooter_props != null:
+					_shooter_props.reset_props()
+			elif ke.keycode == KEY_F3:
+				_toggle_graphics_mode()
+
+
+func _toggle_graphics_mode() -> void:
+	_high_gi_enabled = not _high_gi_enabled
+	if _world_env != null and _world_env.environment != null:
+		_world_env.environment.ssil_enabled = _high_gi_enabled
+		_world_env.environment.ssao_enabled = _high_gi_enabled
+	if _god_rays != null:
+		_god_rays.visible = _high_gi_enabled
+	if _ambient_particles != null:
+		_ambient_particles.visible = _high_gi_enabled
+	if _hud != null:
+		_hud.set_graphics_mode("Высокое GI" if _high_gi_enabled else "Производительность")

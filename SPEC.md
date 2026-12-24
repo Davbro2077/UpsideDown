@@ -45,24 +45,53 @@ UpsideDown/
 ├── tasks.md
 ├── assets/
 │   └── models/
-│       ├── stylized_nature/      # Quaternius Stylized Nature MegaKit (.gltf/.bin/.png)
-│       ├── weapons/
-│       │   └── kenney_blaster/   # Kenney Blaster Kit (.glb)
-│       └── arms/                 # PSX First Person Arms (для Шага 3)
+│       ├── stylized_nature/      # Quaternius Stylized Nature MegaKit (50 .gltf/.bin/.png)
+│       ├── props/
+│       │   ├── kenney_survival/  # Бочки, ящики, баррикады (Шаг 7)
+│       │   └── kenney_space/     # Sci-fi бочки и контейнеры (Шаг 7)
+│       └── weapons/
+│           └── kenney_blaster/   # Бластеры, прицелы, мишени, ящики (Kenney)
 ├── scenes/
 │   ├── main.tscn
+│   ├── player/
+│   │   ├── player.tscn
+│   │   └── fps_viewmodel.tscn
+│   ├── ui/
+│   │   └── crosshair_hud.tscn
 │   └── world/
 │       └── hollow_sphere.tscn
 ├── scripts/
-│   ├── world/
-│   │   ├── hollow_sphere.gd
-│   │   ├── grass_scatter.gd
-│   │   └── prop_scatter.gd
-│   └── debug/
-│       └── orbit_preview_camera.gd
+│   ├── main.gd
+│   ├── audio/
+│   │   └── sfx_manager.gd
+│   ├── player/
+│   │   ├── player_controller.gd
+│   │   ├── player_body.gd
+│   │   ├── fps_viewmodel.gd
+│   │   └── weapon_shooter.gd
+│   ├── ui/
+│   │   └── crosshair_hud.gd
+│   └── world/
+│       ├── hollow_sphere.gd
+│       ├── grass_scatter.gd
+│       ├── prop_scatter.gd
+│       ├── target_spawner.gd
+│       ├── sphere_target.gd
+│       ├── central_sun.gd
+│       ├── shooter_prop_spawner.gd
+│       ├── destructible_prop.gd
+│       ├── energy_pickup.gd
+│       ├── water_sphere.gd
+│       ├── sun_god_rays.gd
+│       └── sky_clouds.gd
 └── shaders/
     ├── sphere_ground.gdshader
-    └── grass_wind.gdshader
+    ├── grass_wind.gdshader
+    ├── foliage_wind.gdshader
+    ├── ghibli_water.gdshader
+    ├── god_ray.gdshader
+    ├── ghibli_cloud.gdshader
+    └── post_vignette.gdshader
 ```
 
 ## 6. Модель игрока (Шаг 5)
@@ -90,3 +119,21 @@ UpsideDown/
 - **Поведение камеры и движения (`PlayerController`):** плавный коэффициент `ads_blend` (`lerpf(..., delta * 13.0)`), блокировка спринта в ADS, скорость ходьбы `×0.72`, чувствительность мыши `×0.55`, динамический `FOV`: `80°` (обычный) / `87°` (спринт) → `55°` (малые прицелы, бластеры `1–4`) или `44°` (точные прицелы, бластеры `5–6`).
 - **3D-прицелы (`FPSViewmodel`):** на все 6 бластеров (`blaster-d/a/b/c/e/f.glb`) установлена сплющенная планка-основание из Kenney Blaster Kit (`scope-small.glb` / `scope-large-a.glb`) + открытая П-образная рамка с полупрозрачной тонированной линзой и светящейся точкой (красно-оранжевая для `1–4`, бирюзовая с боковыми рисками для `5–6`). У `blaster-e.glb` выровнено смещение `(0.045, 0.0, -0.55)` и скрыт встроенный непрозрачный дочерний `scope` (также у `blaster-f.glb`). В ADS оружие выводится по оптической оси `Vector3(-_optic_offset.x, -_optic_offset.y, -0.34)`, покачивание/инерция демпфируются до `×0.12`, отдача — до `×0.42`, вспышка — до `×0.65`.
 - **Точность и HUD (`WeaponShooter`, `CrosshairHUD`):** стрельба от бедра имеет базовый разброс `1.4°` + движение до `1.6°` + накопление `_bloom_deg`; в ADS разброс снижается до `0.06°` (+`0.22×` bloom). Риски и центральная точка HUD-перекрестия плавно скрываются при `ads_blend → 1.0`, но красный hitmarker остаётся видимым (`alpha = 0.95`).
+
+## 9. Шутерные пропсы, разрушаемость и энергопаки (Шаг 7)
+- **Ассеты:** из Kenney Survival Kit и Kenney Space Kit добавлены `barrel.glb`, `barrel-open.glb`, `box.glb`, `box-large.glb`, `chest.glb`, `fence-fortified.glb`, `metal-panel-screws*.glb`, `resource-planks.glb`, `barrels.glb`, `barrels_rail.glb`, `machine_barrel*.glb` (вместе с `crate-*.glb` из Blaster Kit). Все материалы сбрасывают `metallic` до `0.0` (или `0.15` у взрывных бочек).
+- **Укрытия (`ShooterPropSpawner`):** 22 кластера тактических укрытий высотой `1.28–1.50 м` (идеально для приседа `1.32 м` и стрельбы стоя `2.12 м`) вдоль тропинок и полян, точные `BoxShape3D` на слое `2`.
+- **Разрушаемые объекты (`DestructibleProp`):** 26 ящиков снабжения (`50 HP`, осколки + респавн `15 с`) и 16 взрывных бочек (`25 HP`, красный цвет + светящаяся жёлтая полоса, радиус взрыва `7.5 м`, цепная реакция `0.14 с`, урон мишеням `120`, радиальный толчок игрока, респавн `18 с`).
+- **Энергопаки (`EnergyPickup`):** с шансом `70%` выпадают из разрушенных ящиков, дают `+75` очков и `8.0 с` **Энергозаряда** (скорость `×1.20`, скорострельность `×1.47`, урон `×1.6`, нулевой bloom, бирюзовые трассеры и подсветка HUD/виньетки).
+
+## 10. Сферические водоёмы и Ghibli-шейдер воды (Шаг 8)
+- **Низины озёр (`HollowSphere`):** `water_level_elevation = -1.75 м`, максимальная глубина зажата на `1.18 м` (гарантированно ниже глаз в приседе `1.32 м`), тропинки остаются сухими песчаными перешейками. Влажность берега записывается в `COLOR.b` и используется `sphere_ground.gdshader` для мокрого песка (`ROUGHNESS = 0.36`) и илистого дна.
+- **Водная сфера (`WaterSphere`, `ghibli_water.gdshader`):** концентрическая сфера (`R = 73.75 м`) с отсечением сухих треугольников (`elev < water_lvl + 0.65`). Глубина через `INV_PROJECTION_MATRIX` (Reverse-Z Godot 4.8), бирюзово-кобальтовый градиент, двойная анимированная пена у берега и камней, каустика, Френель и блики от орбитального солнца.
+- **Физика и всплески:** замедление в воде до `×0.74`, расширяющиеся кольца ряби и капли при входе, шагах, приземлении и попадании пуль в воду, звуки `play_water_step()` и `play_water_splash()`.
+- **Береговой декор (`PropScatter`):** подводная зона исключена для травы, деревьев, укрытий и стационарных мишеней; летающие дроны могут парить над водой. По кромке воды размещены камни (обтекаемые пеной), камыш/осока, цветы, галька и плавающие кувшинки/лепестки (`Pebble_Round_3..5`, `Petal_1..3`, `Plant_1`, `Plant_7`).
+
+## 11. Продвинутая картинка и пост-обработка (Шаг 9)
+- **Глобальное освещение:** включён `SSIL` (`quality = 1`, `radius = 3.2`, `intensity = 0.82`), `MSAA 2x`, доработан `SSAO`, добавлен мягкий зеленоватый отскок от травы `MeadowBounceLight` в паре с `SkyBounceLight`.
+- **Лучи солнца (`SunGodRays`, `god_ray.gdshader`):** 16 вращающихся конических аддитивных лучей вокруг `CentralSun` с мягким затуханием по глубине (`depth_texture`) и силуэту (Френель).
+- **Облака Ghibli (`SkyClouds`, `ghibli_cloud.gdshader`):** 18 дрейфующих кластеров облаков (`R = 27..38 м`), каждый объединён в один `ArrayMesh` из 7–9 сфер, с двухтоновым Ghibli-шейдингом и тёплым контуром от солнца.
+- **Виньетка и профилирование:** `post_vignette.gdshader` усиливает виньетку в ADS (`0.17 → 0.31`) и даёт бирюзовое свечение краёв при Энергозаряде. В HUD отображаются `FPS (мс)` и текущий режим графики; клавиша **`F3`** переключает `Высокое GI` ↔ `Производительность` (`SSIL`, `SSAO`, `GodRays`, `AmbientParticles`).

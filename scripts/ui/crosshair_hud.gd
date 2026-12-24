@@ -9,7 +9,10 @@ extends CanvasLayer
 var _current_gap: float = 5.0
 var _target_gap: float = 5.0
 var _ads_blend: float = 0.0
+var _overcharge_glow: float = 0.0
+var _gfx_mode_label: String = "Высокое GI"
 var _hitmarker_timer: float = 0.0
+var _vignette_mat: ShaderMaterial = null
 var _crosshair_root: Control = null
 var _dot: ColorRect = null
 var _line_top: ColorRect = null
@@ -36,8 +39,14 @@ func _process(delta: float) -> void:
 		_hitmarker_timer = maxf(_hitmarker_timer - delta, 0.0)
 	_apply_crosshair_visuals()
 
+	if _vignette_mat != null:
+		_vignette_mat.set_shader_parameter("vignette_intensity", lerpf(0.17, 0.31, _ads_blend))
+		_vignette_mat.set_shader_parameter("overcharge_glow", _overcharge_glow)
+
 	if _fps_label != null:
-		_fps_label.text = "FPS: %d" % Engine.get_frames_per_second()
+		var fps: int = Engine.get_frames_per_second()
+		var ms: float = 1000.0 / maxf(float(fps), 1.0)
+		_fps_label.text = "FPS: %d (%.1f мс) | %s" % [fps, ms, _gfx_mode_label]
 
 
 func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
@@ -71,11 +80,27 @@ func set_overcharge(remaining: float) -> void:
 	if remaining > 0.01:
 		_overcharge_label.visible = true
 		_overcharge_label.text = "ЭНЕРГОЗАРЯД: %.1f с" % remaining
+		_overcharge_glow = clampf(remaining / 2.0, 0.35, 1.0)
 	else:
 		_overcharge_label.visible = false
+		_overcharge_glow = 0.0
+
+
+func set_graphics_mode(label_text: String) -> void:
+	_gfx_mode_label = label_text
 
 
 func _build_ui() -> void:
+	var vig_rect: ColorRect = ColorRect.new()
+	vig_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vig_shader: Shader = load("res://shaders/post_vignette.gdshader") as Shader
+	if vig_shader != null:
+		_vignette_mat = ShaderMaterial.new()
+		_vignette_mat.shader = vig_shader
+		vig_rect.material = _vignette_mat
+	add_child(vig_rect)
+
 	_crosshair_root = Control.new()
 	_crosshair_root.set_anchors_preset(Control.PRESET_CENTER)
 	_crosshair_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -95,7 +120,7 @@ func _build_ui() -> void:
 	_update_crosshair_rects()
 
 	var hint: Label = Label.new()
-	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | C/Ctrl — присесть | ЛКМ — огонь | ПКМ — прицел | 1–6 — бластер | R — новый раунд | Esc — курсор"
+	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | C/Ctrl — присесть | ЛКМ — огонь | ПКМ — прицел | 1–6 — бластер | R — раунд | F3 — графика | Esc — курсор"
 	hint.position = Vector2(18.0, 14.0)
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
@@ -144,12 +169,12 @@ func _build_ui() -> void:
 	add_child(_weapon_label)
 
 	_fps_label = Label.new()
-	_fps_label.text = "FPS: 60"
+	_fps_label.text = "FPS: 60 (16.7 мс) | Высокое GI"
 	_fps_label.anchor_left = 1.0
 	_fps_label.anchor_right = 1.0
 	_fps_label.anchor_top = 0.0
 	_fps_label.anchor_bottom = 0.0
-	_fps_label.offset_left = -160.0
+	_fps_label.offset_left = -360.0
 	_fps_label.offset_right = -18.0
 	_fps_label.offset_top = 66.0
 	_fps_label.offset_bottom = 90.0

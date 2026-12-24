@@ -10,6 +10,8 @@
 [ext_resource type="Script" path="res://scripts/world/central_sun.gd" id="8_sun"]
 [ext_resource type="Script" path="res://scripts/world/shooter_prop_spawner.gd" id="9_shooter_props"]
 [ext_resource type="Script" path="res://scripts/world/water_sphere.gd" id="10_water"]
+[ext_resource type="Script" path="res://scripts/world/sun_god_rays.gd" id="11_god_rays"]
+[ext_resource type="Script" path="res://scripts/world/sky_clouds.gd" id="12_clouds"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -18,24 +20,31 @@ ambient_light_source = 2
 ambient_light_color = Color(0.34, 0.54, 0.62, 1)
 ambient_light_energy = 0.5
 tonemap_mode = 2
-tonemap_exposure = 1.04
+tonemap_exposure = 1.03
 ssao_enabled = true
 ssao_radius = 1.15
 ssao_intensity = 1.35
+ssao_detail = 0.55
+ssao_light_affect = 0.18
+ssil_enabled = true
+ssil_radius = 3.2
+ssil_intensity = 0.82
+ssil_sharpness = 0.92
+ssil_normal_rejection = 1.0
 glow_enabled = true
-glow_intensity = 0.65
+glow_intensity = 0.58
 glow_bloom = 0.02
 glow_hdr_threshold = 1.08
 fog_enabled = true
 fog_mode = 1
 fog_light_color = Color(0.76, 0.91, 0.96, 1)
-fog_density = 0.23
+fog_density = 0.19
 fog_depth_begin = 54.0
 fog_depth_end = 195.0
 adjustment_enabled = true
 adjustment_brightness = 1.02
 adjustment_contrast = 1.06
-adjustment_saturation = 1.15
+adjustment_saturation = 1.14
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
 shading_mode = 0
@@ -115,6 +124,7 @@ central_sun_path = NodePath("../CentralSun")
 [node name="CentralSun" type="Node3D" parent="." unique_id=1567030361]
 script = ExtResource("8_sun")
 sky_bounce_path = NodePath("../SkyBounceLight")
+meadow_bounce_path = NodePath("../MeadowBounceLight")
 
 [node name="SunMesh" type="MeshInstance3D" parent="CentralSun" unique_id=1962493122]
 material_override = SubResource("StandardMaterial3D_sun")
@@ -146,12 +156,26 @@ visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
 process_material = SubResource("ParticleProcessMaterial_pollen")
 draw_pass_1 = SubResource("SphereMesh_pollen")
 
+[node name="GodRays" type="Node3D" parent="CentralSun"]
+script = ExtResource("11_god_rays")
+
 [node name="SkyBounceLight" type="OmniLight3D" parent="."]
 position = Vector3(-12, -9, 10)
 light_color = Color(0.42, 0.76, 0.96, 1)
 light_energy = 0.42
 omni_range = 180.0
 omni_attenuation = 0.0
+
+[node name="MeadowBounceLight" type="OmniLight3D" parent="."]
+position = Vector3(10, -10, -12)
+light_color = Color(0.58, 0.86, 0.36, 1)
+light_energy = 0.26
+omni_range = 180.0
+omni_attenuation = 0.0
+
+[node name="SkyClouds" type="Node3D" parent="."]
+script = ExtResource("12_clouds")
+central_sun_path = NodePath("../CentralSun")
 
 [node name="WindStreams" type="GPUParticles3D" parent="."]
 cast_shadow = 0
