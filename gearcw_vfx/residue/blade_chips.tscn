@@ -1,0 +1,116 @@
+[gd_scene load_steps=8 format=4]
+
+[ext_resource type="Script" path="res://gearcw_vfx/vfx_residue.gd" id="1_acwkb"]
+[ext_resource type="Shader" path="res://gearcw_vfx/shaders/residue.gdshader" id="2_fs2k7"]
+[ext_resource type="Shader" path="res://gearcw_vfx/shaders/facet.gdshader" id="3_86pn4"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5l1rm"]
+resource_local_to_scene = true
+render_priority = -1
+shader = ExtResource("2_fs2k7")
+shader_parameter/color = Color(0.34509805, 0.72156864, 1, 0.18)
+shader_parameter/inner = Color(0.7490196, 0.9019608, 1, 0.28)
+shader_parameter/glow = null
+shader_parameter/glow_amount = null
+shader_parameter/energy = null
+shader_parameter/cells = 3.0
+shader_parameter/points = 7.0
+shader_parameter/ragged = 0.7
+shader_parameter/seed = null
+shader_parameter/strength = null
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_y80go"]
+size = Vector2(1.5, 1.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_o32jr"]
+resource_local_to_scene = true
+render_priority = 0
+shader = ExtResource("3_86pn4")
+shader_parameter/tint = Color(0.56078434, 0.83137256, 1, 1)
+shader_parameter/energy = 1.3
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_ec82f"]
+_surfaces = [{
+"aabb": AABB(-0.14, -0.2, -0.14, 0.28, 0.7, 0.28),
+"attribute_data": PackedByteArray("////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////"),
+"format": 34359738383,
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 24,
+"vertex_data": PackedByteArray("KVwPPgAAAAAAAAAAniIeIwAAAAApXA8+AAAAAAAAAD8AAAAAniIeIwAAAAApXA8+KVwPPgAAAAAAAAAAAAAAAM3MTL4AAAAAniIeIwAAAAApXA8+KVwPvgAAAACeIp4jAAAAAAAAAD8AAAAAKVwPvgAAAACeIp4jniIeIwAAAAApXA8+AAAAAM3MTL4AAAAAKVwPvgAAAACeIp4j7TPtowAAAAApXA++AAAAAAAAAD8AAAAA7TPtowAAAAApXA++KVwPvgAAAACeIp4jAAAAAM3MTL4AAAAA7TPtowAAAAApXA++KVwPPgAAAACeIh6kAAAAAAAAAD8AAAAAKVwPPgAAAACeIh6k7TPtowAAAAApXA++AAAAAM3MTL4AAAAAgLoBdVZU86b/f8BrpGjYgf9///8AAP+//3/Aa6Ro2IGAugF1VlTzpv9/AAAAAP+//3/Aa6Ro2IE+FMBrTXzTyf9///8AAP+/PhTAa01808n/f8BrpGjYgf9/AAAAAP+/PhTAa01808nA6wAATXysi/9///8AAP+/wOsAAE18rIs+FMBrTXzTyf9/AAAAAP+/wOsAAE18rIsB9YA69qQ9qf9///8AAP+/AfWAOvakPanA6wAATXysi/9/AAAAAP+/")
+}]
+
+[node name="BladeChips" type="Node3D"]
+script = ExtResource("1_acwkb")
+
+[node name="Patch" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.015, 0)
+material_override = SubResource("ShaderMaterial_5l1rm")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_y80go")
+
+[node name="Piece" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.010408491, -0.12928843, -0.2532085, 0.13960788, 0.2184017, -0.11725485, 0.24766847, -0.128544, 0.0554539, 0.047884796, 0.02, 0.40321803)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece2" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.20504111, 0.029128985, -0.06692786, 0.07235553, 0.10740932, -0.1749217, 0.00961831, -0.18704125, -0.11087266, 0.6365709, 0.02, 0.54271317)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece3" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.0957381, 0.13535517, 0.118806, -0.023655273, 0.14283413, -0.14366806, -0.1785394, 0.053656872, 0.08274233, 0.38367885, 0.02, 0.119757675)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece4" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.06912952, 0.07402704, 0.23666145, 0.1810306, 0.15283298, -0.10068531, -0.16945963, 0.19346733, -0.0110163735, 0.32355726, 0.02, -0.36203623)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece5" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.11718915, 0.1886736, -0.088982806, 0.04156284, 0.121134624, 0.20210862, 0.20442161, 0.08353225, -0.0921039, 0.17472476, 0.02, -0.31465566)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece6" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.2007592, -0.18162435, -0.054776248, -0.109120026, 0.045320567, 0.24966171, -0.15517949, 0.20310278, -0.10469335, 0.11163814, 0.02, -0.43501928)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece7" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.2329981, -0.014305166, 0.071281254, -0.038447093, 0.22735026, -0.08004654, -0.06170474, -0.08764126, -0.21928363, -0.61932534, 0.02, -0.43197942)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece8" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.071259744, 0.054027047, -0.27286217, -0.22236446, 0.15815978, 0.08938777, 0.16711295, 0.23348919, 0.0025885056, -0.5074543, 0.02, -0.15480487)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece9" type="MeshInstance3D" parent="."]
+transform = Transform3D(-0.02150394, 0.10762407, -0.1428178, 0.120903544, 0.11473937, 0.0682605, 0.13176568, -0.08771671, -0.08594105, -0.7710348, 0.02, 0.3384816)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece10" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.28314254, -0.0702751, 0.0020449723, 0.055060368, 0.21637717, -0.1877811, 0.04371643, 0.18263295, 0.22326338, -0.44026795, 0.02, 0.4832382)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")
+
+[node name="Piece11" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.14028399, 0.031559993, 0.14726083, 0.13306552, 0.06828186, -0.14139494, -0.07053615, 0.1915801, 0.026136115, -0.034891088, 0.02, 0.55958295)
+material_override = SubResource("ShaderMaterial_o32jr")
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ec82f")

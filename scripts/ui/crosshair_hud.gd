@@ -196,30 +196,74 @@ func _build_ui() -> void:
 	_line_right = _make_rect(Vector2(line_length, line_thickness))
 	_update_crosshair_rects()
 
-	# Top-left clickable "СТОП" (Pause) button.
+	# Top-left clickable "СТОП" (Pause) button with Esc icon.
 	var stop_btn: Button = _make_styled_button(
-		"⏸  СТОП  [Esc]",
-		Vector2(150.0, 36.0),
+		"⏸  СТОП",
+		Vector2(138.0, 36.0),
 		14,
-		Color(0.08, 0.13, 0.20, 0.82),
-		Color(0.18, 0.26, 0.36, 0.94),
-		Color(0.98, 0.72, 0.34, 0.72)
+		Color(0.08, 0.13, 0.20, 0.84),
+		Color(0.18, 0.26, 0.36, 0.96),
+		Color(0.98, 0.72, 0.34, 0.76)
 	)
+	if ResourceLoader.exists("res://assets/ui/controls/escape_white.png"):
+		stop_btn.icon = load("res://assets/ui/controls/escape_white.png") as Texture2D
+		stop_btn.expand_icon = true
 	stop_btn.position = Vector2(18.0, 14.0)
 	stop_btn.focus_mode = Control.FOCUS_NONE
 	stop_btn.pressed.connect(func() -> void: stop_pressed.emit())
 	add_child(stop_btn)
 
-	var hint: Label = Label.new()
-	hint.text = "WASD — бег | Shift — спринт | Space — прыжок | C/Ctrl — присесть | ПКМ — прицел | 1–6 — бластер | Tab — курсор"
-	hint.position = Vector2(180.0, 22.0)
-	hint.add_theme_font_size_override("font_size", 13)
-	hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.82))
-	hint.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.68))
-	hint.add_theme_constant_override("shadow_offset_x", 1)
-	hint.add_theme_constant_override("shadow_offset_y", 1)
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(hint)
+	# Bottom-center compact control key-cap strip (Vector Keyboard Controls).
+	var hint_bar: PanelContainer = PanelContainer.new()
+	hint_bar.anchor_left = 0.5
+	hint_bar.anchor_right = 0.5
+	hint_bar.anchor_top = 1.0
+	hint_bar.anchor_bottom = 1.0
+	hint_bar.offset_left = -335.0
+	hint_bar.offset_right = 335.0
+	hint_bar.offset_top = -46.0
+	hint_bar.offset_bottom = -12.0
+	hint_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.04, 0.08, 0.13, 0.68), Color(1.0, 1.0, 1.0, 0.18), 10))
+	add_child(hint_bar)
+
+	var hbox: HBoxContainer = HBoxContainer.new()
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_theme_constant_override("separation", 12)
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_bar.add_child(hbox)
+
+	var key_chips: Array[Dictionary] = [
+		{"icons": ["w_white.png", "a_white.png", "s_white.png", "d_white.png"], "label": "Бег"},
+		{"icons": ["shift_white.png"], "label": "Спринт"},
+		{"icons": ["space_md_white.png"], "label": "Прыжок"},
+		{"icons": ["c_white.png"], "label": "Присед"},
+		{"icons": ["mouse_left.png"], "label": "Огонь"},
+		{"icons": ["mouse_right.png"], "label": "Прицел"},
+		{"icons": ["1_white.png", "6_white.png"], "label": "Оружие"},
+		{"icons": ["tab_white.png"], "label": "Курсор"},
+	]
+	for chip: Dictionary in key_chips:
+		var item: HBoxContainer = HBoxContainer.new()
+		item.add_theme_constant_override("separation", 3)
+		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for icon_name: String in (chip["icons"] as Array):
+			var ipath: String = "res://assets/ui/controls/" + icon_name
+			if ResourceLoader.exists(ipath):
+				var tr: TextureRect = TextureRect.new()
+				tr.texture = load(ipath) as Texture2D
+				tr.custom_minimum_size = Vector2(20.0, 20.0)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				item.add_child(tr)
+		var lbl: Label = Label.new()
+		lbl.text = chip["label"] as String
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.88))
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(lbl)
+		hbox.add_child(item)
 
 	# Top-right stats stack.
 	_score_label = _make_hud_label("Счёт: 0  |  Мишеней: 0  |  Комбо: x1", 18, Color(1.0, 0.96, 0.82, 0.95), -400.0, 14.0, 42.0)

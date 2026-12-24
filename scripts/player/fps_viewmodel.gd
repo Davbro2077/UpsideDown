@@ -53,6 +53,8 @@ var _sprint_blend: float = 0.0
 var _crouch_blend: float = 0.0
 var _fire_sprint_lock: float = 0.0
 var _optic_offset: Vector3 = Vector3(0.0, 0.24, 0.04)
+var _toon_shader: Shader = null
+var _toon_mat_cache: Dictionary = {}
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -61,6 +63,9 @@ func _ready() -> void:
 	_player = get_node_or_null(player_path) as PlayerController
 	if _player != null:
 		_player.landed.connect(_on_player_landed)
+
+	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
+		_toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
 
 	if _weapon_rig != null:
 		_weapon_rig.position = base_position
@@ -216,6 +221,7 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 
 	var is_large_optic: bool = clamped_idx >= 4
 	_optic_offset = _build_holo_sight(_weapon_anchor, RAIL_YS[clamped_idx], SCOPE_ZS[clamped_idx], is_large_optic)
+	_apply_toon_recursive(_weapon_anchor)
 	_disable_shadows_recursive(_weapon_anchor)
 
 	if _player != null:
@@ -289,6 +295,7 @@ func _setup_arms() -> void:
 			_trigger_finger = arms_node.find_child("TriggerFinger", true, false) as Node3D
 			if _trigger_finger != null:
 				_trigger_base_z = _trigger_finger.position.z
+			_apply_toon_recursive(arms_node)
 			_disable_shadows_recursive(arms_node)
 			return
 
@@ -578,6 +585,34 @@ func _build_holo_sight(parent: Node3D, rail_y: float, scope_z: float, is_large: 
 			sight_root.add_child(tmi)
 
 	return Vector3(0.0, rail_y + center_y, scope_z)
+
+
+func _apply_toon_recursive(node: Node) -> void:
+	if _toon_shader == null:
+		return
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var src_mat: Material = mi.get_active_material(s)
+				if src_mat == null:
+					continue
+				var key: String = "vm|%s|%s" % [src_mat.resource_name, str(src_mat.get_rid())]
+				var toon_mat: Material = ToonMaterialHelper.create_toon_material(
+					_toon_shader,
+					src_mat,
+					_toon_mat_cache,
+					key,
+					Color.WHITE,
+					Color(0.24, 0.34, 0.52, 1.0),
+					Color(0.55, 0.90, 1.0, 1.0),
+					0.24,
+					3.0
+				)
+				if toon_mat != src_mat:
+					mi.set_surface_override_material(s, toon_mat)
+	for child: Node in node.get_children():
+		_apply_toon_recursive(child)
 
 
 func _disable_shadows_recursive(node: Node) -> void:

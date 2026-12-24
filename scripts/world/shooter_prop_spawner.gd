@@ -23,6 +23,20 @@ const COVER_MODELS: Array[String] = [
 	"res://assets/models/props/kenney_space/barrels_rail.glb",
 	"res://assets/models/props/kenney_space/barrels.glb",
 	"res://assets/models/weapons/kenney_blaster/crate-wide.glb",
+	"res://assets/models/props/post_apoc/road_barrier.glb",
+	"res://assets/models/props/post_apoc/sofa_damaged.glb",
+	"res://assets/models/props/post_apoc/bathtub_prop.glb",
+]
+
+const POST_APOC_CAMP_PROPS: Array[Dictionary] = [
+	{"path": "res://assets/models/props/post_apoc/road_barrier.glb", "h": 1.32, "off": Vector2(0.0, 2.3), "yaw": 0.0},
+	{"path": "res://assets/models/props/post_apoc/pallet_cluster.glb", "h": 0.55, "off": Vector2(-1.9, 0.9), "yaw": 0.4},
+	{"path": "res://assets/models/props/post_apoc/sleeping_bag.glb", "h": 0.32, "off": Vector2(0.4, -0.7), "yaw": 0.9},
+	{"path": "res://assets/models/props/post_apoc/table_wood.glb", "h": 0.92, "off": Vector2(2.0, -0.4), "yaw": -0.35},
+	{"path": "res://assets/models/props/post_apoc/shelf_metal.glb", "h": 1.95, "off": Vector2(-2.2, -1.6), "yaw": 0.55},
+	{"path": "res://assets/models/props/post_apoc/jerry_can.glb", "h": 0.62, "off": Vector2(1.1, 1.8), "yaw": 1.2},
+	{"path": "res://assets/models/props/post_apoc/medpack.glb", "h": 0.42, "off": Vector2(1.75, -0.15), "yaw": 0.25},
+	{"path": "res://assets/models/props/post_apoc/sharpened_stick.glb", "h": 1.55, "off": Vector2(-1.2, 2.4), "yaw": 0.2},
 ]
 
 const CRATE_MODELS: Array[String] = [
@@ -54,6 +68,7 @@ var _shape_cache: Dictionary = {}
 var _convex_cache: Dictionary = {}
 var _baked_colliders: Dictionary = {}
 var _prop_normal_tex: Texture2D = null
+var _toon_shader: Shader = null
 var _prop_pool: Dictionary = {}
 
 
@@ -80,6 +95,7 @@ func _ready() -> void:
 
 	_spawn_point = _hollow_sphere.get_surface_point_at(Vector3.DOWN)
 	_rng.seed = scatter_seed
+	_spawn_post_apoc_landmarks()
 	_spawn_static_cover()
 	reset_props()
 
@@ -93,6 +109,8 @@ func _load_baked_assets() -> void:
 	const PROP_NORMAL_PATH: String = "res://assets/textures/blender/prop_surface_normal.png"
 	if ResourceLoader.exists(PROP_NORMAL_PATH):
 		_prop_normal_tex = load(PROP_NORMAL_PATH) as Texture2D
+	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
+		_toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
 
 
 func _build_prop_pool() -> void:
@@ -144,6 +162,7 @@ func _build_prop_pool() -> void:
 		"convex_cache": _convex_cache,
 		"hazard_mat": hazard_mat,
 		"prop_normal_tex": _prop_normal_tex,
+		"toon_shader": _toon_shader,
 		"band_mat": band_mat,
 		"band_mesh": band_mesh,
 		"crate_shard_mat": crate_shard_mat,
@@ -171,6 +190,57 @@ func reset_props() -> void:
 	for _i: int in range(explosive_barrel_count):
 		var near_cover: bool = _rng.randf() < 0.60
 		_spawn_destructible(DestructibleProp.PropKind.EXPLOSIVE_BARREL, near_cover)
+
+
+func _spawn_post_apoc_landmarks() -> void:
+	if _hollow_sphere == null or _static_root == null:
+		return
+
+	var placed_camps: int = 0
+	var attempts: int = 0
+	while placed_camps < 4 and attempts < 140:
+		attempts += 1
+		var dir: Vector3 = _random_dir()
+		if not _is_valid_land_dir(dir):
+			continue
+		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
+		if float(hit["slope_deg"]) > 16.0:
+			continue
+		var surf_pos: Vector3 = hit["pos"] as Vector3
+		if surf_pos.distance_to(_spawn_point) < 16.0:
+			continue
+		if not _hollow_sphere.is_space_free(dir, 4.8):
+			continue
+
+		var up: Vector3 = -dir
+		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+		var right: Vector3 = ref_axis.cross(up).normalized()
+		var fwd: Vector3 = up.cross(right).normalized()
+		var camp_yaw: float = _rng.randf_range(0.0, TAU)
+		var camp_basis: Basis = Basis(right, up, fwd).rotated(up, camp_yaw)
+
+		for entry: Dictionary in POST_APOC_CAMP_PROPS:
+			var p_path: String = entry["path"] as String
+			if not ResourceLoader.exists(p_path):
+				continue
+			var off2: Vector2 = entry["off"] as Vector2
+			var h_val: float = float(entry["h"])
+			var local_off: Vector3 = camp_basis.x * off2.x + camp_basis.z * off2.y
+			var prop_dir: Vector3 = (dir + local_off / maxf(_hollow_sphere.sphere_radius, 10.0)).normalized()
+			if _hollow_sphere.is_underwater_at(prop_dir, 0.14):
+				continue
+			var built: Dictionary = _build_static_cover_body(p_path, h_val)
+			if built.is_empty():
+				continue
+			var prop_body: StaticBody3D = built["body"] as StaticBody3D
+			var fp_r: float = float(built["footprint_r"])
+			prop_body.transform = _hollow_sphere.compute_grounded_transform(prop_dir, camp_yaw + float(entry["yaw"]), Vector3.ONE, 0.92, fp_r, 0.025)
+			_static_root.add_child(prop_body)
+			_hollow_sphere.register_obstacle(prop_dir, maxf(fp_r + 0.15, 0.45))
+
+		_hollow_sphere.register_obstacle(dir, 3.6)
+		_cover_anchors.append(dir)
+		placed_camps += 1
 
 
 func _spawn_static_cover() -> void:
@@ -464,20 +534,35 @@ func _fix_static_materials(node: Node) -> void:
 			for s: int in range(mi.mesh.get_surface_count()):
 				var src_mat: Material = mi.get_active_material(s)
 				if src_mat is BaseMaterial3D:
-					var key: String = src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid())
-					var cached: BaseMaterial3D
+					var key: String = "toon|" + (src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid()))
+					var cached: Material
 					if _mat_cache.has(key):
-						cached = _mat_cache[key] as BaseMaterial3D
+						cached = _mat_cache[key] as Material
 					else:
-						cached = src_mat.duplicate() as BaseMaterial3D
-						cached.metallic = 0.0
-						cached.roughness = 0.84
-						if _prop_normal_tex != null and cached is StandardMaterial3D:
-							var sm: StandardMaterial3D = cached as StandardMaterial3D
-							sm.normal_enabled = true
-							sm.normal_texture = _prop_normal_tex
-							sm.normal_scale = 0.42
-						_mat_cache[key] = cached
+						cached = ToonMaterialHelper.create_toon_material(
+							_toon_shader,
+							src_mat,
+							_mat_cache,
+							key,
+							Color.WHITE,
+							Color(0.24, 0.36, 0.54, 1.0),
+							Color(0.96, 0.88, 0.68, 1.0),
+							0.22,
+							3.0,
+							_prop_normal_tex,
+							0.42
+						)
+						if cached == src_mat:
+							var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
+							dup.metallic = 0.0
+							dup.roughness = 0.84
+							if _prop_normal_tex != null and dup is StandardMaterial3D:
+								var sm: StandardMaterial3D = dup as StandardMaterial3D
+								sm.normal_enabled = true
+								sm.normal_texture = _prop_normal_tex
+								sm.normal_scale = 0.42
+							cached = dup
+							_mat_cache[key] = cached
 					mi.set_surface_override_material(s, cached)
 	for child: Node in node.get_children():
 		_fix_static_materials(child)

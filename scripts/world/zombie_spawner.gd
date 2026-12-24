@@ -111,6 +111,15 @@ func _build_resource_pool() -> void:
 	if ResourceLoader.exists(BRUTE_ARMOR_PATH):
 		brute_armor_packed = load(BRUTE_ARMOR_PATH) as PackedScene
 
+	var toon_shader: Shader = null
+	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
+		toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
+
+	var hit_vfx_packed: PackedScene = null
+	const HIT_VFX_PATH: String = "res://gearcw_vfx/effects/slash_hit.tscn"
+	if ResourceLoader.exists(HIT_VFX_PATH):
+		hit_vfx_packed = load(HIT_VFX_PATH) as PackedScene
+
 	_resource_pool = {
 		"packed": packed_map,
 		"aabb": aabb_map,
@@ -125,6 +134,8 @@ func _build_resource_pool() -> void:
 		"hp_fill_mat": hp_fill_mat,
 		"shard_mesh": shard_mesh,
 		"brute_armor_packed": brute_armor_packed,
+		"toon_shader": toon_shader,
+		"hit_vfx_packed": hit_vfx_packed,
 		"burst_mats": {},
 	}
 

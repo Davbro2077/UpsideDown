@@ -205,3 +205,10 @@ UpsideDown/
   - `assets/models/blender/target_pedestal.glb` — анкерный шестигранный постамент с 4 распорными лапами (`SphereTarget`).
   - `assets/models/blender/brute_armor.glb` — шипованные наплечники `PauldronLeft`/`PauldronRight` и багровый нагрудный реактор `ChestCore` (`ZombieSpawner` / `ZombieNPC`).
 - **Замеры (GTX 1660 SUPER, Forward+):** `main.tscn` (700 кадров) — **`115–119 FPS (8.40–8.69 мс)`**, `main_menu.tscn` (180 кадров) — **`4.99 с`**, **`0` ошибок и `0` предупреждений**.
+
+## 18. Интеграция 4 ассет-паков с itch.io (Шаг 16)
+- **Post-Apocalyptic World (`assets/models/props/post_apoc/`):** 10 моделей из 4 бесплатных архивов Atomic Realm (`road_barrier`, `pallet_cluster`, `jerry_can`, `medpack`, `shelf_metal`, `sleeping_bag`, `sharpened_stick`, `sofa_damaged`, `table_wood`, `bathtub_prop`) нормализованы в Blender 5.3.1 (масштаб под игрока `2.35 м`, Origin в центре основания, нормали пересчитаны) и добавлены в `baked_colliders.json` (`37` ассетов). В `ShooterPropSpawner` добавлены `4` лагеря выживших (`_spawn_post_apoc_landmarks`) и новые укрытия.
+- **Vector Keyboard Controls (`assets/ui/controls/`):** 21 белая PNG-иконка клавиш и мыши (RhosGFX, CC0). В `CrosshairHUD` перенесён компактный бар подсказок вниз по центру с чипами клавиш и добавлена иконка `Esc` на кнопку паузы; в `MainMenu` блок управления оформлен в двухколоночную сетку с иконками.
+- **Godot Ultimate Toon Shader (`shaders/toon/stylized.gdshader`, `scripts/core/toon_material_helper.gd`):** кэшированный cel/toon-шейдер (3 мягкие ступени света, прохладный `shadow_tint`, Fresnel rim-подсветка, поддержка normal-мап) применён к зомби-НПС, экзо-рукам и бластерам (`FPSViewmodel`), а также ко всем укрытиям, лагерям, ящикам и бочкам.
+- **Combat Effects Sample (`res://gearcw_vfx/`):** `loot_rare.tscn` подключён как голо-аура энергопаков, `heal.tscn` — вспышка лечения при подборе энергопака, `slash_hit.tscn` — эффекты хэдшотов `×2` и смерти зомби (`leave_residue = false`).
+- **Замеры (GTX 1660 SUPER, Forward+):** `main.tscn` (600 кадров) — **`120 FPS (8.33 мс)`**, **`0` ошибок**.

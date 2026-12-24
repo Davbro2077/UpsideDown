@@ -280,11 +280,42 @@ func _build_settings_panel() -> PanelContainer:
 	ctrl_hdr.add_theme_color_override("font_color", Color(0.45, 0.92, 0.98))
 	vbox.add_child(ctrl_hdr)
 
-	var controls: Label = Label.new()
-	controls.text = "WASD — бег   |   Shift — спринт\nSpace — прыжок   |   C / Ctrl — присесть\nЛКМ — огонь   |   ПКМ — прицел (ADS)\n1–6 — бластер   |   R — новый раунд\nF3 — графика   |   Tab — курсор\nEsc / P / «СТОП» — пауза"
-	controls.add_theme_font_size_override("font_size", 13)
-	controls.add_theme_color_override("font_color", Color(0.88, 0.94, 0.98, 0.90))
-	vbox.add_child(controls)
+	var ctrl_grid: GridContainer = GridContainer.new()
+	ctrl_grid.columns = 2
+	ctrl_grid.add_theme_constant_override("h_separation", 18)
+	ctrl_grid.add_theme_constant_override("v_separation", 8)
+	vbox.add_child(ctrl_grid)
+
+	var menu_keys: Array[Dictionary] = [
+		{"icons": ["w_white.png", "a_white.png", "s_white.png", "d_white.png"], "label": "Бег"},
+		{"icons": ["shift_white.png"], "label": "Спринт"},
+		{"icons": ["space_md_white.png"], "label": "Прыжок"},
+		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
+		{"icons": ["mouse_left.png"], "label": "Огонь"},
+		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
+		{"icons": ["1_white.png", "6_white.png"], "label": "Бластер 1–6"},
+		{"icons": ["r_white.png"], "label": "Новый раунд"},
+		{"icons": ["f3_white.png"], "label": "Графика / GI"},
+		{"icons": ["escape_white.png"], "label": "Пауза / Стоп"},
+	]
+	for mk: Dictionary in menu_keys:
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		for icon_name: String in (mk["icons"] as Array):
+			var ipath: String = "res://assets/ui/controls/" + icon_name
+			if ResourceLoader.exists(ipath):
+				var tr: TextureRect = TextureRect.new()
+				tr.texture = load(ipath) as Texture2D
+				tr.custom_minimum_size = Vector2(22.0, 22.0)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				row.add_child(tr)
+		var lbl: Label = Label.new()
+		lbl.text = mk["label"] as String
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.98, 0.92))
+		row.add_child(lbl)
+		ctrl_grid.add_child(row)
 
 	return panel
 

@@ -94,3 +94,10 @@
 - [x] `15.3` Генерация бесшовных карт нормалей в Blender (`rock_stylized_normal.png`, `prop_surface_normal.png`, `512×512`) и подключение normal-мап для коры, скал, укрытий и ящиков
 - [x] `15.4` Создание и экспорт 5 авторских `.glb` моделей в Blender 5.3.1 (`scifi_fps_arms.glb`, `energy_cell.glb`, `hover_drone_pod.glb`, `target_pedestal.glb`, `brute_armor.glb`) с подключением в `FPSViewmodel`, `EnergyPickup`, `SphereTarget`, `ZombieSpawner` и `ZombieNPC`
 - [x] `15.5` Импорт в Godot 4.8, проверка `0` ошибок/предупреждений, замер GPU FPS (`115–119 FPS` на GTX 1660 SUPER), обновление документации и единый `git push`
+
+## Шаг 16. Интеграция 4 ассет-паков с itch.io (Post-Apoc, Toon Shader, UI-иконки, Combat VFX)
+- [x] `16.1` **Post-Apocalyptic World (Atomic Realm):** нормализация 10 `.glb` через Blender 5.3.1 (`road_barrier`, `pallet_cluster`, `jerry_can`, `medpack`, `shelf_metal`, `sleeping_bag`, `sharpened_stick`, `sofa_damaged`, `table_wood`, `bathtub_prop`), дозапекание коллайдеров (`37` ассетов в `baked_colliders.json`) и размещение `4` лагерей выживших в `ShooterPropSpawner`
+- [x] `16.2` **Vector Keyboard Controls (RhosGFX, CC0):** отбор `21` контрастной белой PNG-иконки (`assets/ui/controls/`), графическая панель подсказок внизу экрана и иконка `Esc` в `CrosshairHUD`, двухколоночная сетка клавиш в `MainMenu`
+- [x] `16.3` **Godot Ultimate Toon Shader (Binbun):** подключение `shaders/toon/stylized.gdshader` через кэшируемый `ToonMaterialHelper` на зомби-НПС, оружие/экзо-руки, укрытия, постапокалиптические лагеря и разрушаемые ящики
+- [x] `16.4` **Combat Effects Sample (GearCW):** импорт `res://gearcw_vfx/` — `loot_rare.tscn` (аура энергопака), `heal.tscn` (лечение при подборе энергопака) и `slash_hit.tscn` (хэдшоты `×2` и гибель зомби)
+- [x] `16.5` Импорт в Godot 4.8, удаление временной папки `_staging_itch`, проверка `0` ошибок, замер GPU FPS (`120 FPS` на GTX 1660 SUPER) и отправка на GitHub

@@ -526,6 +526,7 @@ func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
 
 	if is_headshot:
 		_spawn_burst(hit_pos, Color(1.0, 0.30, 0.18, 0.95), 5, 1.8)
+		_spawn_combat_vfx(hit_pos, 0.72)
 
 	if _hp <= 0.0:
 		_dead = true
@@ -535,6 +536,7 @@ func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
 			_hp_bar_root.visible = false
 		var death_pos: Vector3 = global_position + up_direction * (zombie_height * 0.5)
 		_spawn_burst(death_pos, Color(0.32, 0.85, 0.24, 0.95) if archetype != Archetype.BRUTE else Color(0.95, 0.25, 0.18, 0.95), 9, 3.4)
+		_spawn_combat_vfx(death_pos, 1.15 if archetype == Archetype.BRUTE else 0.88)
 		died.emit(self, points, global_position, up_direction, archetype == Archetype.BRUTE)
 		if _visual_root != null:
 			var collapse: Tween = create_tween()
@@ -666,25 +668,61 @@ func _setup_glb_materials(node: Node, tint: Color) -> void:
 		_body_meshes.append(mi)
 		if mi.mesh != null:
 			var mat_cache: Dictionary = resource_pool["mat_cache"] as Dictionary if resource_pool.has("mat_cache") else {}
+			var toon_sh: Shader = resource_pool["toon_shader"] as Shader if resource_pool.has("toon_shader") else null
+			var rim_col: Color = (
+				Color(1.0, 0.28, 0.22, 1.0) if archetype == Archetype.BRUTE
+				else (Color(1.0, 0.72, 0.22, 1.0) if archetype == Archetype.RUNNER else Color(0.38, 1.0, 0.42, 1.0))
+			)
 			for s: int in range(mi.mesh.get_surface_count()):
 				var src_mat: Material = mi.get_active_material(s)
-				var key: String = "%d|%s" % [archetype, src_mat.resource_name if src_mat != null else "default"]
-				var shared_mat: StandardMaterial3D
+				var key: String = "ztoon|%d|%s" % [archetype, src_mat.resource_name if src_mat != null else "default"]
+				var shared_mat: Material
 				if mat_cache.has(key):
-					shared_mat = mat_cache[key] as StandardMaterial3D
+					shared_mat = mat_cache[key] as Material
 				else:
-					if src_mat is BaseMaterial3D:
-						shared_mat = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
-					else:
-						shared_mat = StandardMaterial3D.new()
-					shared_mat.metallic = 0.0
-					shared_mat.roughness = 0.85
-					shared_mat.albedo_color = shared_mat.albedo_color * tint
-					if resource_pool.has("mat_cache"):
-						mat_cache[key] = shared_mat
+					shared_mat = ToonMaterialHelper.create_toon_material(
+						toon_sh,
+						src_mat,
+						mat_cache,
+						key,
+						tint,
+						Color(0.20, 0.28, 0.42, 1.0),
+						rim_col,
+						0.42,
+						3.0
+					)
+					if shared_mat == src_mat:
+						var dup: StandardMaterial3D
+						if src_mat is BaseMaterial3D:
+							dup = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
+						else:
+							dup = StandardMaterial3D.new()
+						dup.metallic = 0.0
+						dup.roughness = 0.85
+						dup.albedo_color = dup.albedo_color * tint
+						shared_mat = dup
+						if resource_pool.has("mat_cache"):
+							mat_cache[key] = shared_mat
 				mi.set_surface_override_material(s, shared_mat)
 	for child: Node in node.get_children():
 		_setup_glb_materials(child, tint)
+
+
+func _spawn_combat_vfx(world_pos: Vector3, scale_mul: float = 0.85) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+	var packed: PackedScene = resource_pool["hit_vfx_packed"] as PackedScene if resource_pool.has("hit_vfx_packed") else null
+	if packed == null:
+		return
+	var fx: Node3D = packed.instantiate() as Node3D
+	if fx == null:
+		return
+	if "leave_residue" in fx:
+		fx.set("leave_residue", false)
+	scene_root.add_child(fx)
+	fx.global_position = world_pos - up_direction * (0.9 * scale_mul)
+	fx.scale = Vector3.ONE * scale_mul
 
 
 func _apply_hit_flash() -> void:

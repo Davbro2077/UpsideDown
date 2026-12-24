@@ -247,21 +247,38 @@ func _fix_materials(node: Node, hazard_red: bool) -> void:
 				else:
 					var src_mat: Material = mi.get_active_material(s)
 					if src_mat is BaseMaterial3D:
-						var key: String = src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid())
-						var cached: BaseMaterial3D
+						var toon_sh: Shader = resource_pool["toon_shader"] as Shader if resource_pool.has("toon_shader") else null
+						var prop_n: Texture2D = resource_pool["prop_normal_tex"] as Texture2D if resource_pool.has("prop_normal_tex") else null
+						var key: String = "toon|" + (src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid()))
+						var cached: Material
 						if mat_cache.has(key):
-							cached = mat_cache[key] as BaseMaterial3D
+							cached = mat_cache[key] as Material
 						else:
-							cached = src_mat.duplicate() as BaseMaterial3D
-							cached.metallic = 0.0
-							cached.roughness = 0.82
-							if resource_pool.has("prop_normal_tex") and resource_pool["prop_normal_tex"] != null and cached is StandardMaterial3D:
-								var sm: StandardMaterial3D = cached as StandardMaterial3D
-								sm.normal_enabled = true
-								sm.normal_texture = resource_pool["prop_normal_tex"] as Texture2D
-								sm.normal_scale = 0.42
-							if resource_pool.has("mat_cache"):
-								mat_cache[key] = cached
+							cached = ToonMaterialHelper.create_toon_material(
+								toon_sh,
+								src_mat,
+								mat_cache,
+								key,
+								Color.WHITE,
+								Color(0.24, 0.36, 0.54, 1.0),
+								Color(1.0, 0.90, 0.65, 1.0),
+								0.24,
+								3.0,
+								prop_n,
+								0.42
+							)
+							if cached == src_mat:
+								var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
+								dup.metallic = 0.0
+								dup.roughness = 0.82
+								if prop_n != null and dup is StandardMaterial3D:
+									var sm: StandardMaterial3D = dup as StandardMaterial3D
+									sm.normal_enabled = true
+									sm.normal_texture = prop_n
+									sm.normal_scale = 0.42
+								cached = dup
+								if resource_pool.has("mat_cache"):
+									mat_cache[key] = cached
 						mi.set_surface_override_material(s, cached)
 	for child: Node in node.get_children():
 		_fix_materials(child, hazard_red)

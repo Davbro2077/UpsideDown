@@ -77,6 +77,18 @@ func _ready() -> void:
 
 	body_entered.connect(_on_body_entered)
 
+	const LOOT_VFX_PATH: String = "res://gearcw_vfx/effects/loot_rare.tscn"
+	if ResourceLoader.exists(LOOT_VFX_PATH):
+		var l_packed: PackedScene = load(LOOT_VFX_PATH) as PackedScene
+		if l_packed != null:
+			var aura: Node3D = l_packed.instantiate() as Node3D
+			if aura != null:
+				if "leave_residue" in aura:
+					aura.set("leave_residue", false)
+				aura.scale = Vector3.ONE * 0.58
+				aura.position = Vector3(0.0, -0.55, 0.0)
+				add_child(aura)
+
 
 func _disable_shadows(node: Node) -> void:
 	if node is GeometryInstance3D:
@@ -114,6 +126,19 @@ func _spawn_collect_burst() -> void:
 	var scene_root: Node = get_tree().current_scene
 	if scene_root == null:
 		return
+
+	const HEAL_VFX_PATH: String = "res://gearcw_vfx/effects/heal.tscn"
+	if ResourceLoader.exists(HEAL_VFX_PATH):
+		var h_packed: PackedScene = load(HEAL_VFX_PATH) as PackedScene
+		if h_packed != null:
+			var fx: Node3D = h_packed.instantiate() as Node3D
+			if fx != null:
+				if "leave_residue" in fx:
+					fx.set("leave_residue", false)
+				scene_root.add_child(fx)
+				fx.global_position = global_position - global_transform.basis.y.normalized() * 0.55
+				fx.global_transform.basis = global_transform.basis
+				fx.scale = Vector3.ONE * 0.72
 
 	var mesh: SphereMesh = SphereMesh.new()
 	mesh.radius = 0.35
