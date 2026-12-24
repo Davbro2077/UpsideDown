@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
-uniform vec3 sun_world_pos = vec3(0.0, 4.0, 0.0);
+uniform vec3 sun_world_pos = vec3(0.0, 0.0, 0.0);
 uniform vec3 lit_color : source_color = vec3(1.03, 0.98, 0.90);
 uniform vec3 shadow_color : source_color = vec3(0.60, 0.76, 0.93);
 uniform vec3 rim_color : source_color = vec3(1.08, 0.96, 0.78);

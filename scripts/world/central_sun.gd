@@ -1,8 +1,8 @@
 class_name CentralSun
 extends Node3D
 
-@export var orbit_radius: float = 13.0
-@export var orbit_speed: float = 0.04
+@export var orbit_radius: float = 0.65
+@export var orbit_speed: float = 0.22
 @export var sky_bounce_path: NodePath
 @export var meadow_bounce_path: NodePath
 
@@ -37,10 +37,11 @@ func _process(delta: float) -> void:
 func _update_orbit() -> void:
 	position = Vector3(
 		cos(_angle) * orbit_radius,
-		sin(_angle * 0.7) * 9.0 + 4.0,
+		sin(_angle * 0.7) * (orbit_radius * 0.65),
 		sin(_angle) * orbit_radius
 	)
+	var bounce_r: float = 14.0
 	if _sky_bounce != null:
-		_sky_bounce.position = -position
+		_sky_bounce.position = Vector3(-cos(_angle) * bounce_r, -sin(_angle * 0.7) * 6.0, -sin(_angle) * bounce_r)
 	if _meadow_bounce != null:
-		_meadow_bounce.position = Vector3(-position.z * 0.9, -position.y * 0.45 - 6.0, position.x * 0.9)
+		_meadow_bounce.position = Vector3(-sin(_angle) * bounce_r, sin(_angle * 0.7) * 5.0 - 4.0, cos(_angle) * bounce_r)
