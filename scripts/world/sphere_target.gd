@@ -71,89 +71,111 @@ func _ready() -> void:
 	add_child(_col_shape)
 
 	if is_moving:
-		# Sci-fi hover-drone thruster pod instead of a dangling mid-air stick.
-		var pod_mat: StandardMaterial3D = StandardMaterial3D.new()
-		pod_mat.albedo_color = Color(0.18, 0.22, 0.28)
-		pod_mat.roughness = 0.50
-		pod_mat.metallic = 0.45
+		# Custom Blender hover-drone thruster pod with fallback.
+		const DRONE_GLB: String = "res://assets/models/blender/hover_drone_pod.glb"
+		var built_drone: bool = false
+		if ResourceLoader.exists(DRONE_GLB):
+			var d_packed: PackedScene = load(DRONE_GLB) as PackedScene
+			if d_packed != null:
+				var d_node: Node3D = d_packed.instantiate() as Node3D
+				if d_node != null:
+					d_node.position = Vector3(0.0, -0.76, 0.0)
+					add_child(d_node)
+					_thruster_ring = d_node.find_child("ThrusterRing", true, false) as Node3D
+					built_drone = true
+		if not built_drone:
+			var pod_mat: StandardMaterial3D = StandardMaterial3D.new()
+			pod_mat.albedo_color = Color(0.18, 0.22, 0.28)
+			pod_mat.roughness = 0.50
+			pod_mat.metallic = 0.45
 
-		var pod_mesh: CylinderMesh = CylinderMesh.new()
-		pod_mesh.top_radius = 0.34
-		pod_mesh.bottom_radius = 0.18
-		pod_mesh.height = 0.28
-		pod_mesh.radial_segments = 10
-		var pod: MeshInstance3D = MeshInstance3D.new()
-		pod.mesh = pod_mesh
-		pod.material_override = pod_mat
-		pod.position = Vector3(0.0, -0.74, 0.0)
-		add_child(pod)
+			var pod_mesh: CylinderMesh = CylinderMesh.new()
+			pod_mesh.top_radius = 0.34
+			pod_mesh.bottom_radius = 0.18
+			pod_mesh.height = 0.28
+			pod_mesh.radial_segments = 10
+			var pod: MeshInstance3D = MeshInstance3D.new()
+			pod.mesh = pod_mesh
+			pod.material_override = pod_mat
+			pod.position = Vector3(0.0, -0.74, 0.0)
+			add_child(pod)
 
-		var ring_mesh: TorusMesh = TorusMesh.new()
-		ring_mesh.inner_radius = 0.32
-		ring_mesh.outer_radius = 0.42
-		ring_mesh.rings = 16
-		ring_mesh.ring_segments = 8
-		var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		ring_mat.albedo_color = Color(0.24, 0.94, 1.0)
-		var ring: MeshInstance3D = MeshInstance3D.new()
-		ring.mesh = ring_mesh
-		ring.material_override = ring_mat
-		ring.position = Vector3(0.0, -0.76, 0.0)
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(ring)
-		_thruster_ring = ring
+			var ring_mesh: TorusMesh = TorusMesh.new()
+			ring_mesh.inner_radius = 0.32
+			ring_mesh.outer_radius = 0.42
+			ring_mesh.rings = 16
+			ring_mesh.ring_segments = 8
+			var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+			ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			ring_mat.albedo_color = Color(0.24, 0.94, 1.0)
+			var ring: MeshInstance3D = MeshInstance3D.new()
+			ring.mesh = ring_mesh
+			ring.material_override = ring_mat
+			ring.position = Vector3(0.0, -0.76, 0.0)
+			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(ring)
+			_thruster_ring = ring
 
-		var core_mesh: SphereMesh = SphereMesh.new()
-		core_mesh.radius = 0.14
-		core_mesh.height = 0.28
-		core_mesh.radial_segments = 8
-		core_mesh.rings = 4
-		var core_mat: StandardMaterial3D = StandardMaterial3D.new()
-		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		core_mat.albedo_color = Color(1.0, 0.72, 0.24, 0.88)
-		var core: MeshInstance3D = MeshInstance3D.new()
-		core.mesh = core_mesh
-		core.material_override = core_mat
-		core.position = Vector3(0.0, -0.92, 0.0)
-		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(core)
+			var core_mesh: SphereMesh = SphereMesh.new()
+			core_mesh.radius = 0.14
+			core_mesh.height = 0.28
+			core_mesh.radial_segments = 8
+			core_mesh.rings = 4
+			var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+			core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			core_mat.albedo_color = Color(1.0, 0.72, 0.24, 0.88)
+			var core: MeshInstance3D = MeshInstance3D.new()
+			core.mesh = core_mesh
+			core.material_override = core_mat
+			core.position = Vector3(0.0, -0.92, 0.0)
+			core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(core)
 	else:
-		# Grounded stationary pedestal embedded firmly into any slope.
-		var post_mat: StandardMaterial3D = StandardMaterial3D.new()
-		post_mat.albedo_color = Color(0.24, 0.27, 0.32)
-		post_mat.roughness = 0.62
-		post_mat.metallic = 0.35
+		# Custom Blender anchored pedestal with fallback.
+		const PED_GLB: String = "res://assets/models/blender/target_pedestal.glb"
+		var built_ped: bool = false
+		if ResourceLoader.exists(PED_GLB):
+			var p_packed: PackedScene = load(PED_GLB) as PackedScene
+			if p_packed != null:
+				var p_node: Node3D = p_packed.instantiate() as Node3D
+				if p_node != null:
+					add_child(p_node)
+					built_ped = true
+		if not built_ped:
+			var post_mat: StandardMaterial3D = StandardMaterial3D.new()
+			post_mat.albedo_color = Color(0.24, 0.27, 0.32)
+			post_mat.roughness = 0.62
+			post_mat.metallic = 0.35
 
-		var pole_mesh: CylinderMesh = CylinderMesh.new()
-		pole_mesh.top_radius = 0.055
-		pole_mesh.bottom_radius = 0.095
-		pole_mesh.height = 2.30
-		pole_mesh.radial_segments = 8
-		var pole: MeshInstance3D = MeshInstance3D.new()
-		pole.mesh = pole_mesh
-		pole.material_override = post_mat
-		pole.position = Vector3(0.0, -1.15, 0.0)
-		add_child(pole)
+			var pole_mesh: CylinderMesh = CylinderMesh.new()
+			pole_mesh.top_radius = 0.055
+			pole_mesh.bottom_radius = 0.095
+			pole_mesh.height = 2.30
+			pole_mesh.radial_segments = 8
+			var pole: MeshInstance3D = MeshInstance3D.new()
+			pole.mesh = pole_mesh
+			pole.material_override = post_mat
+			pole.position = Vector3(0.0, -1.15, 0.0)
+			add_child(pole)
 
-		var base_mesh: CylinderMesh = CylinderMesh.new()
-		base_mesh.top_radius = 0.44
-		base_mesh.bottom_radius = 0.54
-		base_mesh.height = 0.34
-		base_mesh.radial_segments = 10
-		var base_plate: MeshInstance3D = MeshInstance3D.new()
-		base_plate.mesh = base_mesh
-		base_plate.material_override = post_mat
-		base_plate.position = Vector3(0.0, -2.02, 0.0)
-		add_child(base_plate)
+			var base_mesh: CylinderMesh = CylinderMesh.new()
+			base_mesh.top_radius = 0.44
+			base_mesh.bottom_radius = 0.54
+			base_mesh.height = 0.34
+			base_mesh.radial_segments = 10
+			var base_plate: MeshInstance3D = MeshInstance3D.new()
+			base_plate.mesh = base_mesh
+			base_plate.material_override = post_mat
+			base_plate.position = Vector3(0.0, -2.02, 0.0)
+			add_child(base_plate)
 
 		var stand_col: CollisionShape3D = CollisionShape3D.new()
 		var stand_cyl: CylinderShape3D = CylinderShape3D.new()
-		stand_cyl.radius = 0.095
-		stand_cyl.height = 2.0
+		stand_cyl.radius = 0.12
+		stand_cyl.height = 2.1
 		stand_col.shape = stand_cyl
-		stand_col.position = Vector3(0.0, -1.0, 0.0)
+		stand_col.position = Vector3(0.0, -1.05, 0.0)
 		add_child(stand_col)
 
 

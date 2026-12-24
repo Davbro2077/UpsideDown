@@ -106,6 +106,11 @@ func _build_resource_pool() -> void:
 	var shard_mesh: BoxMesh = BoxMesh.new()
 	shard_mesh.size = Vector3.ONE * 0.22
 
+	var brute_armor_packed: PackedScene = null
+	const BRUTE_ARMOR_PATH: String = "res://assets/models/blender/brute_armor.glb"
+	if ResourceLoader.exists(BRUTE_ARMOR_PATH):
+		brute_armor_packed = load(BRUTE_ARMOR_PATH) as PackedScene
+
 	_resource_pool = {
 		"packed": packed_map,
 		"aabb": aabb_map,
@@ -119,6 +124,7 @@ func _build_resource_pool() -> void:
 		"hp_fill_mesh": hp_fill_mesh,
 		"hp_fill_mat": hp_fill_mat,
 		"shard_mesh": shard_mesh,
+		"brute_armor_packed": brute_armor_packed,
 		"burst_mats": {},
 	}
 

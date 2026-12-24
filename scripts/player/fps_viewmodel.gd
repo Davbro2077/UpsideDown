@@ -47,6 +47,7 @@ var _land_vel: float = 0.0
 var _flash_timer: float = 0.0
 var _trigger_pull: float = 0.0
 var _trigger_finger: Node3D = null
+var _trigger_base_z: float = -0.025
 var _left_arm_root: Node3D = null
 var _sprint_blend: float = 0.0
 var _crouch_blend: float = 0.0
@@ -147,7 +148,7 @@ func _process(delta: float) -> void:
 	_trigger_pull = lerpf(_trigger_pull, 0.0, clampf(delta * 18.0, 0.0, 1.0))
 	if _trigger_finger != null:
 		_trigger_finger.rotation.x = _trigger_pull * 0.45
-		_trigger_finger.position.z = -0.025 + _trigger_pull * 0.018
+		_trigger_finger.position.z = _trigger_base_z + _trigger_pull * 0.018
 
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var motion_scale: float = lerpf(1.0, 0.12, ads_blend)
@@ -284,6 +285,10 @@ func _setup_arms() -> void:
 		if packed != null:
 			var arms_node: Node = packed.instantiate()
 			_arms_anchor.add_child(arms_node)
+			_left_arm_root = arms_node.find_child("LeftArmRoot", true, false) as Node3D
+			_trigger_finger = arms_node.find_child("TriggerFinger", true, false) as Node3D
+			if _trigger_finger != null:
+				_trigger_base_z = _trigger_finger.position.z
 			_disable_shadows_recursive(arms_node)
 			return
 

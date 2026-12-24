@@ -87,3 +87,10 @@
 - [x] `14.3` Замена ~650 000 вогнутых треугольников (`ConcavePolygonShape3D`) на точные составные `ConvexPolygonShape3D` (`bark_model` 3 секции на стволах, `create_convex_shape(true, true)` на скалах/укрытиях/ящиках), равномерный масштаб, батчинг плит троп в `MultiMesh`, отключение коллайдеров в `main_menu.tscn`
 - [x] `14.4` Перевод `SphereTarget` с `StaticBody3D` на `AnimatableBody3D` (`sync_to_physics = false`) со сферическим хитбоксом и выносом патруля дронов в `_physics_process`
 - [x] `14.5` Устранение всех ошибок `!is_inside_tree()` и `!v.is_finite()`, пулы VFX-материалов в `WaterSphere` и `ZombieNPC`, индикатор `«ЗАГРУЗКА МИРА...»` в `MainMenu`, оптимизация `SunGodRays` (`16 → 12` лучей) и проверка FPS на GTX 1660 SUPER (`180 FPS`)
+
+## Шаг 15. Тени от облаков и улучшения ассетов через Blender 5.3.1 (коллайдеры, нормал-мапы, 5 3D-моделей)
+- [x] `15.1` Возврат предыдущего варианта облаков (`ecb594d`) с включением теней `SHADOW_CASTING_SETTING_ON` и переключателем на `F3` (`set_shadows_enabled`)
+- [x] `15.2` Запекание точных многосоставных convex-коллайдеров в Blender 5.3.1 (`bmesh.ops.convex_hull`): `27` ассетов, `220` оболочек в `assets/models/blender/baked_colliders.json` (подключено в `PropScatter` и `ShooterPropSpawner`)
+- [x] `15.3` Генерация бесшовных карт нормалей в Blender (`rock_stylized_normal.png`, `prop_surface_normal.png`, `512×512`) и подключение normal-мап для коры, скал, укрытий и ящиков
+- [x] `15.4` Создание и экспорт 5 авторских `.glb` моделей в Blender 5.3.1 (`scifi_fps_arms.glb`, `energy_cell.glb`, `hover_drone_pod.glb`, `target_pedestal.glb`, `brute_armor.glb`) с подключением в `FPSViewmodel`, `EnergyPickup`, `SphereTarget`, `ZombieSpawner` и `ZombieNPC`
+- [x] `15.5` Импорт в Godot 4.8, проверка `0` ошибок/предупреждений, замер GPU FPS (`115–119 FPS` на GTX 1660 SUPER), обновление документации и единый `git push`

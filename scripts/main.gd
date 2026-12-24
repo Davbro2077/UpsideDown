@@ -13,6 +13,7 @@ extends Node3D
 @onready var _god_rays: Node3D = $CentralSun/GodRays
 @onready var _ambient_particles: GPUParticles3D = $CentralSun/AmbientParticles
 @onready var _wind_streams: GPUParticles3D = $WindStreams
+@onready var _sky_clouds: SkyClouds = $SkyClouds
 @onready var _grass_scatter: GrassScatter = $GrassScatter
 
 var _high_gi_enabled: bool = true
@@ -188,6 +189,8 @@ func _apply_graphics_mode() -> void:
 		_ambient_particles.visible = _high_gi_enabled
 	if _wind_streams != null:
 		_wind_streams.emitting = _high_gi_enabled
+	if _sky_clouds != null:
+		_sky_clouds.set_shadows_enabled(_high_gi_enabled)
 	if _grass_scatter != null:
 		_grass_scatter.set_density_scale(1.0 if _high_gi_enabled else 0.52)
 	if _hud != null:

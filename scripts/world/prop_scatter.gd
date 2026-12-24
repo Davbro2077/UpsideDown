@@ -28,6 +28,9 @@ var _foliage_shader: Shader = null
 var _material_cache: Dictionary = {}
 var _hitbox_cache: Dictionary = {}
 var _bounds_cache: Dictionary = {}
+var _baked_colliders: Dictionary = {}
+var _rock_normal_tex: Texture2D = null
+var _bark_normal_fallbacks: Dictionary = {}
 var _world_aabb: AABB = AABB(Vector3(-90.0, -90.0, -90.0), Vector3(180.0, 180.0, 180.0))
 
 
@@ -38,7 +41,33 @@ func _ready() -> void:
 		return
 
 	_foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
+	_load_baked_colliders()
+	_load_normal_maps()
 	_populate(hollow_sphere)
+
+
+func _load_baked_colliders() -> void:
+	const COLLIDERS_PATH: String = "res://assets/models/blender/baked_colliders.json"
+	if not FileAccess.file_exists(COLLIDERS_PATH):
+		return
+	var text: String = FileAccess.get_file_as_string(COLLIDERS_PATH)
+	var parsed: Variant = JSON.parse_string(text)
+	if parsed is Dictionary:
+		_baked_colliders = parsed as Dictionary
+
+
+func _load_normal_maps() -> void:
+	const ROCK_NORMAL_PATH: String = "res://assets/textures/blender/rock_stylized_normal.png"
+	if ResourceLoader.exists(ROCK_NORMAL_PATH):
+		_rock_normal_tex = load(ROCK_NORMAL_PATH) as Texture2D
+	for key: String in ["normaltree", "twistedtree", "deadtree"]:
+		var fname: String = (
+			"Bark_TwistedTree_Normal.png" if key == "twistedtree"
+			else ("Bark_DeadTree_Normal.png" if key == "deadtree" else "Bark_NormalTree_Normal.png")
+		)
+		var fpath: String = nature_assets_dir.path_join(fname)
+		if ResourceLoader.exists(fpath):
+			_bark_normal_fallbacks[key] = load(fpath) as Texture2D
 
 
 func _populate(hollow_sphere: HollowSphere) -> void:
@@ -721,6 +750,19 @@ func _get_or_create_material(
 		dup.roughness = 0.88
 		if mat_name.contains("bark") or mat_name.contains("rock") or mat_name.contains("mushroom"):
 			dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		if mat_name.contains("bark") and dup is StandardMaterial3D:
+			var bark_mat: StandardMaterial3D = dup as StandardMaterial3D
+			bark_mat.normal_enabled = true
+			bark_mat.normal_scale = 1.15
+			if bark_mat.normal_texture == null:
+				var bkey: String = "twistedtree" if mat_name.contains("twisted") else ("deadtree" if mat_name.contains("dead") else "normaltree")
+				if _bark_normal_fallbacks.has(bkey):
+					bark_mat.normal_texture = _bark_normal_fallbacks[bkey] as Texture2D
+		elif (mat_name.contains("rock") or mat_name.contains("pathrocks")) and dup is StandardMaterial3D and _rock_normal_tex != null:
+			var rock_mat: StandardMaterial3D = dup as StandardMaterial3D
+			rock_mat.normal_enabled = true
+			rock_mat.normal_texture = _rock_normal_tex
+			rock_mat.normal_scale = 0.85
 		out_mat = dup
 
 	_material_cache[cache_key] = out_mat
@@ -742,10 +784,11 @@ func _is_foliage_material(mat_name: String) -> bool:
 func _attach_cached_hitbox(root: Node3D, model: Node3D, asset_path: String, hitbox_mode: String) -> void:
 	var cache_key: String = "%s|%s" % [hitbox_mode, asset_path]
 	if not _hitbox_cache.has(cache_key):
-		if hitbox_mode == "bark_model":
+		var baked_entries: Array = _build_baked_convex_entries(asset_path)
+		if not baked_entries.is_empty():
+			_hitbox_cache[cache_key] = baked_entries
+		elif hitbox_mode == "bark_model":
 			_hitbox_cache[cache_key] = _build_bark_compound_convex(model)
-		elif hitbox_mode == "convex":
-			_hitbox_cache[cache_key] = _build_convex_shapes(model)
 		else:
 			_hitbox_cache[cache_key] = _build_convex_shapes(model)
 
@@ -762,6 +805,33 @@ func _attach_cached_hitbox(root: Node3D, model: Node3D, asset_path: String, hitb
 			sn.transform = entry["xform"] as Transform3D
 			body.add_child(sn)
 		root.add_child(body)
+
+
+func _build_baked_convex_entries(asset_path: String) -> Array:
+	if not _baked_colliders.has(asset_path):
+		return []
+	var raw_hulls: Variant = _baked_colliders[asset_path]
+	if not (raw_hulls is Array):
+		return []
+	var result: Array = []
+	for hull_var: Variant in (raw_hulls as Array):
+		if not (hull_var is Array):
+			continue
+		var hull_arr: Array = hull_var as Array
+		if hull_arr.size() < 4:
+			continue
+		var pts: PackedVector3Array = PackedVector3Array()
+		pts.resize(hull_arr.size())
+		for i: int in range(hull_arr.size()):
+			var p: Array = hull_arr[i] as Array
+			pts[i] = Vector3(float(p[0]), float(p[1]), float(p[2]))
+		var shape: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
+		shape.points = pts
+		result.append({
+			"shape": shape,
+			"xform": Transform3D.IDENTITY,
+		})
+	return result
 
 
 func _build_bark_compound_convex(model: Node3D) -> Array:

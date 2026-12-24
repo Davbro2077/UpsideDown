@@ -193,3 +193,15 @@ UpsideDown/
   - `--headless` (700 кадров): `3–4 FPS (200–333 мс)` → **`144–145 FPS (6.89 мс)`**, `0` ошибок.
   - GPU `NVIDIA GeForce GTX 1660 SUPER` (700 кадров, `main.tscn`): `4–6 FPS (166–333 мс)` → **`180 FPS (5.55 мс)`**, `0` ошибок.
   - `main_menu.tscn` GPU (300 кадров): `4.87 с`, `0` ошибок.
+
+## 17. Тени от облаков и улучшение ассетов через Blender 5.3.1 (Шаг 15)
+- **Облака с тенями (`SkyClouds`, `ghibli_cloud.gdshader`):** возвращён предыдущий вид облаков (`ecb594d`, `18.5–27.5 м` вокруг `CentralSun`) с включённым `cast_shadow = SHADOW_CASTING_SETTING_ON` и методом `set_shadows_enabled()`, привязанным к `F3` в `main.gd`.
+- **Запечённые коллайдеры из Blender (`assets/models/blender/baked_colliders.json`):** `27` ассетов, `220` точных convex-оболочек через `bmesh.ops.convex_hull` (по-веточная декомпозиция нижних `65%` деревьев, 3 сектора скал, отдельные связные компоненты укрытий). Загружаются с приоритетом в `PropScatter` и `ShooterPropSpawner` (с fallback на процедурный расчёт).
+- **Карты нормалей из Blender (`assets/textures/blender/`):** `rock_stylized_normal.png` (`512×512`) подключена на скалы и плиты троп (`normal_scale = 0.85`), `prop_surface_normal.png` (`512×512`) — на укрытия, ящики и взрывные бочки (`normal_scale = 0.42`); для коры деревьев принудительно включена `normal_scale = 1.15` с fallback на `Bark_*_Normal.png`.
+- **5 авторских `.glb` моделей из Blender 5.3.1:**
+  - `assets/models/arms/scifi_fps_arms.glb` — Sci-Fi руки от 1-го лица с гранёными наручами, голо-индикатором на левом запястье, `LeftArmRoot` и подвижным `TriggerFinger` (`FPSViewmodel`).
+  - `assets/models/blender/energy_cell.glb` — кристаллический энергопак с вращающимся `GyroRing` (`EnergyPickup`).
+  - `assets/models/blender/hover_drone_pod.glb` — грави-модуль дрона с `ThrusterRing` и плазменным соплом (`SphereTarget`).
+  - `assets/models/blender/target_pedestal.glb` — анкерный шестигранный постамент с 4 распорными лапами (`SphereTarget`).
+  - `assets/models/blender/brute_armor.glb` — шипованные наплечники `PauldronLeft`/`PauldronRight` и багровый нагрудный реактор `ChestCore` (`ZombieSpawner` / `ZombieNPC`).
+- **Замеры (GTX 1660 SUPER, Forward+):** `main.tscn` (700 кадров) — **`115–119 FPS (8.40–8.69 мс)`**, `main_menu.tscn` (180 кадров) — **`4.99 с`**, **`0` ошибок и `0` предупреждений**.

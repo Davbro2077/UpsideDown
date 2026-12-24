@@ -52,6 +52,8 @@ var _aabb_cache: Dictionary = {}
 var _mat_cache: Dictionary = {}
 var _shape_cache: Dictionary = {}
 var _convex_cache: Dictionary = {}
+var _baked_colliders: Dictionary = {}
+var _prop_normal_tex: Texture2D = null
 var _prop_pool: Dictionary = {}
 
 
@@ -61,6 +63,7 @@ func _ready() -> void:
 		push_warning("ShooterPropSpawner: HollowSphere not found at %s" % hollow_sphere_path)
 		return
 
+	_load_baked_assets()
 	_build_prop_pool()
 
 	_static_root = Node3D.new()
@@ -81,11 +84,26 @@ func _ready() -> void:
 	reset_props()
 
 
+func _load_baked_assets() -> void:
+	const COLLIDERS_PATH: String = "res://assets/models/blender/baked_colliders.json"
+	if FileAccess.file_exists(COLLIDERS_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(COLLIDERS_PATH))
+		if parsed is Dictionary:
+			_baked_colliders = parsed as Dictionary
+	const PROP_NORMAL_PATH: String = "res://assets/textures/blender/prop_surface_normal.png"
+	if ResourceLoader.exists(PROP_NORMAL_PATH):
+		_prop_normal_tex = load(PROP_NORMAL_PATH) as Texture2D
+
+
 func _build_prop_pool() -> void:
 	var hazard_mat: StandardMaterial3D = StandardMaterial3D.new()
 	hazard_mat.albedo_color = Color(0.90, 0.22, 0.14)
 	hazard_mat.metallic = 0.15
 	hazard_mat.roughness = 0.62
+	if _prop_normal_tex != null:
+		hazard_mat.normal_enabled = true
+		hazard_mat.normal_texture = _prop_normal_tex
+		hazard_mat.normal_scale = 0.42
 
 	var band_mat: StandardMaterial3D = StandardMaterial3D.new()
 	band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -125,6 +143,7 @@ func _build_prop_pool() -> void:
 		"mat_cache": _mat_cache,
 		"convex_cache": _convex_cache,
 		"hazard_mat": hazard_mat,
+		"prop_normal_tex": _prop_normal_tex,
 		"band_mat": band_mat,
 		"band_mesh": band_mesh,
 		"crate_shard_mat": crate_shard_mat,
@@ -253,6 +272,28 @@ func _get_cached_convex_entries(asset_path: String, model: Node3D) -> Array:
 		return _shape_cache[asset_path] as Array
 
 	var out: Array = []
+	if _baked_colliders.has(asset_path) and _baked_colliders[asset_path] is Array:
+		for hull_var: Variant in (_baked_colliders[asset_path] as Array):
+			if not (hull_var is Array):
+				continue
+			var hull_arr: Array = hull_var as Array
+			if hull_arr.size() < 4:
+				continue
+			var pts: PackedVector3Array = PackedVector3Array()
+			pts.resize(hull_arr.size())
+			for i: int in range(hull_arr.size()):
+				var p: Array = hull_arr[i] as Array
+				pts[i] = Vector3(float(p[0]), float(p[1]), float(p[2]))
+			var baked_shape: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
+			baked_shape.points = pts
+			out.append({
+				"shape": baked_shape,
+				"xform": Transform3D.IDENTITY,
+			})
+		if not out.is_empty():
+			_shape_cache[asset_path] = out
+			return out
+
 	var list: Array[MeshInstance3D] = []
 	_collect_meshes(model, list)
 	for mi: MeshInstance3D in list:
@@ -431,6 +472,11 @@ func _fix_static_materials(node: Node) -> void:
 						cached = src_mat.duplicate() as BaseMaterial3D
 						cached.metallic = 0.0
 						cached.roughness = 0.84
+						if _prop_normal_tex != null and cached is StandardMaterial3D:
+							var sm: StandardMaterial3D = cached as StandardMaterial3D
+							sm.normal_enabled = true
+							sm.normal_texture = _prop_normal_tex
+							sm.normal_scale = 0.42
 						_mat_cache[key] = cached
 					mi.set_surface_override_material(s, cached)
 	for child: Node in node.get_children():

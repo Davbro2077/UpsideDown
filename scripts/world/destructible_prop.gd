@@ -255,6 +255,11 @@ func _fix_materials(node: Node, hazard_red: bool) -> void:
 							cached = src_mat.duplicate() as BaseMaterial3D
 							cached.metallic = 0.0
 							cached.roughness = 0.82
+							if resource_pool.has("prop_normal_tex") and resource_pool["prop_normal_tex"] != null and cached is StandardMaterial3D:
+								var sm: StandardMaterial3D = cached as StandardMaterial3D
+								sm.normal_enabled = true
+								sm.normal_texture = resource_pool["prop_normal_tex"] as Texture2D
+								sm.normal_scale = 0.42
 							if resource_pool.has("mat_cache"):
 								mat_cache[key] = cached
 						mi.set_surface_override_material(s, cached)

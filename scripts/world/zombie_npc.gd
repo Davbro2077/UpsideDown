@@ -271,6 +271,40 @@ func _attach_glowing_eyes(head_node: Node3D, col: Color, center_pos: Vector3, ey
 
 
 func _attach_brute_armor() -> void:
+	var armor_packed: PackedScene = resource_pool["brute_armor_packed"] as PackedScene if resource_pool.has("brute_armor_packed") else null
+	if armor_packed == null and ResourceLoader.exists("res://assets/models/blender/brute_armor.glb"):
+		armor_packed = load("res://assets/models/blender/brute_armor.glb") as PackedScene
+	if armor_packed != null:
+		var kit: Node3D = armor_packed.instantiate() as Node3D
+		if kit != null:
+			var pl_node: Node3D = kit.find_child("PauldronLeft", true, false) as Node3D
+			var pr_node: Node3D = kit.find_child("PauldronRight", true, false) as Node3D
+			var frame_node: Node3D = kit.find_child("ChestCoreFrame", true, false) as Node3D
+			var core_node: Node3D = kit.find_child("ChestCore", true, false) as Node3D
+			if pl_node != null and _arm_left != null:
+				pl_node.owner = null
+				pl_node.get_parent().remove_child(pl_node)
+				pl_node.position = Vector3(0.025, 0.02, 0.0)
+				_arm_left.add_child(pl_node)
+			if pr_node != null and _arm_right != null:
+				pr_node.owner = null
+				pr_node.get_parent().remove_child(pr_node)
+				pr_node.position = Vector3(-0.025, 0.02, 0.0)
+				_arm_right.add_child(pr_node)
+			if frame_node != null and _torso != null:
+				frame_node.owner = null
+				frame_node.get_parent().remove_child(frame_node)
+				frame_node.position = Vector3(0.0, 0.11, 0.092)
+				_torso.add_child(frame_node)
+			if core_node != null and _torso != null:
+				core_node.owner = null
+				core_node.get_parent().remove_child(core_node)
+				core_node.position = Vector3(0.0, 0.11, 0.096)
+				core_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				_torso.add_child(core_node)
+			kit.free()
+			return
+
 	var armor_mat: StandardMaterial3D = StandardMaterial3D.new()
 	armor_mat.albedo_color = Color(0.18, 0.13, 0.14)
 	armor_mat.roughness = 0.55

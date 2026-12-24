@@ -30,39 +30,59 @@ func _ready() -> void:
 	_visual_pivot.name = "VisualPivot"
 	add_child(_visual_pivot)
 
-	var core_mesh: SphereMesh = SphereMesh.new()
-	core_mesh.radius = 0.30
-	core_mesh.height = 0.72
-	core_mesh.radial_segments = 6
-	core_mesh.rings = 3
+	const ENERGY_GLB: String = "res://assets/models/blender/energy_cell.glb"
+	var built_custom: bool = false
+	if ResourceLoader.exists(ENERGY_GLB):
+		var packed: PackedScene = load(ENERGY_GLB) as PackedScene
+		if packed != null:
+			var model: Node3D = packed.instantiate() as Node3D
+			if model != null:
+				_visual_pivot.add_child(model)
+				_ring = model.find_child("GyroRing", true, false) as MeshInstance3D
+				_disable_shadows(model)
+				built_custom = true
 
-	var core_mat: StandardMaterial3D = StandardMaterial3D.new()
-	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	core_mat.albedo_color = Color(0.28, 0.96, 1.0, 1.0)
+	if not built_custom:
+		var core_mesh: SphereMesh = SphereMesh.new()
+		core_mesh.radius = 0.30
+		core_mesh.height = 0.72
+		core_mesh.radial_segments = 6
+		core_mesh.rings = 3
 
-	var core: MeshInstance3D = MeshInstance3D.new()
-	core.mesh = core_mesh
-	core.material_override = core_mat
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_visual_pivot.add_child(core)
+		var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		core_mat.albedo_color = Color(0.28, 0.96, 1.0, 1.0)
 
-	var ring_mesh: TorusMesh = TorusMesh.new()
-	ring_mesh.inner_radius = 0.38
-	ring_mesh.outer_radius = 0.48
-	ring_mesh.rings = 16
-	ring_mesh.ring_segments = 8
+		var core: MeshInstance3D = MeshInstance3D.new()
+		core.mesh = core_mesh
+		core.material_override = core_mat
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_pivot.add_child(core)
 
-	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_mat.albedo_color = Color(1.0, 0.86, 0.30, 1.0)
+		var ring_mesh: TorusMesh = TorusMesh.new()
+		ring_mesh.inner_radius = 0.38
+		ring_mesh.outer_radius = 0.48
+		ring_mesh.rings = 16
+		ring_mesh.ring_segments = 8
 
-	_ring = MeshInstance3D.new()
-	_ring.mesh = ring_mesh
-	_ring.material_override = ring_mat
-	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_visual_pivot.add_child(_ring)
+		var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.albedo_color = Color(1.0, 0.86, 0.30, 1.0)
+
+		_ring = MeshInstance3D.new()
+		_ring.mesh = ring_mesh
+		_ring.material_override = ring_mat
+		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_pivot.add_child(_ring)
 
 	body_entered.connect(_on_body_entered)
+
+
+func _disable_shadows(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c: Node in node.get_children():
+		_disable_shadows(c)
 
 
 func _process(delta: float) -> void:

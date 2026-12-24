@@ -1,6 +1,6 @@
 # CONTEXT.md — UpsideDown
 
-> Состояние проекта после завершения **всех 14 этапов** (включая критический фикс зависаний `3–4 → 180 FPS` на GTX 1660 SUPER и перевод физики на Jolt Physics).
+> Состояние проекта после завершения **всех 15 этапов** (включая тени от облаков, запечённые коллайдеры, карты нормалей и 5 авторских 3D-моделей из Blender 5.3.1).
 
 ## 1. Общие сведения
 - **Проект:** `UpsideDown` — шутер выживания от 1-го лица внутри полой сферы с инвертированной гравитацией.
@@ -9,7 +9,7 @@
 - **Движок:** Godot 4.8 (`Forward Plus`), CLI: `D:\Work\Godot\Godot_v4.8-stable_win64_console.exe`
 - **Точка входа (`run/main_scene`):** `res://scenes/ui/main_menu.tscn`
 
-## 2. Выполненные этапы (14 / 14)
+## 2. Выполненные этапы (15 / 15)
 - **Шаги 1–4:** Полая сфера, инвертированная гравитация, FPS viewmodel с 6 бластерами, мишени, звук и HUD.
 - **Природа и рельеф:** Quaternius Stylized Nature MegaKit, многослойные холмы и тропы (`72 м`), ветровые шейдеры, орбитальное солнце, тени 4096.
 - **Шаг 5:** Рост игрока `2.35 м`, присед `1.50 м`, видимое тело `PlayerBody`, тень `SHADOWS_ONLY`, sci-fi руки.
@@ -21,7 +21,8 @@
 - **Шаг 11:** Зомби-НПС (`Kenney Graveyard Kit`: `character-zombie.glb`, `character-skeleton.glb`) с 3 архетипами, сферическим преследованием, бесконечным спавном со строгим лимитом, хэдшотами `×2` и ближним боем.
 - **Шаг 12:** Оптимизация — `init_ms` `2600.7 → 2012.2 мс`, `MultiMesh` для кустов, `GodRays` `16 → 1` draw call, пулы ресурсов, Distance-LOD в 4 шейдерах, time-slicing ИИ (`10 Hz`), трава на `F3`, `DC` в HUD.
 - **Шаг 13:** Точная посадка на реальные треугольники икосферы (`get_exact_surface_hit`, `compute_grounded_transform`), реестр препятствий (`is_space_free`), точные `1:1` коллизии, 3 биома-рощи без наложений и висения, постаменты стационарных мишеней и парящие дроны без палки, броня Громилы, уникальные походки/трекинг головы/hit-flinch/падение зомби и спринт/присед/хватка левой руки в `FPSViewmodel`.
-- **Шаг 14 (текущий):** Исправление критического зависания (`3–4 → 145 FPS` headless, `4–6 → 180 FPS` на GTX 1660 SUPER, `0` ошибок). Включён `Jolt Physics` (`max_physics_steps_per_frame = 4`), тени `2048`/`quality = 2`, однопроходный `sample_surface_fast()`, вогнутые `ConcavePolygonShape3D` на пропах заменены на составные `ConvexPolygonShape3D` (`bark_model` 3 секции на стволах, `convex` на скалах/укрытиях/ящиках) с равномерным масштабом, плиты троп переведены в `MultiMesh`, в `main_menu.tscn` отключены коллайдеры и добавлен экран `«ЗАГРУЗКА МИРА...»`, `SphereTarget` переведён на `AnimatableBody3D`, исправлены все `!is_inside_tree()` и `!v.is_finite()`, закэшированы VFX-материалы, `SunGodRays` уменьшены до `12` лучей.
+- **Шаг 14:** Исправление критического зависания (`3–4 → 145 FPS` headless, `4–6 → 180 FPS` на GTX 1660 SUPER, `0` ошибок). Включён `Jolt Physics`, тени `2048`/`quality = 2`, однопроходный `sample_surface_fast()`, составные `ConvexPolygonShape3D` вместо вогнутых `ConcavePolygonShape3D`, плиты троп в `MultiMesh`, `SphereTarget` на `AnimatableBody3D`, фикс `!is_inside_tree()` / `!v.is_finite()`.
+- **Шаг 15 (текущий):** Возврат облаков (`ecb594d`) с тенями на земле (`SHADOW_CASTING_SETTING_ON`, переключатель `F3`), запекание `27` ассетов / `220` точных convex-коллайдеров в Blender 5.3.1 (`baked_colliders.json`), генерация и подключение карт нормалей (`rock_stylized_normal.png`, `prop_surface_normal.png` + `Bark_*_Normal.png`), 5 авторских `.glb` моделей (`scifi_fps_arms.glb`, `energy_cell.glb`, `hover_drone_pod.glb`, `target_pedestal.glb`, `brute_armor.glb`). Замер GPU GTX 1660 SUPER: **`115–119 FPS (8.40–8.69 мс)`**, `0` ошибок/предупреждений.
 
 ## 3. Управление
 - `WASD` — передвижение | `Shift` — спринт | `Space` — прыжок | `C / Ctrl` — присесть
