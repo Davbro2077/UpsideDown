@@ -236,7 +236,7 @@ func _apply_blast_damage(origin: Vector3, up_dir: Vector3) -> void:
 	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
 	params.shape = sphere
 	params.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.6)
-	params.collision_mask = 2 | 4 | 8
+	params.collision_mask = 2 | 4 | 8 | 16
 	params.exclude = [get_rid()]
 
 	var hits: Array[Dictionary] = space_state.intersect_shape(params, 32)
@@ -246,6 +246,8 @@ func _apply_blast_damage(origin: Vector3, up_dir: Vector3) -> void:
 			continue
 		if col is SphereTarget:
 			(col as SphereTarget).on_hit(120.0, origin, up_dir)
+		elif col is ZombieNPC:
+			(col as ZombieNPC).on_hit(180.0, origin + up_dir * 0.8, (origin - (col as ZombieNPC).global_position).normalized())
 		elif col is DestructibleProp:
 			(col as DestructibleProp).trigger_chain_detonation(0.14)
 		elif col is PlayerController:

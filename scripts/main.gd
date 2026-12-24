@@ -2,6 +2,7 @@ extends Node3D
 
 @onready var _target_spawner: TargetSpawner = $TargetSpawner
 @onready var _shooter_props: ShooterPropSpawner = $ShooterPropSpawner
+@onready var _zombie_spawner: ZombieSpawner = $ZombieSpawner
 @onready var _water_sphere: WaterSphere = $WaterSphere
 @onready var _sfx: SFXManager = $SFXManager
 @onready var _player: PlayerController = $Player
@@ -70,6 +71,20 @@ func _ready() -> void:
 			_shooter_props.pickup_collected.connect(func(_pts: int) -> void: _sfx.play_pickup())
 		if _target_spawner != null:
 			_shooter_props.pickup_collected.connect(_target_spawner.add_bonus_score)
+
+	if _zombie_spawner != null:
+		if _hud != null:
+			_zombie_spawner.counts_changed.connect(_hud.set_zombie_stats)
+			_hud.set_zombie_stats(_zombie_spawner.get_active_count(), _zombie_spawner.max_active_zombies, _zombie_spawner.get_killed_total())
+		if _sfx != null:
+			_zombie_spawner.zombie_attack_sfx.connect(_sfx.play_zombie_attack)
+			_zombie_spawner.zombie_killed.connect(func(_pts: int, _pos: Vector3, _up: Vector3, _is_brute: bool) -> void: _sfx.play_zombie_death())
+			_zombie_spawner.pickup_collected.connect(func(_pts: int) -> void: _sfx.play_pickup())
+		if _target_spawner != null:
+			_zombie_spawner.zombie_killed.connect(func(pts: int, _pos: Vector3, _up: Vector3, _is_brute: bool) -> void:
+				_target_spawner.add_bonus_score(pts * _target_spawner.get_combo())
+			)
+			_zombie_spawner.pickup_collected.connect(_target_spawner.add_bonus_score)
 
 	if _viewmodel != null and _hud != null:
 		_viewmodel.blaster_changed.connect(_hud.set_weapon_index)
@@ -140,6 +155,8 @@ func _restart_round() -> void:
 		_target_spawner.reset_round()
 	if _shooter_props != null:
 		_shooter_props.reset_props()
+	if _zombie_spawner != null:
+		_zombie_spawner.reset_zombies()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -155,7 +172,8 @@ func _on_player_died() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _hud != null:
 		var score_val: int = _target_spawner.get_score() if _target_spawner != null else 0
-		_hud.show_game_over(score_val, 0)
+		var killed_val: int = _zombie_spawner.get_killed_total() if _zombie_spawner != null else 0
+		_hud.show_game_over(score_val, killed_val)
 
 
 func _apply_graphics_mode() -> void:

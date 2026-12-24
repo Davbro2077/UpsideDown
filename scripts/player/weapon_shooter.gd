@@ -58,6 +58,8 @@ func _physics_process(delta: float) -> void:
 	if _crosshair_hud != null:
 		_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
 
+	if _player != null and _player.is_dead:
+		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
@@ -101,7 +103,7 @@ func _fire(spread_deg: float, ads_blend: float, overcharged: bool = false) -> vo
 	var end_pos: Vector3 = origin + forward * max_range
 
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
-	query.collision_mask = 1 | 2 | 8
+	query.collision_mask = 1 | 2 | 8 | 16
 	if _player != null:
 		query.exclude = [_player.get_rid()]
 

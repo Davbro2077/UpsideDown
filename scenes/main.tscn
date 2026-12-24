@@ -12,6 +12,7 @@
 [ext_resource type="Script" path="res://scripts/world/water_sphere.gd" id="10_water"]
 [ext_resource type="Script" path="res://scripts/world/sun_god_rays.gd" id="11_god_rays"]
 [ext_resource type="Script" path="res://scripts/world/sky_clouds.gd" id="12_clouds"]
+[ext_resource type="Script" path="res://scripts/world/zombie_spawner.gd" id="13_zombies"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -204,6 +205,12 @@ hollow_sphere_path = NodePath("../HollowSphere")
 [node name="TargetSpawner" type="Node3D" parent="."]
 script = ExtResource("6_targets")
 hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="ZombieSpawner" type="Node3D" parent="."]
+script = ExtResource("13_zombies")
+hollow_sphere_path = NodePath("../HollowSphere")
+player_path = NodePath("../Player")
+water_sphere_path = NodePath("../WaterSphere")
 
 [node name="SFXManager" type="Node" parent="."]
 script = ExtResource("7_sfx")

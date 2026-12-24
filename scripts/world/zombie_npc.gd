@@ -1,0 +1,564 @@
+class_name ZombieNPC
+extends CharacterBody3D
+
+enum Archetype {
+	SHAMBLER,
+	RUNNER,
+	BRUTE,
+}
+
+signal died(zombie: ZombieNPC, points: int, world_pos: Vector3, up_dir: Vector3, is_brute: bool)
+signal attacked_player
+
+const ZOMBIE_MODEL_PATH: String = "res://assets/models/characters/kenney_graveyard/character-zombie.glb"
+const SKELETON_MODEL_PATH: String = "res://assets/models/characters/kenney_graveyard/character-skeleton.glb"
+
+var archetype: int = Archetype.SHAMBLER
+var hollow_sphere: HollowSphere = null
+var water_sphere: WaterSphere = null
+var player: PlayerController = null
+
+var max_hp: float = 75.0
+var move_speed: float = 5.4
+var attack_damage: float = 14.0
+var attack_range: float = 2.15
+var points: int = 150
+var zombie_height: float = 2.15
+
+var _hp: float = 75.0
+var _dead: bool = false
+var _attack_cooldown: float = 0.0
+var _attack_anim: float = 0.0
+var _hit_flash_timer: float = 0.0
+var _walk_phase: float = 0.0
+var _gravity: float = 22.0
+var _align_speed: float = 16.0
+var _stuck_timer: float = 0.0
+var _last_check_pos: Vector3 = Vector3.ZERO
+var _sidestep_timer: float = 0.0
+var _sidestep_sign: float = 1.0
+var _water_ripple_timer: float = 0.0
+
+var _visual_root: Node3D = null
+var _torso: Node3D = null
+var _head: Node3D = null
+var _arm_left: Node3D = null
+var _arm_right: Node3D = null
+var _leg_left: Node3D = null
+var _leg_right: Node3D = null
+var _arm_base_rot_l: Vector3 = Vector3.ZERO
+var _arm_base_rot_r: Vector3 = Vector3.ZERO
+var _leg_base_rot_l: Vector3 = Vector3.ZERO
+var _leg_base_rot_r: Vector3 = Vector3.ZERO
+var _torso_base_rot: Vector3 = Vector3.ZERO
+
+var _tinted_mats: Array[StandardMaterial3D] = []
+var _base_colors: Array[Color] = []
+var _hp_bar_root: Node3D = null
+var _hp_bar_fill: MeshInstance3D = null
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	collision_layer = 16
+	collision_mask = 23
+	floor_max_angle = deg_to_rad(58.0)
+	floor_snap_length = 0.45
+	floor_stop_on_slope = true
+	_rng.randomize()
+	_walk_phase = _rng.randf_range(0.0, TAU)
+	_sidestep_sign = 1.0 if _rng.randf() < 0.5 else -1.0
+
+	_configure_archetype()
+	_hp = max_hp
+	_build_collider()
+	_build_visual()
+	_build_hp_bar()
+	_last_check_pos = global_position
+
+	# Emerge smoothly from ground.
+	if _visual_root != null:
+		_visual_root.scale = Vector3(0.05, 0.05, 0.05)
+		var tw: Tween = create_tween()
+		tw.tween_property(_visual_root, "scale", Vector3.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _configure_archetype() -> void:
+	match archetype:
+		Archetype.RUNNER:
+			zombie_height = 1.98
+			max_hp = 50.0
+			move_speed = 8.2
+			attack_damage = 10.0
+			attack_range = 2.05
+			points = 200
+		Archetype.BRUTE:
+			zombie_height = 2.60
+			max_hp = 175.0
+			move_speed = 3.9
+			attack_damage = 24.0
+			attack_range = 2.55
+			points = 350
+		_:
+			zombie_height = 2.15
+			max_hp = 75.0
+			move_speed = 5.4
+			attack_damage = 14.0
+			attack_range = 2.15
+			points = 150
+
+
+func _build_collider() -> void:
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var cap: CapsuleShape3D = CapsuleShape3D.new()
+	cap.radius = 0.54 if archetype == Archetype.BRUTE else 0.42
+	cap.height = zombie_height
+	col.shape = cap
+	col.position = Vector3(0.0, zombie_height * 0.5, 0.0)
+	add_child(col)
+
+
+func _build_visual() -> void:
+	_visual_root = Node3D.new()
+	_visual_root.name = "VisualRoot"
+	add_child(_visual_root)
+
+	var model_path: String = SKELETON_MODEL_PATH if archetype == Archetype.RUNNER else ZOMBIE_MODEL_PATH
+	if not ResourceLoader.exists(model_path):
+		model_path = ZOMBIE_MODEL_PATH
+
+	var eye_col: Color = Color(0.32, 1.0, 0.28)
+	var body_tint: Color = Color(0.86, 0.96, 0.80)
+	if archetype == Archetype.RUNNER:
+		eye_col = Color(1.0, 0.68, 0.16)
+		body_tint = Color(1.0, 0.92, 0.78)
+	elif archetype == Archetype.BRUTE:
+		eye_col = Color(1.0, 0.20, 0.14)
+		body_tint = Color(0.84, 0.56, 0.54)
+
+	var built_from_glb: bool = false
+	if ResourceLoader.exists(model_path):
+		var packed: PackedScene = load(model_path) as PackedScene
+		if packed != null:
+			var model: Node3D = packed.instantiate() as Node3D
+			if model != null:
+				_visual_root.add_child(model)
+				_setup_glb_materials(model, body_tint)
+				var raw_aabb: AABB = _compute_model_aabb(model)
+				var raw_h: float = maxf(raw_aabb.size.y, 0.1)
+				var s: float = zombie_height / raw_h
+				var width_mul: float = 1.24 if archetype == Archetype.BRUTE else (0.94 if archetype == Archetype.RUNNER else 1.0)
+				model.scale = Vector3(s * width_mul, s, s * width_mul)
+				# Kenney characters face +Z; rotate PI around Y so they face -Z (forward).
+				model.rotation.y = PI
+				model.position = Vector3(0.0, -raw_aabb.position.y * s, 0.0)
+
+				_torso = model.find_child("torso", true, false) as Node3D
+				_head = model.find_child("head", true, false) as Node3D
+				_arm_left = model.find_child("arm-left", true, false) as Node3D
+				_arm_right = model.find_child("arm-right", true, false) as Node3D
+				_leg_left = model.find_child("leg-left", true, false) as Node3D
+				_leg_right = model.find_child("leg-right", true, false) as Node3D
+
+				if _torso != null:
+					_torso_base_rot = _torso.rotation
+				if _arm_left != null:
+					_arm_base_rot_l = _arm_left.rotation
+				if _arm_right != null:
+					_arm_base_rot_r = _arm_right.rotation
+				if _leg_left != null:
+					_leg_base_rot_l = _leg_left.rotation
+				if _leg_right != null:
+					_leg_base_rot_r = _leg_right.rotation
+
+				if _head != null:
+					_attach_glowing_eyes(_head, eye_col, Vector3(0.0, 0.105, 0.095), 0.022, 0.036)
+				built_from_glb = true
+
+	if not built_from_glb:
+		_build_fallback_rig(body_tint, eye_col)
+
+
+func _build_fallback_rig(body_tint: Color, eye_col: Color) -> void:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = body_tint * Color(0.45, 0.56, 0.36)
+	mat.roughness = 0.85
+	_tinted_mats.append(mat)
+	_base_colors.append(mat.albedo_color)
+
+	var body_bm: BoxMesh = BoxMesh.new()
+	body_bm.size = Vector3(0.55, zombie_height * 0.42, 0.32)
+	var body_mi: MeshInstance3D = MeshInstance3D.new()
+	body_mi.mesh = body_bm
+	body_mi.material_override = mat
+	body_mi.position = Vector3(0.0, zombie_height * 0.58, 0.0)
+	_visual_root.add_child(body_mi)
+	_torso = body_mi
+
+	var head_bm: BoxMesh = BoxMesh.new()
+	head_bm.size = Vector3(0.38, 0.38, 0.38)
+	var head_mi: MeshInstance3D = MeshInstance3D.new()
+	head_mi.mesh = head_bm
+	head_mi.material_override = mat
+	head_mi.position = Vector3(0.0, zombie_height * 0.86, -0.05)
+	_visual_root.add_child(head_mi)
+	_head = head_mi
+	_attach_glowing_eyes(head_mi, eye_col, Vector3(0.0, 0.04, -0.20), 0.045, 0.09)
+
+
+func _attach_glowing_eyes(head_node: Node3D, col: Color, center_pos: Vector3, eye_radius: float, half_sep: float) -> void:
+	var emat: StandardMaterial3D = StandardMaterial3D.new()
+	emat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	emat.albedo_color = col
+
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = eye_radius
+	sm.height = eye_radius * 2.0
+	sm.radial_segments = 6
+	sm.rings = 4
+
+	for side: float in [-1.0, 1.0]:
+		var eye: MeshInstance3D = MeshInstance3D.new()
+		eye.mesh = sm
+		eye.material_override = emat
+		eye.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		eye.position = center_pos + Vector3(side * half_sep, 0.0, 0.0)
+		head_node.add_child(eye)
+
+
+func _build_hp_bar() -> void:
+	_hp_bar_root = Node3D.new()
+	_hp_bar_root.name = "HPBar"
+	_hp_bar_root.position = Vector3(0.0, zombie_height + 0.38, 0.0)
+	_hp_bar_root.visible = false
+	add_child(_hp_bar_root)
+
+	var bg_mesh: QuadMesh = QuadMesh.new()
+	bg_mesh.size = Vector2(0.92, 0.11)
+	var bg_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	bg_mat.albedo_color = Color(0.06, 0.08, 0.10, 0.82)
+	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var bg: MeshInstance3D = MeshInstance3D.new()
+	bg.mesh = bg_mesh
+	bg.material_override = bg_mat
+	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hp_bar_root.add_child(bg)
+
+	var fill_mesh: QuadMesh = QuadMesh.new()
+	fill_mesh.size = Vector2(0.86, 0.065)
+	var fill_mat: StandardMaterial3D = StandardMaterial3D.new()
+	fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fill_mat.albedo_color = Color(0.95, 0.28, 0.20, 0.96)
+	_hp_bar_fill = MeshInstance3D.new()
+	_hp_bar_fill.mesh = fill_mesh
+	_hp_bar_fill.material_override = fill_mat
+	_hp_bar_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hp_bar_fill.position = Vector3(0.0, 0.0, 0.01)
+	_hp_bar_root.add_child(_hp_bar_fill)
+
+
+func _physics_process(delta: float) -> void:
+	if _dead:
+		return
+
+	if _attack_cooldown > 0.0:
+		_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+	if _attack_anim > 0.0:
+		_attack_anim = maxf(_attack_anim - delta * 3.8, 0.0)
+	if _sidestep_timer > 0.0:
+		_sidestep_timer = maxf(_sidestep_timer - delta, 0.0)
+	if _hit_flash_timer > 0.0:
+		_hit_flash_timer = maxf(_hit_flash_timer - delta, 0.0)
+		if _hit_flash_timer <= 0.0:
+			_restore_colors()
+
+	var center: Vector3 = hollow_sphere.global_position if hollow_sphere != null else Vector3.ZERO
+	var offset: Vector3 = global_position - center
+	var target_up: Vector3 = -offset.normalized() if offset.length_squared() > 0.01 else Vector3.UP
+	up_direction = target_up
+	_align_basis_smooth(target_up, delta)
+
+	var vert_speed: float = velocity.dot(target_up)
+	var horiz_vel: Vector3 = velocity - target_up * vert_speed
+
+	var speed_mult: float = 1.0
+	var radial_dir: Vector3 = offset.normalized()
+	if hollow_sphere != null and hollow_sphere.is_underwater_at(radial_dir, 0.04):
+		speed_mult = 0.75
+		_water_ripple_timer -= delta
+		if _water_ripple_timer <= 0.0 and water_sphere != null:
+			_water_ripple_timer = 0.55
+			water_sphere.spawn_splash(center + radial_dir * hollow_sphere.get_water_radius(), target_up, 0.30)
+
+	var desired_dir: Vector3 = Vector3.ZERO
+	var dist_to_player: float = 999.0
+	if player != null and not player.is_dead:
+		var raw_to_player: Vector3 = player.global_position - global_position
+		dist_to_player = raw_to_player.length()
+		var tangent: Vector3 = raw_to_player - target_up * raw_to_player.dot(target_up)
+		if tangent.length_squared() < 0.01:
+			tangent = -global_transform.basis.z
+		desired_dir = tangent.normalized()
+
+		# Smooth whisker avoidance against trees, rocks, and cover crates.
+		desired_dir = _steer_around_obstacles(desired_dir, target_up)
+
+		# Periodic stuck check -> sidestep + hop.
+		_stuck_timer += delta
+		if _stuck_timer >= 0.85:
+			var moved: float = (global_position - _last_check_pos).length()
+			_last_check_pos = global_position
+			_stuck_timer = 0.0
+			if moved < 0.30 and dist_to_player > 2.6:
+				_sidestep_timer = 0.55
+				_sidestep_sign = -_sidestep_sign
+				if is_on_floor():
+					vert_speed = 8.6
+
+		if _sidestep_timer > 0.0:
+			var side_axis: Vector3 = desired_dir.cross(target_up).normalized()
+			desired_dir = (desired_dir + side_axis * (_sidestep_sign * 0.95)).normalized()
+
+		# Low-ledge hop check (shin hits obstacle, head is clear).
+		if is_on_floor() and _should_hop_ledge(desired_dir, target_up):
+			vert_speed = 8.8
+
+		# Rotate smoothly around target_up to face movement direction (-Z forward).
+		var cur_fwd: Vector3 = -global_transform.basis.z
+		cur_fwd = (cur_fwd - target_up * cur_fwd.dot(target_up)).normalized()
+		if cur_fwd.length_squared() > 0.001 and desired_dir.length_squared() > 0.001:
+			var turn_angle: float = cur_fwd.signed_angle_to(desired_dir, target_up)
+			rotate_object_local(Vector3.UP, clampf(turn_angle, -delta * 5.2, delta * 5.2))
+
+		# Melee attack when within reach.
+		if dist_to_player <= attack_range and _attack_cooldown <= 0.0:
+			_attack_cooldown = 1.15
+			_attack_anim = 1.0
+			attacked_player.emit()
+			player.take_damage(attack_damage, global_position)
+
+	horiz_vel = horiz_vel.lerp(desired_dir * (move_speed * speed_mult), clampf(delta * 6.5, 0.0, 1.0))
+
+	if is_on_floor() and vert_speed < 0.0:
+		vert_speed = -0.8
+	else:
+		vert_speed -= _gravity * delta
+	vert_speed = clampf(vert_speed, -30.0, 20.0)
+
+	velocity = horiz_vel + target_up * vert_speed
+	move_and_slide()
+
+	_animate_limbs(delta, horiz_vel.length() / maxf(move_speed, 0.1))
+
+
+func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
+	if _dead:
+		return
+
+	# Headshot check (upper 27% of body).
+	var local_hit_y: float = (hit_pos - global_position).dot(up_direction)
+	var is_headshot: bool = local_hit_y >= zombie_height * 0.73
+	var final_dmg: float = damage * (2.0 if is_headshot else 1.0)
+	_hp -= final_dmg
+
+	# Hit knockback + brief white/crimson flash.
+	velocity += (-hit_normal.normalized() * 4.5) + (up_direction * 1.4)
+	_apply_hit_flash()
+
+	if _hp_bar_root != null and _hp_bar_fill != null:
+		_hp_bar_root.visible = true
+		var ratio: float = clampf(_hp / maxf(max_hp, 1.0), 0.0, 1.0)
+		_hp_bar_fill.scale.x = maxf(ratio, 0.001)
+		_hp_bar_fill.position.x = -(1.0 - ratio) * 0.43
+
+	if is_headshot:
+		_spawn_burst(hit_pos, Color(1.0, 0.30, 0.18, 0.95), 5, 1.8)
+
+	if _hp <= 0.0:
+		_dead = true
+		var death_pos: Vector3 = global_position + up_direction * (zombie_height * 0.5)
+		_spawn_burst(death_pos, Color(0.32, 0.85, 0.24, 0.95) if archetype != Archetype.BRUTE else Color(0.95, 0.25, 0.18, 0.95), 9, 3.4)
+		died.emit(self, points, global_position, up_direction, archetype == Archetype.BRUTE)
+		queue_free()
+
+
+func _animate_limbs(delta: float, speed_ratio: float) -> void:
+	var rate: float = 5.5 if archetype == Archetype.SHAMBLER else (9.2 if archetype == Archetype.RUNNER else 4.2)
+	_walk_phase += delta * rate * clampf(speed_ratio, 0.25, 1.4)
+	var swing: float = sin(_walk_phase) * 0.52 * clampf(speed_ratio, 0.0, 1.2)
+	var swipe: float = sin(_attack_anim * PI) * 0.85
+
+	if _leg_left != null:
+		_leg_left.rotation.x = _leg_base_rot_l.x + swing
+	if _leg_right != null:
+		_leg_right.rotation.x = _leg_base_rot_r.x - swing
+	if _arm_left != null:
+		# Outstretched zombie reaching arms (+Z inside rotated GLB model faces -Z in world).
+		_arm_left.rotation.x = _arm_base_rot_l.x - 1.32 + sin(_walk_phase * 0.7) * 0.14 - swipe
+	if _arm_right != null:
+		_arm_right.rotation.x = _arm_base_rot_r.x - 1.32 - sin(_walk_phase * 0.7) * 0.14 - swipe * 1.15
+	if _torso != null:
+		_torso.rotation.z = _torso_base_rot.z + sin(_walk_phase) * 0.07 * clampf(speed_ratio, 0.2, 1.2)
+		_torso.rotation.x = _torso_base_rot.x + 0.12 + swipe * 0.18
+	if _head != null:
+		_head.rotation.z = sin(_walk_phase * 0.5) * 0.08
+
+
+func _steer_around_obstacles(desired_dir: Vector3, up_dir: Vector3) -> Vector3:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var chest: Vector3 = global_position + up_dir * 0.95
+	var center_ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(chest, chest + desired_dir * 1.8)
+	center_ray.collision_mask = 1 | 2
+	center_ray.exclude = [get_rid()]
+	if space.intersect_ray(center_ray).is_empty():
+		return desired_dir
+
+	var left_dir: Vector3 = desired_dir.rotated(up_dir, deg_to_rad(38.0)).normalized()
+	var right_dir: Vector3 = desired_dir.rotated(up_dir, deg_to_rad(-38.0)).normalized()
+	var lq: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(chest, chest + left_dir * 1.9)
+	lq.collision_mask = 1 | 2
+	lq.exclude = [get_rid()]
+	var rq: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(chest, chest + right_dir * 1.9)
+	rq.collision_mask = 1 | 2
+	rq.exclude = [get_rid()]
+
+	var l_hit: bool = not space.intersect_ray(lq).is_empty()
+	var r_hit: bool = not space.intersect_ray(rq).is_empty()
+	if not l_hit and r_hit:
+		return left_dir
+	if not r_hit and l_hit:
+		return right_dir
+	return left_dir if _sidestep_sign > 0.0 else right_dir
+
+
+func _should_hop_ledge(move_dir: Vector3, up_dir: Vector3) -> bool:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var shin_from: Vector3 = global_position + up_dir * 0.45
+	var shin_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(shin_from, shin_from + move_dir * 1.25)
+	shin_q.collision_mask = 1 | 2
+	shin_q.exclude = [get_rid()]
+	if space.intersect_ray(shin_q).is_empty():
+		return false
+
+	var head_from: Vector3 = global_position + up_dir * (zombie_height * 0.80)
+	var head_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(head_from, head_from + move_dir * 1.35)
+	head_q.collision_mask = 1 | 2
+	head_q.exclude = [get_rid()]
+	return space.intersect_ray(head_q).is_empty()
+
+
+func _setup_glb_materials(node: Node, tint: Color) -> void:
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var src_mat: Material = mi.get_active_material(s)
+				var mat: StandardMaterial3D
+				if src_mat is BaseMaterial3D:
+					mat = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
+				else:
+					mat = StandardMaterial3D.new()
+				mat.metallic = 0.0
+				mat.roughness = 0.85
+				mat.albedo_color = mat.albedo_color * tint
+				mi.set_surface_override_material(s, mat)
+				_tinted_mats.append(mat)
+				_base_colors.append(mat.albedo_color)
+	for child: Node in node.get_children():
+		_setup_glb_materials(child, tint)
+
+
+func _apply_hit_flash() -> void:
+	_hit_flash_timer = 0.09
+	for m: StandardMaterial3D in _tinted_mats:
+		m.albedo_color = Color(1.0, 0.45, 0.38)
+
+
+func _restore_colors() -> void:
+	for i: int in range(_tinted_mats.size()):
+		if i < _base_colors.size():
+			_tinted_mats[i].albedo_color = _base_colors[i]
+
+
+func _spawn_burst(origin: Vector3, color_val: Color, count: int, spread_dist: float) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = color_val
+
+	var mesh: BoxMesh = BoxMesh.new()
+	mesh.size = Vector3.ONE * 0.22
+
+	for _i: int in range(count):
+		var shard: MeshInstance3D = MeshInstance3D.new()
+		shard.mesh = mesh
+		shard.material_override = mat
+		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shard.global_position = origin
+		scene_root.add_child(shard)
+
+		var dir: Vector3 = Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0)).normalized()
+		var target_pos: Vector3 = origin + dir * _rng.randf_range(0.9, spread_dist)
+		var target_rot: Vector3 = Vector3(_rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0))
+
+		var tw: Tween = shard.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(shard, "global_position", target_pos, 0.42)
+		tw.tween_property(shard, "rotation", target_rot, 0.42)
+		tw.tween_property(shard, "scale", Vector3.ONE * 0.06, 0.42)
+		tw.set_parallel(false)
+		tw.tween_callback(shard.queue_free)
+
+
+func _align_basis_smooth(target_up: Vector3, delta: float) -> void:
+	var current_up: Vector3 = global_transform.basis.y.normalized()
+	var align_quat: Quaternion = Quaternion(current_up, target_up)
+	var target_basis: Basis = (Basis(align_quat) * global_transform.basis).orthonormalized()
+	var current_quat: Quaternion = global_transform.basis.get_rotation_quaternion()
+	var target_quat: Quaternion = target_basis.get_rotation_quaternion()
+	var t: float = clampf(_align_speed * delta, 0.0, 1.0)
+	global_transform.basis = Basis(current_quat.slerp(target_quat, t)).orthonormalized()
+
+
+func _compute_model_aabb(root: Node3D) -> AABB:
+	var list: Array[MeshInstance3D] = []
+	_collect_meshes(root, list)
+	var has_bounds: bool = false
+	var combined: AABB = AABB()
+	for mi: MeshInstance3D in list:
+		if mi.mesh == null:
+			continue
+		var rel: Transform3D = _rel_transform(root, mi)
+		var local_box: AABB = rel * mi.get_aabb()
+		if not has_bounds:
+			combined = local_box
+			has_bounds = true
+		else:
+			combined = combined.merge(local_box)
+	if not has_bounds:
+		return AABB(Vector3(-0.25, 0.0, -0.25), Vector3(0.5, 0.7, 0.5))
+	return combined
+
+
+func _collect_meshes(node: Node, out_list: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out_list.append(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_collect_meshes(child, out_list)
+
+
+func _rel_transform(ancestor: Node3D, descendant: Node3D) -> Transform3D:
+	var xf: Transform3D = Transform3D.IDENTITY
+	var cur: Node = descendant
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
