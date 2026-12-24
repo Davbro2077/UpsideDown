@@ -110,8 +110,8 @@ func _spawn_collect_burst() -> void:
 	burst.mesh = mesh
 	burst.material_override = mat
 	burst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	burst.global_position = global_position
 	scene_root.add_child(burst)
+	burst.global_position = global_position
 
 	var up_dir: Vector3 = global_transform.basis.y.normalized()
 	var tween: Tween = burst.create_tween()
