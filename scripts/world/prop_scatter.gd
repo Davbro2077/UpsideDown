@@ -118,6 +118,135 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	# Tier 0 — Small pebbles (0.22 .. 0.48 m wide, ~0.05–0.12 m tall).
 	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.22, 0.48), true, 0.05, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs)
 
+	# Step 8.4 — Shoreline rocks, reeds, flowers and floating water lily pads/petals.
+	_spawn_shoreline_decor(rocks_root, flora_root, hollow_sphere, spawn_point, rng)
+
+
+func _spawn_shoreline_decor(
+	rocks_root: Node3D,
+	flora_root: Node3D,
+	hollow_sphere: HollowSphere,
+	spawn_point: Vector3,
+	rng: RandomNumberGenerator
+) -> void:
+	var water_lvl: float = hollow_sphere.water_level_elevation
+	var water_r: float = hollow_sphere.get_water_radius()
+	var shore_dirs: Array[Vector3] = []
+	var shallow_dirs: Array[Vector3] = []
+
+	var golden_angle: float = PI * (3.0 - sqrt(5.0))
+	for i: int in range(6000):
+		var y: float = 1.0 - (float(i) / 5999.0) * 2.0
+		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
+		var theta: float = golden_angle * float(i)
+		var d: Vector3 = Vector3(cos(theta) * r, y, sin(theta) * r).normalized()
+		var elev: float = hollow_sphere.get_elevation_at(d)
+		if elev >= water_lvl - 0.22 and elev <= water_lvl + 0.60:
+			shore_dirs.append(d)
+		if elev <= water_lvl - 0.10 and elev >= water_lvl - 0.42:
+			shallow_dirs.append(d)
+
+	if shore_dirs.is_empty():
+		return
+
+	# Half-submerged shoreline boulders & stepping stones (foam wraps around them!).
+	var shore_rocks: Array[String] = _existing_paths(["Rock_Medium_1", "Rock_Medium_2", "Rock_Medium_3", "RockPath_Round_Small_1", "RockPath_Round_Wide"])
+	if not shore_rocks.is_empty():
+		var placed: int = 0
+		var attempts: int = 0
+		while placed < 40 and attempts < 240:
+			attempts += 1
+			var dir: Vector3 = shore_dirs[rng.randi_range(0, shore_dirs.size() - 1)]
+			var pos: Vector3 = hollow_sphere.get_surface_point_at(dir)
+			if pos.distance_to(spawn_point) < 6.0:
+				continue
+			var path: String = shore_rocks[rng.randi_range(0, shore_rocks.size() - 1)]
+			var packed: PackedScene = load(path) as PackedScene
+			if packed == null:
+				continue
+			var root: Node3D = Node3D.new()
+			var model: Node3D = packed.instantiate() as Node3D
+			if model == null:
+				continue
+			root.add_child(model)
+			_apply_cached_materials(model, true, 0.0, 0.0, true)
+			_attach_cached_hitbox(root, model, path, "convex")
+			var target_size: float = rng.randf_range(0.65, 1.35)
+			var is_flat: bool = path.contains("RockPath")
+			var s: float = _compute_scale_for_target(path, target_size, is_flat)
+			root.transform = Transform3D(_basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s)), pos - dir * (target_size * 0.10))
+			rocks_root.add_child(root)
+			placed += 1
+
+	# Tall shoreline reeds/sedges & shore flowers batched via MultiMesh.
+	var reeds: Array[String] = _existing_paths(["Grass_Wispy_Tall", "Plant_1_Big", "Plant_1", "Fern_1"])
+	var shore_flowers: Array[String] = _existing_paths(["Flower_3_Group", "Flower_4_Group"])
+	var shore_pebbles: Array[String] = _existing_paths(["Pebble_Round_1", "Pebble_Round_2", "Pebble_Round_3", "Pebble_Round_4", "Pebble_Round_5"])
+	var lily_pads: Array[String] = _existing_paths(["Plant_7_Big", "Plant_7", "Petal_1", "Petal_2", "Petal_3"])
+
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, reeds, 380, Vector2(0.85, 1.38), false, 0.05, 0.13, true, false, water_r, rng)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_flowers, 110, Vector2(0.38, 0.66), false, 0.04, 0.07, true, false, water_r, rng)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_pebbles, 120, Vector2(0.24, 0.52), true, 0.04, 0.0, false, false, water_r, rng)
+	if not shallow_dirs.is_empty():
+		_spawn_shore_multimesh(flora_root, hollow_sphere, shallow_dirs, lily_pads, 90, Vector2(0.45, 0.92), true, -0.02, 0.04, true, true, water_r, rng)
+
+
+func _spawn_shore_multimesh(
+	parent: Node3D,
+	hollow_sphere: HollowSphere,
+	dirs: Array[Vector3],
+	asset_paths: Array[String],
+	total_count: int,
+	size_range: Vector2,
+	measure_by_width: bool,
+	embed_ratio: float,
+	wind_strength: float,
+	is_foliage: bool,
+	float_on_water: bool,
+	water_r: float,
+	rng: RandomNumberGenerator
+) -> void:
+	if asset_paths.is_empty() or dirs.is_empty() or total_count <= 0:
+		return
+
+	var buckets: Array = []
+	buckets.resize(asset_paths.size())
+	for i: int in range(asset_paths.size()):
+		var arr: Array[Transform3D] = []
+		buckets[i] = arr
+
+	for _k: int in range(total_count):
+		var dir: Vector3 = dirs[rng.randi_range(0, dirs.size() - 1)]
+		var idx: int = rng.randi_range(0, asset_paths.size() - 1)
+		var path: String = asset_paths[idx]
+		var target_size: float = rng.randf_range(size_range.x, size_range.y)
+		var s: float = _compute_scale_for_target(path, target_size, measure_by_width)
+		var base_pos: Vector3 = (dir * (water_r - 0.03)) if float_on_water else (hollow_sphere.get_surface_point_at(dir) - dir * (target_size * embed_ratio))
+		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+		var bucket: Array[Transform3D] = buckets[idx] as Array[Transform3D]
+		bucket.append(Transform3D(basis, base_pos))
+
+	for i: int in range(asset_paths.size()):
+		var bucket: Array[Transform3D] = buckets[i] as Array[Transform3D]
+		if bucket.is_empty():
+			continue
+		var path: String = asset_paths[i]
+		var mesh: ArrayMesh = _extract_batched_mesh(path, wind_strength, 0.0, true, is_foliage)
+		if mesh == null:
+			continue
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = bucket.size()
+		for j: int in range(bucket.size()):
+			mm.set_instance_transform(j, bucket[j])
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.name = "MM_Shore_" + path.get_file().get_basename()
+		mmi.multimesh = mm
+		mmi.custom_aabb = _world_aabb
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mmi)
+
 
 func _make_group(group_name: String) -> Node3D:
 	var n: Node3D = Node3D.new()
@@ -199,6 +328,8 @@ func _spawn_trail_stones(
 	while placed < count and attempts < count * 6:
 		attempts += 1
 		var dir: Vector3 = trail_dirs[rng.randi_range(0, trail_dirs.size() - 1)]
+		if hollow_sphere.is_underwater_at(dir, 0.08):
+			continue
 		var surface_pos: Vector3 = hollow_sphere.get_surface_point_at(dir)
 		if surface_pos.distance_to(spawn_point) < 4.0:
 			continue
@@ -262,6 +393,8 @@ func _spawn_solid_group(
 
 		var elev: float = hollow_sphere.get_elevation_at(dir)
 		if elev < min_elevation or elev > max_elevation:
+			continue
+		if hollow_sphere.is_underwater_at(dir, 0.08):
 			continue
 
 		var surface_pos: Vector3 = hollow_sphere.get_surface_point_at(dir)
@@ -343,6 +476,8 @@ func _spawn_multimesh_group(
 			dir = _pick_direction(rng, cluster_anchors, cluster_chance, 0.12)
 
 		if avoid_trails and hollow_sphere.get_trail_mask_at(dir) > 0.42:
+			continue
+		if hollow_sphere.is_underwater_at(dir, 0.08):
 			continue
 
 		var idx: int = rng.randi_range(0, asset_paths.size() - 1)

@@ -46,8 +46,10 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		)
 		var dir: Vector3 = (base_dir + jitter).normalized()
 
-		# Keep ochre-sand trails clean with lush grassy borders along edges.
+		# Keep ochre-sand trails and lakebeds clean.
 		if hollow_sphere.get_trail_mask_at(dir) > 0.46:
+			continue
+		if hollow_sphere.is_underwater_at(dir, 0.04):
 			continue
 
 		var pos: Vector3 = hollow_sphere.get_surface_point_at(dir) - dir * 0.03

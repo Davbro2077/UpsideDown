@@ -8,6 +8,8 @@ extends Node3D
 @export var terrace_amplitude: float = 3.8
 @export var terrace_steps: float = 3.0
 @export var detail_amplitude: float = 0.45
+@export var water_level_elevation: float = -1.75
+@export var max_water_depth: float = 1.18
 @export var noise_seed: int = 42
 
 @onready var _mesh_instance: MeshInstance3D = $SphereMeshInstance
@@ -74,13 +76,33 @@ func get_elevation_at(unit_dir: Vector3) -> float:
 	var micro: float = _macro_noise.get_noise_3dv(pos3d * 3.7) * detail_amplitude
 	var elev: float = hills + terraces + micro
 
+	# Smoothly deepen natural basins into swimmable/wadeable lake beds.
+	if elev < -1.10:
+		var basin_t: float = smoothstep(-1.10, -3.50, elev)
+		elev = lerpf(elev, water_level_elevation - basin_t * 1.15, 0.76)
+
+	# Keep trails as dry sandy causeways between lakes.
 	var trail: float = get_trail_mask_at(dir)
-	elev = lerpf(elev, elev * 0.28 - 0.22, trail * 0.88)
+	var trail_target: float = maxf(elev * 0.28 - 0.22, water_level_elevation + 0.34)
+	elev = lerpf(elev, trail_target, trail * 0.90)
 
 	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(Vector3.DOWN))
 	elev = lerpf(elev, 0.0, spawn_flat)
 
-	return clampf(elev, -7.5, 9.5)
+	# Clamp max depth below crouch eye height (1.32 m) so camera never clips underwater.
+	return clampf(elev, water_level_elevation - max_water_depth, 9.5)
+
+
+func get_water_radius() -> float:
+	return sphere_radius - water_level_elevation
+
+
+func get_water_depth_at(unit_dir: Vector3) -> float:
+	return maxf(0.0, water_level_elevation - get_elevation_at(unit_dir))
+
+
+func is_underwater_at(unit_dir: Vector3, margin: float = 0.0) -> bool:
+	return get_elevation_at(unit_dir) < (water_level_elevation + margin)
 
 
 func get_surface_radius_at(unit_dir: Vector3) -> float:
@@ -169,8 +191,9 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		var dir: Vector3 = vertices[i]
 		var elev: float = get_elevation_at(dir)
 		var trail: float = get_trail_mask_at(dir)
+		var wetness: float = 1.0 - smoothstep(water_level_elevation - 0.15, water_level_elevation + 0.55, elev)
 		displaced[i] = dir * (sphere_radius - elev)
-		vert_colors[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), 0.0, 1.0)
+		vert_colors[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, 1.0)
 		smooth_normals[i] = Vector3.ZERO
 
 	# Orient winding inward (CW in Godot 4) and accumulate smooth vertex normals.

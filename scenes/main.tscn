@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="7_sfx"]
 [ext_resource type="Script" path="res://scripts/world/central_sun.gd" id="8_sun"]
 [ext_resource type="Script" path="res://scripts/world/shooter_prop_spawner.gd" id="9_shooter_props"]
+[ext_resource type="Script" path="res://scripts/world/water_sphere.gd" id="10_water"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -105,6 +106,11 @@ script = ExtResource("5_main")
 environment = SubResource("Environment_main")
 
 [node name="HollowSphere" parent="." unique_id=58526907 instance=ExtResource("1_hollow")]
+
+[node name="WaterSphere" type="Node3D" parent="."]
+script = ExtResource("10_water")
+hollow_sphere_path = NodePath("../HollowSphere")
+central_sun_path = NodePath("../CentralSun")
 
 [node name="CentralSun" type="Node3D" parent="." unique_id=1567030361]
 script = ExtResource("8_sun")

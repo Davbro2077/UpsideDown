@@ -13,7 +13,7 @@ uniform float bump_strength = 0.16;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
-varying vec2 v_terrain_data;
+varying vec3 v_terrain_data;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -49,7 +49,7 @@ float value_noise_3d(vec3 p) {
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	v_terrain_data = COLOR.rg;
+	v_terrain_data = COLOR.rgb;
 }
 
 void fragment() {
@@ -77,6 +77,15 @@ void fragment() {
 	col = mix(col, trail_edge_color, edge_mask * 0.78);
 	col = mix(col, trail_color * (0.92 + micro * 0.16), core_mask * 0.94);
 
+	// Damp golden shoreline sand and smooth mossy pebble lakebed.
+	float wet_mask = clamp(v_terrain_data.b, 0.0, 1.0);
+	vec3 shore_sand = vec3(0.66, 0.56, 0.36) * (0.90 + micro * 0.18);
+	vec3 lakebed_col = vec3(0.32, 0.44, 0.38) * (0.88 + detail * 0.22);
+	float deep_bed_mask = smoothstep(0.48, 0.92, wet_mask);
+	float shore_rim_mask = wet_mask * (1.0 - smoothstep(0.55, 0.95, wet_mask)) * 2.0;
+	col = mix(col, shore_sand, smoothstep(0.10, 0.58, wet_mask) * 0.88);
+	col = mix(col, lakebed_col, deep_bed_mask * 0.85);
+
 	// Subtle procedural micro-bump for sunlit texture depth.
 	float eps = 0.28;
 	vec3 bp = v_world_pos * 0.85;
@@ -86,9 +95,10 @@ void fragment() {
 	float hz = value_noise_3d(bp + vec3(0.0, 0.0, eps));
 	vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / eps;
 	vec3 view_grad = (VIEW_MATRIX * vec4(grad, 0.0)).xyz;
-	NORMAL = normalize(NORMAL - view_grad * (bump_strength * (1.0 - core_mask * 0.45)));
+	NORMAL = normalize(NORMAL - view_grad * (bump_strength * (1.0 - core_mask * 0.45) * (1.0 - deep_bed_mask * 0.5)));
 
 	ALBEDO = col;
-	ROUGHNESS = mix(0.93, 0.84, rock_mask);
-	SPECULAR = 0.06;
+	float base_rough = mix(0.93, 0.84, rock_mask);
+	ROUGHNESS = mix(base_rough, 0.36, clamp(shore_rim_mask, 0.0, 1.0));
+	SPECULAR = mix(0.06, 0.32, clamp(shore_rim_mask, 0.0, 1.0));
 }

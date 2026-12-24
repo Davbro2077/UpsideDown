@@ -3,11 +3,14 @@ extends Node3D
 
 signal fired
 signal hit_target
+signal water_hit
 
 @export var player_path: NodePath
 @export var camera_path: NodePath
 @export var viewmodel_path: NodePath
 @export var crosshair_hud_path: NodePath
+@export var hollow_sphere_path: NodePath
+@export var water_sphere_path: NodePath
 @export var fire_interval: float = 0.16
 @export var max_range: float = 180.0
 @export var damage: float = 25.0
@@ -21,6 +24,8 @@ var _player: PlayerController = null
 var _camera: Camera3D = null
 var _viewmodel: FPSViewmodel = null
 var _crosshair_hud: CrosshairHUD = null
+var _hollow_sphere: HollowSphere = null
+var _water_sphere: WaterSphere = null
 var _cooldown: float = 0.0
 var _bloom_deg: float = 0.0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -32,6 +37,16 @@ func _ready() -> void:
 	_camera = get_node_or_null(camera_path) as Camera3D
 	_viewmodel = get_node_or_null(viewmodel_path) as FPSViewmodel
 	_crosshair_hud = get_node_or_null(crosshair_hud_path) as CrosshairHUD
+	if not hollow_sphere_path.is_empty():
+		_hollow_sphere = get_node_or_null(hollow_sphere_path) as HollowSphere
+	if not water_sphere_path.is_empty():
+		_water_sphere = get_node_or_null(water_sphere_path) as WaterSphere
+	var scene_root: Node = get_tree().current_scene
+	if scene_root != null:
+		if _hollow_sphere == null:
+			_hollow_sphere = scene_root.get_node_or_null("HollowSphere") as HollowSphere
+		if _water_sphere == null:
+			_water_sphere = scene_root.get_node_or_null("WaterSphere") as WaterSphere
 
 
 func _physics_process(delta: float) -> void:
@@ -99,6 +114,23 @@ func _fire(spread_deg: float, ads_blend: float, overcharged: bool = false) -> vo
 	if has_hit:
 		hit_pos = result["position"] as Vector3
 		hit_normal = result["normal"] as Vector3
+
+	# Check bullet intersection against the concentric water sphere surface.
+	if _hollow_sphere != null and _water_sphere != null:
+		var rel_origin: Vector3 = origin - _hollow_sphere.global_position
+		var water_r: float = _hollow_sphere.get_water_radius()
+		var b: float = rel_origin.dot(forward)
+		var c: float = rel_origin.dot(rel_origin) - water_r * water_r
+		var disc: float = b * b - c
+		if disc >= 0.0:
+			var t_water: float = -b + sqrt(disc)
+			var solid_dist: float = origin.distance_to(hit_pos)
+			if t_water > 0.05 and t_water < solid_dist:
+				var w_hit: Vector3 = origin + forward * t_water
+				var w_dir: Vector3 = (w_hit - _hollow_sphere.global_position).normalized()
+				if _hollow_sphere.is_underwater_at(w_dir, 0.02):
+					_water_sphere.spawn_splash(w_hit, -w_dir, 0.55)
+					water_hit.emit()
 
 	var muzzle_pos: Vector3 = _viewmodel.get_muzzle_global_position() if _viewmodel != null else origin + forward * 0.5
 	_spawn_tracer(muzzle_pos, hit_pos, overcharged)

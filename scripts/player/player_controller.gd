@@ -6,6 +6,8 @@ signal jumped
 signal stepped
 signal aim_toggled(is_aiming: bool)
 signal overcharge_changed(remaining: float)
+signal water_stepped
+signal water_splashed(world_pos: Vector3, up_dir: Vector3, intensity: float)
 
 @export var hollow_sphere_path: NodePath
 @export var walk_speed: float = 9.5
@@ -38,6 +40,8 @@ var horizontal_speed_ratio: float = 0.0
 var vertical_velocity_local: float = 0.0
 var is_grounded: bool = false
 var is_crouching: bool = false
+var is_in_water: bool = false
+var water_submerged_depth: float = 0.0
 var is_aiming: bool = false
 var ads_blend: float = 0.0
 var custom_ads_fov: float = 54.0
@@ -46,6 +50,7 @@ var walk_cycle_phase: float = 0.0
 var last_mouse_delta: Vector2 = Vector2.ZERO
 
 var _sphere_center: Vector3 = Vector3.ZERO
+var _hollow_sphere: HollowSphere = null
 var _pitch: float = 0.0
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
@@ -63,6 +68,7 @@ func _ready() -> void:
 	_apply_height(standing_height, standing_eye_y)
 
 	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
+	_hollow_sphere = hollow_sphere
 	if hollow_sphere != null:
 		_sphere_center = hollow_sphere.global_position
 		var spawn_dir: Vector3 = Vector3.DOWN
@@ -171,6 +177,21 @@ func _physics_process(delta: float) -> void:
 		overcharge_timer = maxf(overcharge_timer - delta, 0.0)
 		speed *= 1.20
 		overcharge_changed.emit(overcharge_timer)
+
+	var was_in_water: bool = is_in_water
+	var radial_dir: Vector3 = offset.normalized()
+	if _hollow_sphere != null:
+		var water_r: float = _hollow_sphere.get_water_radius()
+		if _hollow_sphere.is_underwater_at(radial_dir, 0.05):
+			water_submerged_depth = maxf(0.0, offset.length() - water_r)
+			is_in_water = water_submerged_depth > 0.06
+		else:
+			water_submerged_depth = 0.0
+			is_in_water = false
+		if is_in_water:
+			speed *= lerpf(1.0, 0.74, clampf(water_submerged_depth / 0.85, 0.0, 1.0))
+			if not was_in_water:
+				water_splashed.emit(_sphere_center + radial_dir * water_r, target_up, 0.85)
 	var accel: float = ground_accel if is_on_floor() else air_accel
 	horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
 
@@ -197,6 +218,10 @@ func _physics_process(delta: float) -> void:
 	horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
 	if is_grounded and not was_grounded and prev_vertical_speed < -2.5:
 		landed.emit(absf(prev_vertical_speed))
+		if is_in_water and _hollow_sphere != null:
+			var l_dir: Vector3 = (global_position - _sphere_center).normalized()
+			var water_pos: Vector3 = _sphere_center + l_dir * _hollow_sphere.get_water_radius()
+			water_splashed.emit(water_pos, target_up, clampf(absf(prev_vertical_speed) * 0.22, 0.55, 1.6))
 
 	if is_grounded and horizontal_speed_ratio > 0.1:
 		walk_cycle_phase += delta * (6.5 + horizontal_speed_ratio * 5.0)
@@ -204,7 +229,13 @@ func _physics_process(delta: float) -> void:
 	if is_grounded and horizontal_speed_ratio > 0.25:
 		_step_timer -= delta
 		if _step_timer <= 0.0:
-			stepped.emit()
+			if is_in_water and _hollow_sphere != null:
+				water_stepped.emit()
+				var s_dir: Vector3 = (global_position - _sphere_center).normalized()
+				var s_pos: Vector3 = _sphere_center + s_dir * _hollow_sphere.get_water_radius()
+				water_splashed.emit(s_pos, target_up, 0.35)
+			else:
+				stepped.emit()
 			if is_crouching:
 				_step_timer = 0.56
 			elif sprinting:

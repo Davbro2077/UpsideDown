@@ -86,14 +86,18 @@ func _spawn_one_target() -> void:
 		return
 
 	var chosen_dir: Vector3 = Vector3.UP
+	var roll: float = _rng.randf()
+	var is_drone: bool = roll < 0.30
 	var prefer_landmark: bool = _rng.randf() < 0.55
-	for _attempt: int in range(28):
+	for _attempt: int in range(36):
 		var u: float = _rng.randf_range(-1.0, 1.0)
 		var phi: float = _rng.randf_range(0.0, TAU)
 		var rad: float = sqrt(maxf(0.0, 1.0 - u * u))
 		var dir: Vector3 = Vector3(cos(phi) * rad, u, sin(phi) * rad).normalized()
 		var candidate_pos: Vector3 = _hollow_sphere.get_surface_point_at(dir)
 		if candidate_pos.distance_to(_spawn_point) < spawn_clear_radius:
+			continue
+		if not is_drone and _hollow_sphere.is_underwater_at(dir, 0.10):
 			continue
 		if prefer_landmark:
 			var on_ridge: bool = _hollow_sphere.get_elevation_at(dir) > 0.4
@@ -103,7 +107,8 @@ func _spawn_one_target() -> void:
 		chosen_dir = dir
 		break
 
-	var surface_pos: Vector3 = _hollow_sphere.get_surface_point_at(chosen_dir)
+	var is_over_water: bool = _hollow_sphere.is_underwater_at(chosen_dir, 0.0)
+	var surface_pos: Vector3 = (chosen_dir * _hollow_sphere.get_water_radius()) if (is_drone and is_over_water) else _hollow_sphere.get_surface_point_at(chosen_dir)
 	var up: Vector3 = -chosen_dir
 	var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
 	var right: Vector3 = ref_axis.cross(up).normalized()
@@ -111,8 +116,7 @@ func _spawn_one_target() -> void:
 	var basis: Basis = Basis(right, up, forward).rotated(up, _rng.randf_range(0.0, TAU))
 
 	var target: SphereTarget = SphereTarget.new()
-	var roll: float = _rng.randf()
-	if roll < 0.30:
+	if is_drone:
 		target.is_moving = true
 		target.is_small = true
 		target.max_hp = 25.0

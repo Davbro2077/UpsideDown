@@ -2,6 +2,7 @@ extends Node3D
 
 @onready var _target_spawner: TargetSpawner = $TargetSpawner
 @onready var _shooter_props: ShooterPropSpawner = $ShooterPropSpawner
+@onready var _water_sphere: WaterSphere = $WaterSphere
 @onready var _sfx: SFXManager = $SFXManager
 @onready var _player: PlayerController = $Player
 @onready var _weapon_shooter: WeaponShooter = $Player/WeaponShooter
@@ -22,6 +23,13 @@ func _ready() -> void:
 		_player.stepped.connect(_sfx.play_step)
 		_player.landed.connect(func(_impact: float) -> void: _sfx.play_land())
 		_player.aim_toggled.connect(_sfx.play_aim)
+		_player.water_stepped.connect(_sfx.play_water_step)
+
+	if _player != null and _water_sphere != null:
+		_player.water_splashed.connect(_water_sphere.spawn_splash)
+
+	if _weapon_shooter != null and _sfx != null:
+		_weapon_shooter.water_hit.connect(_sfx.play_water_step)
 
 	if _player != null and _hud != null:
 		_player.overcharge_changed.connect(_hud.set_overcharge)

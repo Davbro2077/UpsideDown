@@ -17,6 +17,8 @@ var _sfx_aim: AudioStreamWAV = null
 var _sfx_crate_break: AudioStreamWAV = null
 var _sfx_explosion: AudioStreamWAV = null
 var _sfx_pickup: AudioStreamWAV = null
+var _sfx_water_step: AudioStreamWAV = null
+var _sfx_water_splash: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -36,6 +38,8 @@ func _ready() -> void:
 	_sfx_crate_break = _build_crate_break_wav()
 	_sfx_explosion = _build_explosion_wav()
 	_sfx_pickup = _build_pickup_wav()
+	_sfx_water_step = _build_water_wav(0.095, 0.34, 620.0)
+	_sfx_water_splash = _build_water_wav(0.19, 0.24, 380.0)
 
 
 func play_shoot() -> void:
@@ -77,6 +81,14 @@ func play_explosion() -> void:
 
 func play_pickup() -> void:
 	_play(_sfx_pickup, -6.5, _rng.randf_range(0.98, 1.06))
+
+
+func play_water_step() -> void:
+	_play(_sfx_water_step, -11.0, _rng.randf_range(0.88, 1.18))
+
+
+func play_water_splash() -> void:
+	_play(_sfx_water_splash, -6.5, _rng.randf_range(0.85, 1.12))
 
 
 func _play(stream: AudioStreamWAV, volume_db: float, pitch_scale: float) -> void:
@@ -266,4 +278,24 @@ func _build_pickup_wav() -> AudioStreamWAV:
 		phase += TAU * freq / float(MIX_RATE)
 		var env: float = sin(t * PI) * (1.0 - t * 0.2)
 		samples[i] = clampf(sin(phase) * 0.68 * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_water_wav(duration: float, smooth_k: float, bubble_freq: float) -> AudioStreamWAV:
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var prev: float = 0.0
+	var prev2: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = sin(t * PI) * pow(1.0 - t, 1.15)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, smooth_k)
+		prev2 = lerpf(prev2, prev, smooth_k * 0.65)
+		var band: float = (prev - prev2 * 0.65) * 1.9
+		var bubble: float = sin(TAU * (bubble_freq + t * 340.0) * secs) * 0.14 * sin(t * PI * 3.0)
+		samples[i] = clampf((band + bubble) * env, -1.0, 1.0)
 	return _make_wav(samples)
