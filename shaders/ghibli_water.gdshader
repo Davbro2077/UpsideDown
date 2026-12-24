@@ -79,11 +79,18 @@ void fragment() {
 	// Subtle procedural caustics sparkle in shallow water.
 	float caustic = smoothstep(0.66, 0.82, wave_mix) * (1.0 - depth_t * 0.65);
 
-	// Perturb normal slightly for sky reflection and anime sun glints.
-	float eps = 0.22;
-	float gx = vnoise(v_world_pos * 0.85 + t1 + vec3(eps, 0.0, 0.0)) - w_a;
-	float gy = vnoise(v_world_pos * 0.85 + t1 + vec3(0.0, eps, 0.0)) - w_a;
-	float gz = vnoise(v_world_pos * 0.85 + t1 + vec3(0.0, 0.0, eps)) - w_a;
+	// Perturb normal slightly for sky reflection and anime sun glints (distance LOD beyond 68 m).
+	float cam_dist = distance(v_world_pos, CAMERA_POSITION_WORLD);
+	float gx = 0.0;
+	float gy = 0.0;
+	float gz = 0.0;
+	if (cam_dist < 68.0) {
+		float nf = 1.0 - smoothstep(46.0, 68.0, cam_dist);
+		float eps = 0.22;
+		gx = (vnoise(v_world_pos * 0.85 + t1 + vec3(eps, 0.0, 0.0)) - w_a) * nf;
+		gy = (vnoise(v_world_pos * 0.85 + t1 + vec3(0.0, eps, 0.0)) - w_a) * nf;
+		gz = (vnoise(v_world_pos * 0.85 + t1 + vec3(0.0, 0.0, eps)) - w_a) * nf;
+	}
 	vec3 view_grad = (VIEW_MATRIX * vec4(vec3(gx, gy, gz) * 0.9, 0.0)).xyz;
 	vec3 surf_n = normalize(NORMAL - view_grad * 0.28);
 

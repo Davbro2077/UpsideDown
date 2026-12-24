@@ -17,6 +17,7 @@ var archetype: int = Archetype.SHAMBLER
 var hollow_sphere: HollowSphere = null
 var water_sphere: WaterSphere = null
 var player: PlayerController = null
+var resource_pool: Dictionary = {}
 
 var max_hp: float = 75.0
 var move_speed: float = 5.4
@@ -38,6 +39,11 @@ var _last_check_pos: Vector3 = Vector3.ZERO
 var _sidestep_timer: float = 0.0
 var _sidestep_sign: float = 1.0
 var _water_ripple_timer: float = 0.0
+var _sense_timer: float = 0.0
+var _cached_steer_dir: Vector3 = Vector3.ZERO
+var _cached_should_hop: bool = false
+var _cached_underwater: bool = false
+var _anim_skip: int = 0
 
 var _visual_root: Node3D = null
 var _torso: Node3D = null
@@ -52,8 +58,8 @@ var _leg_base_rot_l: Vector3 = Vector3.ZERO
 var _leg_base_rot_r: Vector3 = Vector3.ZERO
 var _torso_base_rot: Vector3 = Vector3.ZERO
 
-var _tinted_mats: Array[StandardMaterial3D] = []
-var _base_colors: Array[Color] = []
+var _body_meshes: Array[MeshInstance3D] = []
+var _flash_mat: StandardMaterial3D = null
 var _hp_bar_root: Node3D = null
 var _hp_bar_fill: MeshInstance3D = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -67,6 +73,7 @@ func _ready() -> void:
 	floor_stop_on_slope = true
 	_rng.randomize()
 	_walk_phase = _rng.randf_range(0.0, TAU)
+	_sense_timer = _rng.randf_range(0.0, 0.10)
 	_sidestep_sign = 1.0 if _rng.randf() < 0.5 else -1.0
 
 	_configure_archetype()
@@ -110,9 +117,15 @@ func _configure_archetype() -> void:
 
 func _build_collider() -> void:
 	var col: CollisionShape3D = CollisionShape3D.new()
-	var cap: CapsuleShape3D = CapsuleShape3D.new()
-	cap.radius = 0.54 if archetype == Archetype.BRUTE else 0.42
-	cap.height = zombie_height
+	var cap: CapsuleShape3D = null
+	if resource_pool.has("capsules"):
+		var caps: Dictionary = resource_pool["capsules"] as Dictionary
+		if caps.has(archetype):
+			cap = caps[archetype] as CapsuleShape3D
+	if cap == null:
+		cap = CapsuleShape3D.new()
+		cap.radius = 0.54 if archetype == Archetype.BRUTE else 0.42
+		cap.height = zombie_height
 	col.shape = cap
 	col.position = Vector3(0.0, zombie_height * 0.5, 0.0)
 	add_child(col)
@@ -136,44 +149,61 @@ func _build_visual() -> void:
 		eye_col = Color(1.0, 0.20, 0.14)
 		body_tint = Color(0.84, 0.56, 0.54)
 
+	if resource_pool.has("flash_mat"):
+		_flash_mat = resource_pool["flash_mat"] as StandardMaterial3D
+	else:
+		_flash_mat = StandardMaterial3D.new()
+		_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_flash_mat.albedo_color = Color(1.0, 0.45, 0.38)
+
 	var built_from_glb: bool = false
-	if ResourceLoader.exists(model_path):
-		var packed: PackedScene = load(model_path) as PackedScene
-		if packed != null:
-			var model: Node3D = packed.instantiate() as Node3D
-			if model != null:
-				_visual_root.add_child(model)
-				_setup_glb_materials(model, body_tint)
-				var raw_aabb: AABB = _compute_model_aabb(model)
-				var raw_h: float = maxf(raw_aabb.size.y, 0.1)
-				var s: float = zombie_height / raw_h
-				var width_mul: float = 1.24 if archetype == Archetype.BRUTE else (0.94 if archetype == Archetype.RUNNER else 1.0)
-				model.scale = Vector3(s * width_mul, s, s * width_mul)
-				# Kenney characters face +Z; rotate PI around Y so they face -Z (forward).
-				model.rotation.y = PI
-				model.position = Vector3(0.0, -raw_aabb.position.y * s, 0.0)
+	var packed: PackedScene = null
+	if resource_pool.has("packed"):
+		var pm: Dictionary = resource_pool["packed"] as Dictionary
+		if pm.has(model_path):
+			packed = pm[model_path] as PackedScene
+	if packed == null and ResourceLoader.exists(model_path):
+		packed = load(model_path) as PackedScene
 
-				_torso = model.find_child("torso", true, false) as Node3D
-				_head = model.find_child("head", true, false) as Node3D
-				_arm_left = model.find_child("arm-left", true, false) as Node3D
-				_arm_right = model.find_child("arm-right", true, false) as Node3D
-				_leg_left = model.find_child("leg-left", true, false) as Node3D
-				_leg_right = model.find_child("leg-right", true, false) as Node3D
+	if packed != null:
+		var model: Node3D = packed.instantiate() as Node3D
+		if model != null:
+			_visual_root.add_child(model)
+			_setup_glb_materials(model, body_tint)
+			var raw_aabb: AABB
+			if resource_pool.has("aabb") and (resource_pool["aabb"] as Dictionary).has(model_path):
+				raw_aabb = (resource_pool["aabb"] as Dictionary)[model_path] as AABB
+			else:
+				raw_aabb = _compute_model_aabb(model)
+			var raw_h: float = maxf(raw_aabb.size.y, 0.1)
+			var s: float = zombie_height / raw_h
+			var width_mul: float = 1.24 if archetype == Archetype.BRUTE else (0.94 if archetype == Archetype.RUNNER else 1.0)
+			model.scale = Vector3(s * width_mul, s, s * width_mul)
+			# Kenney characters face +Z; rotate PI around Y so they face -Z (forward).
+			model.rotation.y = PI
+			model.position = Vector3(0.0, -raw_aabb.position.y * s, 0.0)
 
-				if _torso != null:
-					_torso_base_rot = _torso.rotation
-				if _arm_left != null:
-					_arm_base_rot_l = _arm_left.rotation
-				if _arm_right != null:
-					_arm_base_rot_r = _arm_right.rotation
-				if _leg_left != null:
-					_leg_base_rot_l = _leg_left.rotation
-				if _leg_right != null:
-					_leg_base_rot_r = _leg_right.rotation
+			_torso = model.find_child("torso", true, false) as Node3D
+			_head = model.find_child("head", true, false) as Node3D
+			_arm_left = model.find_child("arm-left", true, false) as Node3D
+			_arm_right = model.find_child("arm-right", true, false) as Node3D
+			_leg_left = model.find_child("leg-left", true, false) as Node3D
+			_leg_right = model.find_child("leg-right", true, false) as Node3D
 
-				if _head != null:
-					_attach_glowing_eyes(_head, eye_col, Vector3(0.0, 0.105, 0.095), 0.022, 0.036)
-				built_from_glb = true
+			if _torso != null:
+				_torso_base_rot = _torso.rotation
+			if _arm_left != null:
+				_arm_base_rot_l = _arm_left.rotation
+			if _arm_right != null:
+				_arm_base_rot_r = _arm_right.rotation
+			if _leg_left != null:
+				_leg_base_rot_l = _leg_left.rotation
+			if _leg_right != null:
+				_leg_base_rot_r = _leg_right.rotation
+
+			if _head != null:
+				_attach_glowing_eyes(_head, eye_col, Vector3(0.0, 0.105, 0.095), 0.022, 0.036)
+			built_from_glb = true
 
 	if not built_from_glb:
 		_build_fallback_rig(body_tint, eye_col)
@@ -183,39 +213,49 @@ func _build_fallback_rig(body_tint: Color, eye_col: Color) -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = body_tint * Color(0.45, 0.56, 0.36)
 	mat.roughness = 0.85
-	_tinted_mats.append(mat)
-	_base_colors.append(mat.albedo_color)
 
 	var body_bm: BoxMesh = BoxMesh.new()
 	body_bm.size = Vector3(0.55, zombie_height * 0.42, 0.32)
 	var body_mi: MeshInstance3D = MeshInstance3D.new()
 	body_mi.mesh = body_bm
-	body_mi.material_override = mat
+	body_mi.set_surface_override_material(0, mat)
 	body_mi.position = Vector3(0.0, zombie_height * 0.58, 0.0)
 	_visual_root.add_child(body_mi)
+	_body_meshes.append(body_mi)
 	_torso = body_mi
 
 	var head_bm: BoxMesh = BoxMesh.new()
 	head_bm.size = Vector3(0.38, 0.38, 0.38)
 	var head_mi: MeshInstance3D = MeshInstance3D.new()
 	head_mi.mesh = head_bm
-	head_mi.material_override = mat
+	head_mi.set_surface_override_material(0, mat)
 	head_mi.position = Vector3(0.0, zombie_height * 0.86, -0.05)
 	_visual_root.add_child(head_mi)
+	_body_meshes.append(head_mi)
 	_head = head_mi
 	_attach_glowing_eyes(head_mi, eye_col, Vector3(0.0, 0.04, -0.20), 0.045, 0.09)
 
 
 func _attach_glowing_eyes(head_node: Node3D, col: Color, center_pos: Vector3, eye_radius: float, half_sep: float) -> void:
-	var emat: StandardMaterial3D = StandardMaterial3D.new()
-	emat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	emat.albedo_color = col
+	var emat: StandardMaterial3D = null
+	if resource_pool.has("eye_mats"):
+		var em_map: Dictionary = resource_pool["eye_mats"] as Dictionary
+		if em_map.has(archetype):
+			emat = em_map[archetype] as StandardMaterial3D
+	if emat == null:
+		emat = StandardMaterial3D.new()
+		emat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		emat.albedo_color = col
 
-	var sm: SphereMesh = SphereMesh.new()
-	sm.radius = eye_radius
-	sm.height = eye_radius * 2.0
-	sm.radial_segments = 6
-	sm.rings = 4
+	var sm: SphereMesh = null
+	if resource_pool.has("eye_mesh"):
+		sm = resource_pool["eye_mesh"] as SphereMesh
+	if sm == null:
+		sm = SphereMesh.new()
+		sm.radius = eye_radius
+		sm.height = eye_radius * 2.0
+		sm.radial_segments = 6
+		sm.rings = 4
 
 	for side: float in [-1.0, 1.0]:
 		var eye: MeshInstance3D = MeshInstance3D.new()
@@ -233,25 +273,33 @@ func _build_hp_bar() -> void:
 	_hp_bar_root.visible = false
 	add_child(_hp_bar_root)
 
-	var bg_mesh: QuadMesh = QuadMesh.new()
-	bg_mesh.size = Vector2(0.92, 0.11)
-	var bg_mat: StandardMaterial3D = StandardMaterial3D.new()
-	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	bg_mat.albedo_color = Color(0.06, 0.08, 0.10, 0.82)
-	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var bg_mesh: QuadMesh = resource_pool["hp_bg_mesh"] as QuadMesh if resource_pool.has("hp_bg_mesh") else null
+	var bg_mat: StandardMaterial3D = resource_pool["hp_bg_mat"] as StandardMaterial3D if resource_pool.has("hp_bg_mat") else null
+	if bg_mesh == null:
+		bg_mesh = QuadMesh.new()
+		bg_mesh.size = Vector2(0.92, 0.11)
+	if bg_mat == null:
+		bg_mat = StandardMaterial3D.new()
+		bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		bg_mat.albedo_color = Color(0.06, 0.08, 0.10, 0.82)
+		bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var bg: MeshInstance3D = MeshInstance3D.new()
 	bg.mesh = bg_mesh
 	bg.material_override = bg_mat
 	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_hp_bar_root.add_child(bg)
 
-	var fill_mesh: QuadMesh = QuadMesh.new()
-	fill_mesh.size = Vector2(0.86, 0.065)
-	var fill_mat: StandardMaterial3D = StandardMaterial3D.new()
-	fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	fill_mat.albedo_color = Color(0.95, 0.28, 0.20, 0.96)
+	var fill_mesh: QuadMesh = resource_pool["hp_fill_mesh"] as QuadMesh if resource_pool.has("hp_fill_mesh") else null
+	var fill_mat: StandardMaterial3D = resource_pool["hp_fill_mat"] as StandardMaterial3D if resource_pool.has("hp_fill_mat") else null
+	if fill_mesh == null:
+		fill_mesh = QuadMesh.new()
+		fill_mesh.size = Vector2(0.86, 0.065)
+	if fill_mat == null:
+		fill_mat = StandardMaterial3D.new()
+		fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		fill_mat.albedo_color = Color(0.95, 0.28, 0.20, 0.96)
 	_hp_bar_fill = MeshInstance3D.new()
 	_hp_bar_fill.mesh = fill_mesh
 	_hp_bar_fill.material_override = fill_mat
@@ -284,17 +332,22 @@ func _physics_process(delta: float) -> void:
 	var vert_speed: float = velocity.dot(target_up)
 	var horiz_vel: Vector3 = velocity - target_up * vert_speed
 
-	var speed_mult: float = 1.0
 	var radial_dir: Vector3 = offset.normalized()
-	if hollow_sphere != null and hollow_sphere.is_underwater_at(radial_dir, 0.04):
-		speed_mult = 0.75
+	var desired_dir: Vector3 = Vector3.ZERO
+	var dist_to_player: float = 999.0
+	_sense_timer -= delta
+	var run_sense: bool = _sense_timer <= 0.0
+	if run_sense:
+		_sense_timer = 0.10
+		_cached_underwater = hollow_sphere != null and hollow_sphere.is_underwater_at(radial_dir, 0.04)
+
+	var speed_mult: float = 0.75 if _cached_underwater else 1.0
+	if _cached_underwater and hollow_sphere != null:
 		_water_ripple_timer -= delta
 		if _water_ripple_timer <= 0.0 and water_sphere != null:
 			_water_ripple_timer = 0.55
 			water_sphere.spawn_splash(center + radial_dir * hollow_sphere.get_water_radius(), target_up, 0.30)
 
-	var desired_dir: Vector3 = Vector3.ZERO
-	var dist_to_player: float = 999.0
 	if player != null and not player.is_dead:
 		var raw_to_player: Vector3 = player.global_position - global_position
 		dist_to_player = raw_to_player.length()
@@ -303,8 +356,11 @@ func _physics_process(delta: float) -> void:
 			tangent = -global_transform.basis.z
 		desired_dir = tangent.normalized()
 
-		# Smooth whisker avoidance against trees, rocks, and cover crates.
-		desired_dir = _steer_around_obstacles(desired_dir, target_up)
+		# Time-sliced whisker obstacle avoidance & ledge check (10 Hz per zombie).
+		if run_sense:
+			_cached_steer_dir = _steer_around_obstacles(desired_dir, target_up)
+			_cached_should_hop = _should_hop_ledge(_cached_steer_dir, target_up)
+		desired_dir = _cached_steer_dir if _cached_steer_dir.length_squared() > 0.01 else desired_dir
 
 		# Periodic stuck check -> sidestep + hop.
 		_stuck_timer += delta
@@ -322,9 +378,9 @@ func _physics_process(delta: float) -> void:
 			var side_axis: Vector3 = desired_dir.cross(target_up).normalized()
 			desired_dir = (desired_dir + side_axis * (_sidestep_sign * 0.95)).normalized()
 
-		# Low-ledge hop check (shin hits obstacle, head is clear).
-		if is_on_floor() and _should_hop_ledge(desired_dir, target_up):
+		if is_on_floor() and _cached_should_hop:
 			vert_speed = 8.8
+			_cached_should_hop = false
 
 		# Rotate smoothly around target_up to face movement direction (-Z forward).
 		var cur_fwd: Vector3 = -global_transform.basis.z
@@ -351,7 +407,13 @@ func _physics_process(delta: float) -> void:
 	velocity = horiz_vel + target_up * vert_speed
 	move_and_slide()
 
-	_animate_limbs(delta, horiz_vel.length() / maxf(move_speed, 0.1))
+	if dist_to_player > 55.0:
+		_anim_skip = (_anim_skip + 1) % 3
+		if _anim_skip != 0:
+			return
+		_animate_limbs(delta * 3.0, horiz_vel.length() / maxf(move_speed, 0.1))
+	else:
+		_animate_limbs(delta, horiz_vel.length() / maxf(move_speed, 0.1))
 
 
 func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
@@ -453,34 +515,43 @@ func _should_hop_ledge(move_dir: Vector3, up_dir: Vector3) -> bool:
 func _setup_glb_materials(node: Node, tint: Color) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
+		_body_meshes.append(mi)
 		if mi.mesh != null:
+			var mat_cache: Dictionary = resource_pool["mat_cache"] as Dictionary if resource_pool.has("mat_cache") else {}
 			for s: int in range(mi.mesh.get_surface_count()):
 				var src_mat: Material = mi.get_active_material(s)
-				var mat: StandardMaterial3D
-				if src_mat is BaseMaterial3D:
-					mat = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
+				var key: String = "%d|%s" % [archetype, src_mat.resource_name if src_mat != null else "default"]
+				var shared_mat: StandardMaterial3D
+				if mat_cache.has(key):
+					shared_mat = mat_cache[key] as StandardMaterial3D
 				else:
-					mat = StandardMaterial3D.new()
-				mat.metallic = 0.0
-				mat.roughness = 0.85
-				mat.albedo_color = mat.albedo_color * tint
-				mi.set_surface_override_material(s, mat)
-				_tinted_mats.append(mat)
-				_base_colors.append(mat.albedo_color)
+					if src_mat is BaseMaterial3D:
+						shared_mat = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
+					else:
+						shared_mat = StandardMaterial3D.new()
+					shared_mat.metallic = 0.0
+					shared_mat.roughness = 0.85
+					shared_mat.albedo_color = shared_mat.albedo_color * tint
+					if resource_pool.has("mat_cache"):
+						mat_cache[key] = shared_mat
+				mi.set_surface_override_material(s, shared_mat)
 	for child: Node in node.get_children():
 		_setup_glb_materials(child, tint)
 
 
 func _apply_hit_flash() -> void:
 	_hit_flash_timer = 0.09
-	for m: StandardMaterial3D in _tinted_mats:
-		m.albedo_color = Color(1.0, 0.45, 0.38)
+	if _flash_mat == null:
+		return
+	for mi: MeshInstance3D in _body_meshes:
+		if is_instance_valid(mi):
+			mi.material_override = _flash_mat
 
 
 func _restore_colors() -> void:
-	for i: int in range(_tinted_mats.size()):
-		if i < _base_colors.size():
-			_tinted_mats[i].albedo_color = _base_colors[i]
+	for mi: MeshInstance3D in _body_meshes:
+		if is_instance_valid(mi):
+			mi.material_override = null
 
 
 func _spawn_burst(origin: Vector3, color_val: Color, count: int, spread_dist: float) -> void:
@@ -493,8 +564,10 @@ func _spawn_burst(origin: Vector3, color_val: Color, count: int, spread_dist: fl
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = color_val
 
-	var mesh: BoxMesh = BoxMesh.new()
-	mesh.size = Vector3.ONE * 0.22
+	var mesh: BoxMesh = resource_pool["shard_mesh"] as BoxMesh if resource_pool.has("shard_mesh") else null
+	if mesh == null:
+		mesh = BoxMesh.new()
+		mesh.size = Vector3.ONE * 0.22
 
 	for _i: int in range(count):
 		var shard: MeshInstance3D = MeshInstance3D.new()

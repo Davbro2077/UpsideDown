@@ -20,6 +20,7 @@ var _active_zombies: Array[ZombieNPC] = []
 var _pickups_root: Node3D = null
 var _spawn_timer: float = 1.2
 var _killed_total: int = 0
+var _resource_pool: Dictionary = {}
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -34,11 +35,123 @@ func _ready() -> void:
 	if gs != null:
 		max_active_zombies = clampi(int(gs.get("max_active_zombies")), 1, 32)
 
+	_build_resource_pool()
+
 	_pickups_root = Node3D.new()
 	_pickups_root.name = "ZombiePickups"
 	add_child(_pickups_root)
 
 	reset_zombies()
+
+
+func _build_resource_pool() -> void:
+	var packed_map: Dictionary = {}
+	var aabb_map: Dictionary = {}
+	for path: String in [ZombieNPC.ZOMBIE_MODEL_PATH, ZombieNPC.SKELETON_MODEL_PATH]:
+		if not ResourceLoader.exists(path):
+			continue
+		var packed: PackedScene = load(path) as PackedScene
+		if packed == null:
+			continue
+		packed_map[path] = packed
+		var temp: Node3D = packed.instantiate() as Node3D
+		if temp != null:
+			aabb_map[path] = _measure_aabb(temp)
+			temp.free()
+
+	var capsules: Dictionary = {}
+	for arch_val: int in [ZombieNPC.Archetype.SHAMBLER, ZombieNPC.Archetype.RUNNER, ZombieNPC.Archetype.BRUTE]:
+		var cap: CapsuleShape3D = CapsuleShape3D.new()
+		cap.radius = 0.54 if arch_val == ZombieNPC.Archetype.BRUTE else 0.42
+		cap.height = 2.60 if arch_val == ZombieNPC.Archetype.BRUTE else (1.98 if arch_val == ZombieNPC.Archetype.RUNNER else 2.15)
+		capsules[arch_val] = cap
+
+	var flash_mat: StandardMaterial3D = StandardMaterial3D.new()
+	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flash_mat.albedo_color = Color(1.0, 0.45, 0.38)
+
+	var eye_mesh: SphereMesh = SphereMesh.new()
+	eye_mesh.radius = 0.022
+	eye_mesh.height = 0.044
+	eye_mesh.radial_segments = 6
+	eye_mesh.rings = 4
+
+	var eye_mats: Dictionary = {}
+	var eye_colors: Dictionary = {
+		ZombieNPC.Archetype.SHAMBLER: Color(0.32, 1.0, 0.28),
+		ZombieNPC.Archetype.RUNNER: Color(1.0, 0.68, 0.16),
+		ZombieNPC.Archetype.BRUTE: Color(1.0, 0.20, 0.14),
+	}
+	for k: int in eye_colors.keys():
+		var em: StandardMaterial3D = StandardMaterial3D.new()
+		em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		em.albedo_color = eye_colors[k] as Color
+		eye_mats[k] = em
+
+	var hp_bg_mesh: QuadMesh = QuadMesh.new()
+	hp_bg_mesh.size = Vector2(0.92, 0.11)
+	var hp_bg_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hp_bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hp_bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hp_bg_mat.albedo_color = Color(0.06, 0.08, 0.10, 0.82)
+	hp_bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var hp_fill_mesh: QuadMesh = QuadMesh.new()
+	hp_fill_mesh.size = Vector2(0.86, 0.065)
+	var hp_fill_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hp_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hp_fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hp_fill_mat.albedo_color = Color(0.95, 0.28, 0.20, 0.96)
+
+	var shard_mesh: BoxMesh = BoxMesh.new()
+	shard_mesh.size = Vector3.ONE * 0.22
+
+	_resource_pool = {
+		"packed": packed_map,
+		"aabb": aabb_map,
+		"capsules": capsules,
+		"mat_cache": {},
+		"flash_mat": flash_mat,
+		"eye_mesh": eye_mesh,
+		"eye_mats": eye_mats,
+		"hp_bg_mesh": hp_bg_mesh,
+		"hp_bg_mat": hp_bg_mat,
+		"hp_fill_mesh": hp_fill_mesh,
+		"hp_fill_mat": hp_fill_mat,
+		"shard_mesh": shard_mesh,
+	}
+
+
+func _measure_aabb(root: Node3D) -> AABB:
+	var list: Array[MeshInstance3D] = []
+	_collect_mi(root, list)
+	var has_bounds: bool = false
+	var combined: AABB = AABB()
+	for mi: MeshInstance3D in list:
+		if mi.mesh == null:
+			continue
+		var xf: Transform3D = Transform3D.IDENTITY
+		var cur: Node = mi
+		while cur != null and cur != root:
+			if cur is Node3D:
+				xf = (cur as Node3D).transform * xf
+			cur = cur.get_parent()
+		var local_box: AABB = xf * mi.get_aabb()
+		if not has_bounds:
+			combined = local_box
+			has_bounds = true
+		else:
+			combined = combined.merge(local_box)
+	if not has_bounds:
+		return AABB(Vector3(-0.25, 0.0, -0.25), Vector3(0.5, 0.7, 0.5))
+	return combined
+
+
+func _collect_mi(node: Node, out_list: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out_list.append(node as MeshInstance3D)
+	for c: Node in node.get_children():
+		_collect_mi(c, out_list)
 
 
 func _process(delta: float) -> void:
@@ -135,6 +248,7 @@ func _spawn_one_zombie() -> void:
 	z.hollow_sphere = _hollow_sphere
 	z.water_sphere = _water_sphere
 	z.player = _player
+	z.resource_pool = _resource_pool
 	z.transform = Transform3D(basis, spawn_pos)
 	z.died.connect(_on_zombie_died)
 	z.attacked_player.connect(_on_zombie_attack)

@@ -60,7 +60,6 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 
 	var trees_root: Node3D = _make_group("Trees")
 	var rocks_root: Node3D = _make_group("Rocks")
-	var bushes_root: Node3D = _make_group("Bushes")
 	var flora_root: Node3D = _make_group("FloraMultiMesh")
 
 	var common_trees: Array[String] = _existing_paths(["CommonTree_1", "CommonTree_2", "CommonTree_3", "CommonTree_4", "CommonTree_5"])
@@ -84,9 +83,9 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, cover when crouching).
 	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.14, "convex", true, 0.0, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# Tier 0 — Stepping-stone path plates (1.40 .. 2.30 m wide, ~0.08–0.12 m tall).
+	# Tier 0 — Stepping-stone path plates batched via MultiMesh (1.40 .. 2.30 m wide, ~0.08–0.12 m tall).
 	if not trail_dirs.is_empty():
-		_spawn_trail_stones(rocks_root, hollow_sphere, rockpath_count, rockpaths, trail_dirs, spawn_point, rng)
+		_spawn_trail_stones_multimesh(flora_root, hollow_sphere, rockpath_count, rockpaths, trail_dirs, spawn_point, rng)
 
 	# Tier 6 — Giant fiery-orange autumn landmark trees on hilltops (13.50 .. 18.00 m tall).
 	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(13.50, 18.00), false, 0.035, "bark_trimesh", true, 0.14, 0.92, true, [], 0.0, true, true, 1.0, 99.0)
@@ -94,29 +93,29 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	# Tier 5 — Forest canopy deciduous trees (8.50 .. 12.50 m tall, ~20% golden autumn on ridges).
 	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(8.50, 12.50), false, 0.035, "bark_trimesh", true, 0.15, -1.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# Tier 5 — Tall pines (10.00 .. 15.00 m tall).
-	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.035, "bark_trimesh", true, 0.11, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
+	# Tier 5 — Tall pines (10.00 .. 15.00 m tall, primitive cylinder trunk collider).
+	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.035, "trunk_cylinder", true, 0.11, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
 
 	# Tier 5 — Dead contrast trees (8.50 .. 12.00 m tall).
 	_spawn_solid_group(trees_root, hollow_sphere, dead_tree_count, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.035, "bark_trimesh", true, 0.0, 0.0, true, [], 0.0, true, true, -99.0, 99.0)
 
-	# Tier 3 — Fluffy bushes (0.95 .. 1.40 m tall, waist-to-chest height).
-	_spawn_solid_group(bushes_root, hollow_sphere, bush_count, bushes, spawn_point, rng, Vector2(0.95, 1.40), false, 0.08, "none", true, 0.09, 0.0, false, anchor_dirs, 0.72, true, false, -99.0, 99.0)
+	# Tier 3 — Fluffy bushes batched via MultiMesh (0.95 .. 1.40 m tall, waist-to-chest height).
+	_spawn_multimesh_group(flora_root, hollow_sphere, bush_count, bushes, rng, Vector2(0.95, 1.40), false, 0.08, 0.09, 0.0, true, anchor_dirs, 0.72, true, true, [], false)
 
-	# Tier 2 — Knee/thigh-high 3D grass tufts and ferns (always well below player eyes).
-	_spawn_multimesh_group(flora_root, hollow_sphere, grass_3d_count, grasses_3d, rng, Vector2(0.36, 0.68), false, 0.05, 0.11, 0.0, false, anchor_dirs, 0.55, true, true, trail_dirs)
-	_spawn_multimesh_group(flora_root, hollow_sphere, fern_count, ferns, rng, Vector2(0.55, 0.90), false, 0.05, 0.09, 0.0, true, anchor_dirs, 0.75, false, true, [])
+	# Tier 2 — Knee/thigh-high 3D grass tufts and ferns (always well below player eyes, distance faded).
+	_spawn_multimesh_group(flora_root, hollow_sphere, grass_3d_count, grasses_3d, rng, Vector2(0.36, 0.68), false, 0.05, 0.11, 0.0, false, anchor_dirs, 0.55, true, true, trail_dirs, true)
+	_spawn_multimesh_group(flora_root, hollow_sphere, fern_count, ferns, rng, Vector2(0.55, 0.90), false, 0.05, 0.09, 0.0, true, anchor_dirs, 0.75, false, true, [], true)
 
 	# Tier 0 — Ground-hugging leaf rosettes (0.60 .. 1.05 m wide, ~0.12–0.20 m tall).
-	_spawn_multimesh_group(flora_root, hollow_sphere, rosette_count, rosettes, rng, Vector2(0.60, 1.05), true, 0.04, 0.05, 0.0, true, anchor_dirs, 0.65, false, true, [])
+	_spawn_multimesh_group(flora_root, hollow_sphere, rosette_count, rosettes, rng, Vector2(0.60, 1.05), true, 0.04, 0.05, 0.0, true, anchor_dirs, 0.65, false, true, [], true)
 
 	# Tier 1 — Low flora (always below knee < 0.62 m).
-	_spawn_multimesh_group(flora_root, hollow_sphere, flower_count, flowers, rng, Vector2(0.35, 0.60), false, 0.04, 0.06, 0.0, true, anchor_dirs, 0.50, false, true, [])
-	_spawn_multimesh_group(flora_root, hollow_sphere, clover_count, clovers, rng, Vector2(0.18, 0.32), false, 0.04, 0.05, 0.0, true, anchor_dirs, 0.55, false, true, [])
-	_spawn_multimesh_group(flora_root, hollow_sphere, mushroom_count, mushrooms, rng, Vector2(0.20, 0.42), false, 0.05, 0.0, 0.0, true, anchor_dirs, 0.88, false, false, [])
+	_spawn_multimesh_group(flora_root, hollow_sphere, flower_count, flowers, rng, Vector2(0.35, 0.60), false, 0.04, 0.06, 0.0, true, anchor_dirs, 0.50, false, true, [], true)
+	_spawn_multimesh_group(flora_root, hollow_sphere, clover_count, clovers, rng, Vector2(0.18, 0.32), false, 0.04, 0.05, 0.0, true, anchor_dirs, 0.55, false, true, [], true)
+	_spawn_multimesh_group(flora_root, hollow_sphere, mushroom_count, mushrooms, rng, Vector2(0.20, 0.42), false, 0.05, 0.0, 0.0, true, anchor_dirs, 0.88, false, false, [], true)
 
 	# Tier 0 — Small pebbles (0.22 .. 0.48 m wide, ~0.05–0.12 m tall).
-	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.22, 0.48), true, 0.05, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs)
+	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.22, 0.48), true, 0.05, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs, true)
 
 	# Step 8.4 — Shoreline rocks, reeds, flowers and floating water lily pads/petals.
 	_spawn_shoreline_decor(rocks_root, flora_root, hollow_sphere, spawn_point, rng)
@@ -184,11 +183,11 @@ func _spawn_shoreline_decor(
 	var shore_pebbles: Array[String] = _existing_paths(["Pebble_Round_1", "Pebble_Round_2", "Pebble_Round_3", "Pebble_Round_4", "Pebble_Round_5"])
 	var lily_pads: Array[String] = _existing_paths(["Plant_7_Big", "Plant_7", "Petal_1", "Petal_2", "Petal_3"])
 
-	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, reeds, 380, Vector2(0.85, 1.38), false, 0.05, 0.13, true, false, water_r, rng)
-	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_flowers, 110, Vector2(0.38, 0.66), false, 0.04, 0.07, true, false, water_r, rng)
-	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_pebbles, 120, Vector2(0.24, 0.52), true, 0.04, 0.0, false, false, water_r, rng)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, reeds, 380, Vector2(0.85, 1.38), false, 0.05, 0.13, true, false, water_r, rng, false)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_flowers, 110, Vector2(0.38, 0.66), false, 0.04, 0.07, true, false, water_r, rng, true)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_pebbles, 120, Vector2(0.24, 0.52), true, 0.04, 0.0, false, false, water_r, rng, true)
 	if not shallow_dirs.is_empty():
-		_spawn_shore_multimesh(flora_root, hollow_sphere, shallow_dirs, lily_pads, 90, Vector2(0.45, 0.92), true, -0.02, 0.04, true, true, water_r, rng)
+		_spawn_shore_multimesh(flora_root, hollow_sphere, shallow_dirs, lily_pads, 90, Vector2(0.45, 0.92), true, -0.02, 0.04, true, true, water_r, rng, true)
 
 
 func _spawn_shore_multimesh(
@@ -204,7 +203,8 @@ func _spawn_shore_multimesh(
 	is_foliage: bool,
 	float_on_water: bool,
 	water_r: float,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	enable_dist_fade: bool = true
 ) -> void:
 	if asset_paths.is_empty() or dirs.is_empty() or total_count <= 0:
 		return
@@ -231,7 +231,7 @@ func _spawn_shore_multimesh(
 		if bucket.is_empty():
 			continue
 		var path: String = asset_paths[i]
-		var mesh: ArrayMesh = _extract_batched_mesh(path, wind_strength, 0.0, true, is_foliage)
+		var mesh: ArrayMesh = _extract_batched_mesh(path, wind_strength, 0.0, true, is_foliage, enable_dist_fade)
 		if mesh == null:
 			continue
 		var mm: MultiMesh = MultiMesh.new()
@@ -311,7 +311,7 @@ func _compute_scale_for_target(asset_path: String, target_size: float, measure_b
 	return target_size / ref_size
 
 
-func _spawn_trail_stones(
+func _spawn_trail_stones_multimesh(
 	parent: Node3D,
 	hollow_sphere: HollowSphere,
 	count: int,
@@ -322,6 +322,12 @@ func _spawn_trail_stones(
 ) -> void:
 	if asset_paths.is_empty():
 		return
+
+	var buckets: Array = []
+	buckets.resize(asset_paths.size())
+	for i: int in range(asset_paths.size()):
+		var arr: Array[Transform3D] = []
+		buckets[i] = arr
 
 	var placed: int = 0
 	var attempts: int = 0
@@ -334,26 +340,36 @@ func _spawn_trail_stones(
 		if surface_pos.distance_to(spawn_point) < 4.0:
 			continue
 
-		var chosen_path: String = asset_paths[rng.randi_range(0, asset_paths.size() - 1)]
-		var packed: PackedScene = load(chosen_path) as PackedScene
-		if packed == null:
-			continue
-
-		var root: Node3D = Node3D.new()
-		var model: Node3D = packed.instantiate() as Node3D
-		if model == null:
-			continue
-		root.add_child(model)
-		_apply_cached_materials(model, false, 0.0, 0.0, true)
-		_attach_cached_hitbox(root, model, chosen_path, "convex")
-
+		var idx: int = rng.randi_range(0, asset_paths.size() - 1)
+		var chosen_path: String = asset_paths[idx]
 		var target_size: float = rng.randf_range(1.40, 2.30)
 		var s: float = _compute_scale_for_target(chosen_path, target_size, true)
 		var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
 		var embed: float = target_size * 0.02
-		root.transform = Transform3D(basis, surface_pos - dir * embed)
-		parent.add_child(root)
+		var bucket: Array[Transform3D] = buckets[idx] as Array[Transform3D]
+		bucket.append(Transform3D(basis, surface_pos - dir * embed))
 		placed += 1
+
+	for i: int in range(asset_paths.size()):
+		var bucket: Array[Transform3D] = buckets[i] as Array[Transform3D]
+		if bucket.is_empty():
+			continue
+		var path: String = asset_paths[i]
+		var mesh: ArrayMesh = _extract_batched_mesh(path, 0.0, 0.0, false, false, false)
+		if mesh == null:
+			continue
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = bucket.size()
+		for j: int in range(bucket.size()):
+			mm.set_instance_transform(j, bucket[j])
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.name = "MM_Trail_" + path.get_file().get_basename()
+		mmi.multimesh = mm
+		mmi.custom_aabb = _world_aabb
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mmi)
 
 
 func _spawn_solid_group(
@@ -449,7 +465,8 @@ func _spawn_multimesh_group(
 	cluster_chance: float,
 	avoid_trails: bool,
 	is_foliage_group: bool,
-	extra_trail_anchors: Array[Vector3]
+	extra_trail_anchors: Array[Vector3],
+	enable_dist_fade: bool = true
 ) -> void:
 	if asset_paths.is_empty() or total_count <= 0:
 		return
@@ -499,7 +516,7 @@ func _spawn_multimesh_group(
 			continue
 
 		var path: String = asset_paths[i]
-		var prepared_mesh: ArrayMesh = _extract_batched_mesh(path, wind_strength, autumn_mix, use_scissor, is_foliage_group)
+		var prepared_mesh: ArrayMesh = _extract_batched_mesh(path, wind_strength, autumn_mix, use_scissor, is_foliage_group, enable_dist_fade)
 		if prepared_mesh == null:
 			continue
 
@@ -523,7 +540,8 @@ func _extract_batched_mesh(
 	wind_strength: float,
 	autumn_mix: float,
 	use_scissor: bool,
-	is_foliage_group: bool
+	is_foliage_group: bool,
+	enable_dist_fade: bool = true
 ) -> ArrayMesh:
 	var packed: PackedScene = load(asset_path) as PackedScene
 	if packed == null:
@@ -560,7 +578,7 @@ func _extract_batched_mesh(
 
 		var src_mat: Material = src_mi.get_active_material(s)
 		if src_mat != null:
-			var mat: Material = _get_or_create_material(src_mat, wind_strength, autumn_mix, use_scissor, is_foliage_group)
+			var mat: Material = _get_or_create_material(src_mat, wind_strength, autumn_mix, use_scissor, is_foliage_group, enable_dist_fade)
 			mesh_copy.surface_set_material(s, mat)
 
 	temp.free()
@@ -587,7 +605,7 @@ func _apply_cached_materials(
 				var mat: Material = mi.get_active_material(s)
 				if mat == null:
 					continue
-				var cached: Material = _get_or_create_material(mat, wind_strength, autumn_mix, use_scissor, false)
+				var cached: Material = _get_or_create_material(mat, wind_strength, autumn_mix, use_scissor, false, false)
 				mi.set_surface_override_material(s, cached)
 
 	for child: Node in node.get_children():
@@ -599,14 +617,15 @@ func _get_or_create_material(
 	wind_strength: float,
 	autumn_mix: float,
 	use_scissor: bool,
-	force_foliage: bool
+	force_foliage: bool,
+	enable_dist_fade: bool = false
 ) -> Material:
 	var mat_name: String = src_mat.resource_name.to_lower()
 	var is_foliage: bool = force_foliage or _is_foliage_material(mat_name)
 	if mat_name.contains("mushroom") or mat_name.contains("rock") or mat_name.contains("bark"):
 		is_foliage = false
 
-	var cache_key: String = "%s_%.2f_%.2f_%d_%d" % [mat_name, wind_strength, autumn_mix, int(use_scissor), int(is_foliage)]
+	var cache_key: String = "%s_%.2f_%.2f_%d_%d_%d" % [mat_name, wind_strength, autumn_mix, int(use_scissor), int(is_foliage), int(enable_dist_fade)]
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as Material
 
@@ -623,6 +642,7 @@ func _get_or_create_material(
 		smat.set_shader_parameter("autumn_mix", autumn_mix)
 		smat.set_shader_parameter("wind_strength", wind_strength if wind_strength > 0.0 else 0.09)
 		smat.set_shader_parameter("wind_height_factor", 0.25 if mat_name.contains("leaves") or mat_name.contains("leaf") else 0.72)
+		smat.set_shader_parameter("use_distance_fade", 1.0 if enable_dist_fade else 0.0)
 		out_mat = smat
 	elif src_mat is BaseMaterial3D:
 		var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
@@ -653,6 +673,13 @@ func _attach_cached_hitbox(root: Node3D, model: Node3D, asset_path: String, hitb
 	if not _hitbox_cache.has(cache_key):
 		if hitbox_mode == "bark_trimesh":
 			_hitbox_cache[cache_key] = _build_bark_trimesh_shape(model)
+		elif hitbox_mode == "trunk_cylinder":
+			var aabb: AABB = _get_model_aabb(asset_path)
+			var raw_h: float = maxf(aabb.size.y, 1.0)
+			var cyl: CylinderShape3D = CylinderShape3D.new()
+			cyl.radius = raw_h * 0.055
+			cyl.height = raw_h * 0.72
+			_hitbox_cache[cache_key] = cyl
 		elif hitbox_mode == "convex":
 			_hitbox_cache[cache_key] = _build_convex_shapes(model)
 
@@ -660,13 +687,13 @@ func _attach_cached_hitbox(root: Node3D, model: Node3D, asset_path: String, hitb
 	body.collision_layer = 2
 	body.collision_mask = 0
 
-	if hitbox_mode == "bark_trimesh":
+	if hitbox_mode == "bark_trimesh" or hitbox_mode == "trunk_cylinder":
 		var shape: Shape3D = _hitbox_cache[cache_key] as Shape3D
 		if shape != null:
 			var sn: CollisionShape3D = CollisionShape3D.new()
 			sn.shape = shape
 			if shape is CylinderShape3D:
-				sn.position = Vector3(0.0, 2.3, 0.0)
+				sn.position = Vector3(0.0, (shape as CylinderShape3D).height * 0.5, 0.0)
 			body.add_child(sn)
 			root.add_child(body)
 	elif hitbox_mode == "convex":

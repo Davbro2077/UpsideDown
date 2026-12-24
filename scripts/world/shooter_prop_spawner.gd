@@ -47,6 +47,10 @@ var _dynamic_root: Node3D = null
 var _pickups_root: Node3D = null
 var _cover_anchors: Array[Vector3] = []
 var _round_token: int = 0
+var _packed_cache: Dictionary = {}
+var _aabb_cache: Dictionary = {}
+var _mat_cache: Dictionary = {}
+var _prop_pool: Dictionary = {}
 
 
 func _ready() -> void:
@@ -54,6 +58,8 @@ func _ready() -> void:
 	if _hollow_sphere == null:
 		push_warning("ShooterPropSpawner: HollowSphere not found at %s" % hollow_sphere_path)
 		return
+
+	_build_prop_pool()
 
 	_static_root = Node3D.new()
 	_static_root.name = "StaticCover"
@@ -71,6 +77,59 @@ func _ready() -> void:
 	_rng.seed = scatter_seed
 	_spawn_static_cover()
 	reset_props()
+
+
+func _build_prop_pool() -> void:
+	var hazard_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hazard_mat.albedo_color = Color(0.90, 0.22, 0.14)
+	hazard_mat.metallic = 0.15
+	hazard_mat.roughness = 0.62
+
+	var band_mat: StandardMaterial3D = StandardMaterial3D.new()
+	band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	band_mat.albedo_color = Color(1.0, 0.72, 0.14)
+
+	var crate_shard_mat: StandardMaterial3D = StandardMaterial3D.new()
+	crate_shard_mat.albedo_color = Color(0.72, 0.52, 0.30)
+	crate_shard_mat.roughness = 0.85
+
+	var crate_shard_mesh: BoxMesh = BoxMesh.new()
+	crate_shard_mesh.size = Vector3(0.26, 0.14, 0.22)
+
+	var fire_shard_mesh: BoxMesh = BoxMesh.new()
+	fire_shard_mesh.size = Vector3.ONE * 0.24
+
+	var fb_mesh: SphereMesh = SphereMesh.new()
+	fb_mesh.radius = 0.85
+	fb_mesh.height = 1.70
+	fb_mesh.radial_segments = 12
+	fb_mesh.rings = 8
+
+	var ring_mesh: CylinderMesh = CylinderMesh.new()
+	ring_mesh.top_radius = 1.0
+	ring_mesh.bottom_radius = 1.0
+	ring_mesh.height = 0.12
+	ring_mesh.radial_segments = 20
+
+	var band_mesh: CylinderMesh = CylinderMesh.new()
+	band_mesh.top_radius = 1.0
+	band_mesh.bottom_radius = 1.0
+	band_mesh.height = 1.0
+	band_mesh.radial_segments = 12
+
+	_prop_pool = {
+		"packed": _packed_cache,
+		"aabb": _aabb_cache,
+		"mat_cache": _mat_cache,
+		"hazard_mat": hazard_mat,
+		"band_mat": band_mat,
+		"band_mesh": band_mesh,
+		"crate_shard_mat": crate_shard_mat,
+		"crate_shard_mesh": crate_shard_mesh,
+		"fire_shard_mesh": fire_shard_mesh,
+		"fb_mesh": fb_mesh,
+		"ring_mesh": ring_mesh,
+	}
 
 
 func reset_props() -> void:
@@ -144,7 +203,7 @@ func _spawn_static_cover() -> void:
 
 
 func _build_static_cover_body(asset_path: String, target_h: float) -> StaticBody3D:
-	var packed: PackedScene = load(asset_path) as PackedScene
+	var packed: PackedScene = _get_cached_packed(asset_path)
 	if packed == null:
 		return null
 	var model: Node3D = packed.instantiate() as Node3D
@@ -157,7 +216,7 @@ func _build_static_cover_body(asset_path: String, target_h: float) -> StaticBody
 	body.add_child(model)
 	_fix_static_materials(model)
 
-	var raw_aabb: AABB = _compute_model_aabb(model)
+	var raw_aabb: AABB = _get_cached_aabb(asset_path, model)
 	var raw_h: float = maxf(raw_aabb.size.y, 0.05)
 	var s: float = target_h / raw_h
 	model.scale = Vector3.ONE * s
@@ -215,6 +274,7 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 	var prop: DestructibleProp = DestructibleProp.new()
 	prop.kind = kind
 	prop.asset_path = models[_rng.randi_range(0, models.size() - 1)] if not models.is_empty() else ""
+	prop.resource_pool = _prop_pool
 	if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL:
 		prop.target_height = 1.25
 		prop.max_hp = 25.0
@@ -233,6 +293,7 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 			var mate: DestructibleProp = DestructibleProp.new()
 			mate.kind = DestructibleProp.PropKind.EXPLOSIVE_BARREL
 			mate.asset_path = prop.asset_path
+			mate.resource_pool = _prop_pool
 			mate.target_height = 1.25
 			mate.max_hp = 25.0
 			mate.transform = Transform3D(_basis_from_up(-mate_dir, _rng.randf_range(0.0, TAU)), mate_pos - mate_dir * 0.04)
@@ -297,6 +358,23 @@ func _basis_from_up(up: Vector3, yaw: float) -> Basis:
 	return Basis(right, up, forward).rotated(up, yaw)
 
 
+func _get_cached_packed(asset_path: String) -> PackedScene:
+	if _packed_cache.has(asset_path):
+		return _packed_cache[asset_path] as PackedScene
+	var packed: PackedScene = load(asset_path) as PackedScene
+	if packed != null:
+		_packed_cache[asset_path] = packed
+	return packed
+
+
+func _get_cached_aabb(asset_path: String, model: Node3D) -> AABB:
+	if _aabb_cache.has(asset_path):
+		return _aabb_cache[asset_path] as AABB
+	var box: AABB = _compute_model_aabb(model)
+	_aabb_cache[asset_path] = box
+	return box
+
+
 func _fix_static_materials(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
@@ -304,10 +382,16 @@ func _fix_static_materials(node: Node) -> void:
 			for s: int in range(mi.mesh.get_surface_count()):
 				var src_mat: Material = mi.get_active_material(s)
 				if src_mat is BaseMaterial3D:
-					var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
-					dup.metallic = 0.0
-					dup.roughness = 0.84
-					mi.set_surface_override_material(s, dup)
+					var key: String = src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid())
+					var cached: BaseMaterial3D
+					if _mat_cache.has(key):
+						cached = _mat_cache[key] as BaseMaterial3D
+					else:
+						cached = src_mat.duplicate() as BaseMaterial3D
+						cached.metallic = 0.0
+						cached.roughness = 0.84
+						_mat_cache[key] = cached
+					mi.set_surface_override_material(s, cached)
 	for child: Node in node.get_children():
 		_fix_static_materials(child)
 

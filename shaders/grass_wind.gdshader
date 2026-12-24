@@ -13,7 +13,7 @@ varying float v_color_var;
 void vertex() {
 	vec3 world_origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float cam_dist = distance(world_origin, CAMERA_POSITION_WORLD);
-	float dist_scale = 1.0 - smoothstep(72.0, 118.0, cam_dist);
+	float dist_scale = 1.0 - smoothstep(56.0, 92.0, cam_dist);
 
 	float tip_mask = clamp(COLOR.r, 0.0, 1.0);
 	float phase = dot(world_origin, vec3(wind_scale, wind_scale * 0.73, wind_scale * 1.19));

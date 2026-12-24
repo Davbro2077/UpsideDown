@@ -28,11 +28,24 @@ var _hollow_sphere: HollowSphere = null
 var _water_sphere: WaterSphere = null
 var _cooldown: float = 0.0
 var _bloom_deg: float = 0.0
+var _tracer_unit_mesh: CylinderMesh = null
+var _spark_mesh: SphereMesh = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.randomize()
+	_tracer_unit_mesh = CylinderMesh.new()
+	_tracer_unit_mesh.top_radius = 1.0
+	_tracer_unit_mesh.bottom_radius = 1.0
+	_tracer_unit_mesh.height = 1.0
+	_tracer_unit_mesh.radial_segments = 6
+
+	_spark_mesh = SphereMesh.new()
+	_spark_mesh.radius = 0.12
+	_spark_mesh.height = 0.24
+	_spark_mesh.radial_segments = 8
+	_spark_mesh.rings = 4
 	_player = get_node_or_null(player_path) as PlayerController
 	_camera = get_node_or_null(camera_path) as Camera3D
 	_viewmodel = get_node_or_null(viewmodel_path) as FPSViewmodel
@@ -165,19 +178,14 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, overcharged: bool = fal
 	if length < 0.05:
 		return
 
-	var mesh: CylinderMesh = CylinderMesh.new()
-	mesh.top_radius = 0.016 if overcharged else 0.012
-	mesh.bottom_radius = 0.016 if overcharged else 0.012
-	mesh.height = length
-	mesh.radial_segments = 6
-
+	var radius: float = 0.016 if overcharged else 0.012
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(0.28, 0.95, 1.0, 0.95) if overcharged else Color(1.0, 0.9, 0.45, 0.92)
 
 	var tracer: MeshInstance3D = MeshInstance3D.new()
-	tracer.mesh = mesh
+	tracer.mesh = _tracer_unit_mesh
 	tracer.material_override = mat
 	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -185,7 +193,7 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, overcharged: bool = fal
 	var ref_axis: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
 	var forward: Vector3 = ref_axis.cross(up).normalized()
 	var right: Vector3 = up.cross(forward).normalized()
-	tracer.transform = Transform3D(Basis(right, up, forward), (start_pos + end_pos) * 0.5)
+	tracer.transform = Transform3D(Basis(right * radius, up * length, forward * radius), (start_pos + end_pos) * 0.5)
 
 	scene_root.add_child(tracer)
 
@@ -199,19 +207,13 @@ func _spawn_impact_spark(hit_pos: Vector3, hit_normal: Vector3) -> void:
 	if scene_root == null:
 		return
 
-	var mesh: SphereMesh = SphereMesh.new()
-	mesh.radius = 0.12
-	mesh.height = 0.24
-	mesh.radial_segments = 8
-	mesh.rings = 4
-
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(1.0, 0.78, 0.25, 0.95)
 
 	var spark: MeshInstance3D = MeshInstance3D.new()
-	spark.mesh = mesh
+	spark.mesh = _spark_mesh
 	spark.material_override = mat
 	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spark.position = hit_pos + hit_normal * 0.05

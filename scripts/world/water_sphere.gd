@@ -9,11 +9,24 @@ var _hollow_sphere: HollowSphere = null
 var _sun: Node3D = null
 var _mesh_instance: MeshInstance3D = null
 var _water_mat: ShaderMaterial = null
+var _splash_ring_mesh: CylinderMesh = null
+var _splash_drop_mesh: SphereMesh = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.randomize()
+	_splash_ring_mesh = CylinderMesh.new()
+	_splash_ring_mesh.top_radius = 0.42
+	_splash_ring_mesh.bottom_radius = 0.42
+	_splash_ring_mesh.height = 0.04
+	_splash_ring_mesh.radial_segments = 16
+
+	_splash_drop_mesh = SphereMesh.new()
+	_splash_drop_mesh.radius = 0.08
+	_splash_drop_mesh.height = 0.16
+	_splash_drop_mesh.radial_segments = 6
+	_splash_drop_mesh.rings = 4
 	_hollow_sphere = get_node_or_null(hollow_sphere_path) as HollowSphere
 	if not central_sun_path.is_empty():
 		_sun = get_node_or_null(central_sun_path) as Node3D
@@ -63,20 +76,13 @@ func spawn_splash(world_pos: Vector3, up_dir: Vector3, intensity: float = 0.7) -
 	var forward: Vector3 = up.cross(right).normalized()
 	var basis: Basis = Basis(right, up, forward)
 
-	# Expanding ripple ring
-	var ring_mesh: CylinderMesh = CylinderMesh.new()
-	ring_mesh.top_radius = 0.42
-	ring_mesh.bottom_radius = 0.42
-	ring_mesh.height = 0.04
-	ring_mesh.radial_segments = 18
-
 	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_mat.albedo_color = Color(0.92, 0.99, 1.0, clampf(0.55 * intensity, 0.3, 0.92))
 
 	var ring: MeshInstance3D = MeshInstance3D.new()
-	ring.mesh = ring_mesh
+	ring.mesh = _splash_ring_mesh
 	ring.material_override = ring_mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring.global_transform = Transform3D(basis, world_pos + up * 0.06)
@@ -90,13 +96,6 @@ func spawn_splash(world_pos: Vector3, up_dir: Vector3, intensity: float = 0.7) -
 	r_tween.set_parallel(false)
 	r_tween.tween_callback(ring.queue_free)
 
-	# Spray droplets
-	var drop_mesh: SphereMesh = SphereMesh.new()
-	drop_mesh.radius = 0.08
-	drop_mesh.height = 0.16
-	drop_mesh.radial_segments = 6
-	drop_mesh.rings = 4
-
 	var drop_mat: StandardMaterial3D = StandardMaterial3D.new()
 	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -105,7 +104,7 @@ func spawn_splash(world_pos: Vector3, up_dir: Vector3, intensity: float = 0.7) -
 	var drop_count: int = clampi(int(3.0 + intensity * 3.0), 4, 6)
 	for i: int in range(drop_count):
 		var drop: MeshInstance3D = MeshInstance3D.new()
-		drop.mesh = drop_mesh
+		drop.mesh = _splash_drop_mesh
 		drop.material_override = drop_mat
 		drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		drop.global_position = world_pos + up * 0.10

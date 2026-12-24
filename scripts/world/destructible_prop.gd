@@ -10,6 +10,7 @@ signal destroyed(prop: DestructibleProp, kind: int, world_pos: Vector3, up_dir: 
 
 var kind: int = PropKind.SUPPLY_CRATE
 var asset_path: String = ""
+var resource_pool: Dictionary = {}
 var target_height: float = 1.05
 var max_hp: float = 50.0
 var blast_radius: float = 7.5
@@ -82,13 +83,25 @@ func _build_prop() -> void:
 	var built_from_glb: bool = false
 
 	if asset_path != "" and ResourceLoader.exists(asset_path):
-		var packed: PackedScene = load(asset_path) as PackedScene
+		var packed: PackedScene = null
+		if resource_pool.has("packed") and (resource_pool["packed"] as Dictionary).has(asset_path):
+			packed = (resource_pool["packed"] as Dictionary)[asset_path] as PackedScene
+		else:
+			packed = load(asset_path) as PackedScene
+			if packed != null and resource_pool.has("packed"):
+				(resource_pool["packed"] as Dictionary)[asset_path] = packed
 		if packed != null:
 			var model: Node3D = packed.instantiate() as Node3D
 			if model != null:
 				_visual_root.add_child(model)
 				_fix_materials(model, kind == PropKind.EXPLOSIVE_BARREL)
-				var raw_aabb: AABB = _compute_model_aabb(model)
+				var raw_aabb: AABB
+				if resource_pool.has("aabb") and (resource_pool["aabb"] as Dictionary).has(asset_path):
+					raw_aabb = (resource_pool["aabb"] as Dictionary)[asset_path] as AABB
+				else:
+					raw_aabb = _compute_model_aabb(model)
+					if resource_pool.has("aabb"):
+						(resource_pool["aabb"] as Dictionary)[asset_path] = raw_aabb
 				var raw_h: float = maxf(raw_aabb.size.y, 0.05)
 				var s: float = target_height / raw_h
 				model.scale = Vector3.ONE * s
@@ -135,16 +148,23 @@ func _build_prop() -> void:
 
 	if kind == PropKind.EXPLOSIVE_BARREL:
 		var band_radius: float = maxf(aabb.size.x, aabb.size.z) * 0.525
-		var band_mesh: CylinderMesh = CylinderMesh.new()
-		band_mesh.top_radius = band_radius
-		band_mesh.bottom_radius = band_radius
-		band_mesh.height = target_height * 0.14
-		band_mesh.radial_segments = 12
-		var band_mat: StandardMaterial3D = StandardMaterial3D.new()
-		band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		band_mat.albedo_color = Color(1.0, 0.72, 0.14)
+		var band_mesh: CylinderMesh = resource_pool["band_mesh"] as CylinderMesh if resource_pool.has("band_mesh") else null
+		var band_mat: StandardMaterial3D = resource_pool["band_mat"] as StandardMaterial3D if resource_pool.has("band_mat") else null
 		var band: MeshInstance3D = MeshInstance3D.new()
-		band.mesh = band_mesh
+		if band_mesh != null:
+			band.mesh = band_mesh
+			band.scale = Vector3(band_radius, target_height * 0.14, band_radius)
+		else:
+			var bm: CylinderMesh = CylinderMesh.new()
+			bm.top_radius = band_radius
+			bm.bottom_radius = band_radius
+			bm.height = target_height * 0.14
+			bm.radial_segments = 12
+			band.mesh = bm
+		if band_mat == null:
+			band_mat = StandardMaterial3D.new()
+			band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			band_mat.albedo_color = Color(1.0, 0.72, 0.14)
 		band.material_override = band_mat
 		band.position = Vector3(0.0, target_height * 0.52, 0.0)
 		band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -172,22 +192,30 @@ func _fix_materials(node: Node, hazard_red: bool) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
 		if mi.mesh != null:
+			var hazard_mat: StandardMaterial3D = resource_pool["hazard_mat"] as StandardMaterial3D if resource_pool.has("hazard_mat") else null
+			var mat_cache: Dictionary = resource_pool["mat_cache"] as Dictionary if resource_pool.has("mat_cache") else {}
 			for s: int in range(mi.mesh.get_surface_count()):
-				var src_mat: Material = mi.get_active_material(s)
-				var mat: StandardMaterial3D
-				if src_mat is BaseMaterial3D:
-					mat = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
-				else:
-					mat = StandardMaterial3D.new()
 				if hazard_red:
-					mat.albedo_texture = null
-					mat.albedo_color = Color(0.90, 0.22, 0.14)
-					mat.metallic = 0.15
-					mat.roughness = 0.62
+					if hazard_mat == null:
+						hazard_mat = StandardMaterial3D.new()
+						hazard_mat.albedo_color = Color(0.90, 0.22, 0.14)
+						hazard_mat.metallic = 0.15
+						hazard_mat.roughness = 0.62
+					mi.set_surface_override_material(s, hazard_mat)
 				else:
-					mat.metallic = 0.0
-					mat.roughness = 0.82
-				mi.set_surface_override_material(s, mat)
+					var src_mat: Material = mi.get_active_material(s)
+					if src_mat is BaseMaterial3D:
+						var key: String = src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid())
+						var cached: BaseMaterial3D
+						if mat_cache.has(key):
+							cached = mat_cache[key] as BaseMaterial3D
+						else:
+							cached = src_mat.duplicate() as BaseMaterial3D
+							cached.metallic = 0.0
+							cached.roughness = 0.82
+							if resource_pool.has("mat_cache"):
+								mat_cache[key] = cached
+						mi.set_surface_override_material(s, cached)
 	for child: Node in node.get_children():
 		_fix_materials(child, hazard_red)
 
@@ -264,12 +292,16 @@ func _spawn_crate_shards(origin: Vector3, up_dir: Vector3) -> void:
 	if scene_root == null:
 		return
 
-	var shard_mat: StandardMaterial3D = StandardMaterial3D.new()
-	shard_mat.albedo_color = Color(0.72, 0.52, 0.30)
-	shard_mat.roughness = 0.85
+	var shard_mat: StandardMaterial3D = resource_pool["crate_shard_mat"] as StandardMaterial3D if resource_pool.has("crate_shard_mat") else null
+	if shard_mat == null:
+		shard_mat = StandardMaterial3D.new()
+		shard_mat.albedo_color = Color(0.72, 0.52, 0.30)
+		shard_mat.roughness = 0.85
 
-	var shard_mesh: BoxMesh = BoxMesh.new()
-	shard_mesh.size = Vector3(0.26, 0.14, 0.22)
+	var shard_mesh: BoxMesh = resource_pool["crate_shard_mesh"] as BoxMesh if resource_pool.has("crate_shard_mesh") else null
+	if shard_mesh == null:
+		shard_mesh = BoxMesh.new()
+		shard_mesh.size = Vector3(0.26, 0.14, 0.22)
 
 	for _i: int in range(8):
 		var shard: MeshInstance3D = MeshInstance3D.new()
@@ -307,11 +339,13 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 	var center_pos: Vector3 = origin + up_dir * 0.7
 
 	# Fireball sphere
-	var fb_mesh: SphereMesh = SphereMesh.new()
-	fb_mesh.radius = 0.85
-	fb_mesh.height = 1.70
-	fb_mesh.radial_segments = 12
-	fb_mesh.rings = 8
+	var fb_mesh: SphereMesh = resource_pool["fb_mesh"] as SphereMesh if resource_pool.has("fb_mesh") else null
+	if fb_mesh == null:
+		fb_mesh = SphereMesh.new()
+		fb_mesh.radius = 0.85
+		fb_mesh.height = 1.70
+		fb_mesh.radial_segments = 12
+		fb_mesh.rings = 8
 	var fb_mat: StandardMaterial3D = StandardMaterial3D.new()
 	fb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -331,11 +365,13 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 	fb_tween.tween_callback(fb.queue_free)
 
 	# Expanding shockwave ring oriented along local up_dir
-	var ring_mesh: CylinderMesh = CylinderMesh.new()
-	ring_mesh.top_radius = 1.0
-	ring_mesh.bottom_radius = 1.0
-	ring_mesh.height = 0.12
-	ring_mesh.radial_segments = 20
+	var ring_mesh: CylinderMesh = resource_pool["ring_mesh"] as CylinderMesh if resource_pool.has("ring_mesh") else null
+	if ring_mesh == null:
+		ring_mesh = CylinderMesh.new()
+		ring_mesh.top_radius = 1.0
+		ring_mesh.bottom_radius = 1.0
+		ring_mesh.height = 0.12
+		ring_mesh.radial_segments = 20
 	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -374,8 +410,10 @@ func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
 	shard_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shard_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	shard_mat.albedo_color = Color(1.0, 0.42, 0.12, 0.95)
-	var shard_mesh: BoxMesh = BoxMesh.new()
-	shard_mesh.size = Vector3.ONE * 0.24
+	var shard_mesh: BoxMesh = resource_pool["fire_shard_mesh"] as BoxMesh if resource_pool.has("fire_shard_mesh") else null
+	if shard_mesh == null:
+		shard_mesh = BoxMesh.new()
+		shard_mesh.size = Vector3.ONE * 0.24
 
 	for _i: int in range(10):
 		var shard: MeshInstance3D = MeshInstance3D.new()

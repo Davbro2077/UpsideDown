@@ -7,6 +7,13 @@ extends MultiMeshInstance3D
 @export var blade_width: float = 0.15
 @export var scatter_seed: int = 101
 
+var _total_placed: int = 0
+
+
+func set_density_scale(ratio: float) -> void:
+	if multimesh != null and _total_placed > 0:
+		multimesh.visible_instance_count = clampi(int(float(_total_placed) * ratio), 0, _total_placed)
+
 
 func _ready() -> void:
 	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
@@ -67,6 +74,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		mm.set_instance_transform(placed, Transform3D(basis, pos))
 		placed += 1
 
+	_total_placed = placed
 	mm.visible_instance_count = placed
 	multimesh = mm
 	custom_aabb = AABB(Vector3(-90.0, -90.0, -90.0), Vector3(180.0, 180.0, 180.0))

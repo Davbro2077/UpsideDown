@@ -25,6 +25,10 @@ func _build_beams() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 902
 
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var segs: int = 12
 	var golden_angle: float = PI * (3.0 - sqrt(5.0))
 	for i: int in range(beam_count):
 		var y: float = 1.0 - (float(i) / float(maxi(beam_count - 1, 1))) * 2.0
@@ -35,24 +39,50 @@ func _build_beams() -> void:
 		var beam_len: float = rng.randf_range(54.0, 64.0)
 		var top_r: float = rng.randf_range(1.2, 1.7)
 		var bottom_r: float = rng.randf_range(8.5, 12.0)
+		var seed_u: float = float(i) / float(maxi(beam_count, 1))
 
-		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = top_r
-		cyl.bottom_radius = bottom_r
-		cyl.height = beam_len
-		cyl.radial_segments = 14
-		cyl.cap_top = false
-		cyl.cap_bottom = false
+		var ref_axis: Vector3 = Vector3.FORWARD if absf(dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+		var right: Vector3 = ref_axis.cross(dir).normalized()
+		var forward: Vector3 = dir.cross(right).normalized()
 
-		var mi: MeshInstance3D = MeshInstance3D.new()
-		mi.mesh = cyl
-		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var near_center: Vector3 = dir * 2.8
+		var far_center: Vector3 = dir * (2.8 + beam_len)
 
-		# Align cylinder -Y axis outward along dir (narrow end at sun, wide end outward).
-		var up: Vector3 = -dir
-		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
-		var right: Vector3 = ref_axis.cross(up).normalized()
-		var forward: Vector3 = up.cross(right).normalized()
-		mi.transform = Transform3D(Basis(right, up, forward), dir * (beam_len * 0.5 + 2.8))
-		add_child(mi)
+		for s: int in range(segs):
+			var a0: float = (float(s) / float(segs)) * TAU
+			var a1: float = (float(s + 1) / float(segs)) * TAU
+			var n0: Vector3 = (right * cos(a0) + forward * sin(a0)).normalized()
+			var n1: Vector3 = (right * cos(a1) + forward * sin(a1)).normalized()
+
+			var v00: Vector3 = near_center + n0 * top_r
+			var v01: Vector3 = near_center + n1 * top_r
+			var v10: Vector3 = far_center + n0 * bottom_r
+			var v11: Vector3 = far_center + n1 * bottom_r
+
+			st.set_normal(n0)
+			st.set_uv(Vector2(seed_u, 0.0))
+			st.add_vertex(v00)
+			st.set_normal(n1)
+			st.set_uv(Vector2(seed_u, 0.0))
+			st.add_vertex(v01)
+			st.set_normal(n1)
+			st.set_uv(Vector2(seed_u, 1.0))
+			st.add_vertex(v11)
+
+			st.set_normal(n0)
+			st.set_uv(Vector2(seed_u, 0.0))
+			st.add_vertex(v00)
+			st.set_normal(n1)
+			st.set_uv(Vector2(seed_u, 1.0))
+			st.add_vertex(v11)
+			st.set_normal(n0)
+			st.set_uv(Vector2(seed_u, 1.0))
+			st.add_vertex(v10)
+
+	var combined_mesh: ArrayMesh = st.commit()
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = "MergedGodRays"
+	mi.mesh = combined_mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)

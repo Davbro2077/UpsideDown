@@ -9,18 +9,29 @@ uniform float autumn_mix = 0.0;
 uniform float wind_strength = 0.14;
 uniform float wind_speed = 1.75;
 uniform float wind_height_factor = 0.24;
+uniform float use_distance_fade = 0.0;
+uniform float fade_start = 58.0;
+uniform float fade_end = 92.0;
 uniform vec3 backlight_color : source_color = vec3(0.28, 0.40, 0.10);
 
 void vertex() {
+	vec3 world_origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	float df = 1.0;
+	if (use_distance_fade > 0.5) {
+		float cam_dist = distance(world_origin, CAMERA_POSITION_WORLD);
+		df = 1.0 - smoothstep(fade_start, fade_end, cam_dist);
+	}
+
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float height_mask = clamp(max(VERTEX.y, 0.0) * wind_height_factor, 0.05, 1.0);
 	float macro = sin(TIME * wind_speed + dot(world_pos, vec3(0.14, 0.11, 0.16)));
 	float flutter = cos(TIME * (wind_speed * 2.3) + dot(world_pos, vec3(0.85, 0.65, 0.75))) * 0.35;
 	float sway = (macro + flutter) * wind_strength * height_mask;
 
-	VERTEX.x += sway;
-	VERTEX.z += sway * 0.7;
-	VERTEX.y += sin(TIME * wind_speed * 1.4 + world_pos.x) * wind_strength * 0.16 * height_mask;
+	VERTEX *= df;
+	VERTEX.x += sway * df;
+	VERTEX.z += sway * 0.7 * df;
+	VERTEX.y += sin(TIME * wind_speed * 1.4 + world_pos.x) * wind_strength * 0.16 * height_mask * df;
 }
 
 void fragment() {

@@ -86,16 +86,20 @@ void fragment() {
 	col = mix(col, shore_sand, smoothstep(0.10, 0.58, wet_mask) * 0.88);
 	col = mix(col, lakebed_col, deep_bed_mask * 0.85);
 
-	// Subtle procedural micro-bump for sunlit texture depth.
-	float eps = 0.28;
-	vec3 bp = v_world_pos * 0.85;
-	float h0 = value_noise_3d(bp);
-	float hx = value_noise_3d(bp + vec3(eps, 0.0, 0.0));
-	float hy = value_noise_3d(bp + vec3(0.0, eps, 0.0));
-	float hz = value_noise_3d(bp + vec3(0.0, 0.0, eps));
-	vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / eps;
-	vec3 view_grad = (VIEW_MATRIX * vec4(grad, 0.0)).xyz;
-	NORMAL = normalize(NORMAL - view_grad * (bump_strength * (1.0 - core_mask * 0.45) * (1.0 - deep_bed_mask * 0.5)));
+	// Subtle procedural micro-bump for sunlit texture depth (skipped beyond 44 m).
+	float cam_dist = distance(v_world_pos, CAMERA_POSITION_WORLD);
+	if (cam_dist < 44.0) {
+		float bump_fade = 1.0 - smoothstep(28.0, 44.0, cam_dist);
+		float eps = 0.28;
+		vec3 bp = v_world_pos * 0.85;
+		float h0 = value_noise_3d(bp);
+		float hx = value_noise_3d(bp + vec3(eps, 0.0, 0.0));
+		float hy = value_noise_3d(bp + vec3(0.0, eps, 0.0));
+		float hz = value_noise_3d(bp + vec3(0.0, 0.0, eps));
+		vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / eps;
+		vec3 view_grad = (VIEW_MATRIX * vec4(grad, 0.0)).xyz;
+		NORMAL = normalize(NORMAL - view_grad * (bump_strength * bump_fade * (1.0 - core_mask * 0.45) * (1.0 - deep_bed_mask * 0.5)));
+	}
 
 	ALBEDO = col;
 	float base_rough = mix(0.93, 0.84, rock_mask);

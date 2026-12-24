@@ -21,6 +21,7 @@ var _hp_lag_ratio: float = 1.0
 var _gfx_mode_label: String = "Высокое GI"
 var _hitmarker_timer: float = 0.0
 var _pulse_time: float = 0.0
+var _fps_timer: float = 0.0
 
 var _vignette_mat: ShaderMaterial = null
 var _crosshair_root: Control = null
@@ -75,9 +76,13 @@ func _process(delta: float) -> void:
 	_update_hp_bars()
 
 	if _fps_label != null:
-		var fps: int = Engine.get_frames_per_second()
-		var ms: float = 1000.0 / maxf(float(fps), 1.0)
-		_fps_label.text = "FPS: %d (%.1f мс) | %s" % [fps, ms, _gfx_mode_label]
+		_fps_timer -= delta
+		if _fps_timer <= 0.0:
+			_fps_timer = 0.25
+			var fps: int = Engine.get_frames_per_second()
+			var ms: float = 1000.0 / maxf(float(fps), 1.0)
+			var dc: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+			_fps_label.text = "FPS: %d (%.1f мс) | DC: %d | %s" % [fps, ms, dc, _gfx_mode_label]
 
 
 func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
