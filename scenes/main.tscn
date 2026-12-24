@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://scripts/world/target_spawner.gd" id="6_targets"]
 [ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="7_sfx"]
 [ext_resource type="Script" path="res://scripts/world/central_sun.gd" id="8_sun"]
+[ext_resource type="Script" path="res://scripts/world/shooter_prop_spawner.gd" id="9_shooter_props"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -161,6 +162,10 @@ hollow_sphere_path = NodePath("../HollowSphere")
 
 [node name="PropScatter" type="Node3D" parent="." unique_id=1313950082]
 script = ExtResource("3_props")
+hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="ShooterPropSpawner" type="Node3D" parent="."]
+script = ExtResource("9_shooter_props")
 hollow_sphere_path = NodePath("../HollowSphere")
 
 [node name="Player" parent="." instance=ExtResource("4_player")]

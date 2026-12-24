@@ -14,6 +14,9 @@ var _sfx_destroy: AudioStreamWAV = null
 var _sfx_jump: AudioStreamWAV = null
 var _sfx_step: AudioStreamWAV = null
 var _sfx_aim: AudioStreamWAV = null
+var _sfx_crate_break: AudioStreamWAV = null
+var _sfx_explosion: AudioStreamWAV = null
+var _sfx_pickup: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -30,6 +33,9 @@ func _ready() -> void:
 	_sfx_jump = _build_jump_wav()
 	_sfx_step = _build_step_wav()
 	_sfx_aim = _build_aim_wav()
+	_sfx_crate_break = _build_crate_break_wav()
+	_sfx_explosion = _build_explosion_wav()
+	_sfx_pickup = _build_pickup_wav()
 
 
 func play_shoot() -> void:
@@ -59,6 +65,18 @@ func play_land() -> void:
 func play_aim(entering: bool) -> void:
 	var pitch: float = _rng.randf_range(1.12, 1.24) if entering else _rng.randf_range(0.78, 0.88)
 	_play(_sfx_aim, -12.0, pitch)
+
+
+func play_crate_break() -> void:
+	_play(_sfx_crate_break, -5.5, _rng.randf_range(0.92, 1.08))
+
+
+func play_explosion() -> void:
+	_play(_sfx_explosion, -2.5, _rng.randf_range(0.90, 1.06))
+
+
+func play_pickup() -> void:
+	_play(_sfx_pickup, -6.5, _rng.randf_range(0.98, 1.06))
 
 
 func _play(stream: AudioStreamWAV, volume_db: float, pitch_scale: float) -> void:
@@ -190,4 +208,62 @@ func _build_aim_wav() -> AudioStreamWAV:
 		var tick: float = sin(TAU * 1650.0 * secs) * 0.35 * pow(maxf(1.0 - t * 3.5, 0.0), 2.0)
 		var click: float = _rng.randf_range(-1.0, 1.0) * 0.45 * pow(maxf(1.0 - t * 8.0, 0.0), 2.0)
 		samples[i] = clampf((tick + click) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_crate_break_wav() -> AudioStreamWAV:
+	var duration: float = 0.14
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.7)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.45)
+		var snap: float = sin(TAU * 260.0 * secs * (1.0 - t * 0.45)) * 0.45 * pow(maxf(1.0 - t * 3.0, 0.0), 1.8)
+		samples[i] = clampf((prev * 0.85 + snap) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_explosion_wav() -> AudioStreamWAV:
+	var duration: float = 0.42
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(160.0, 38.0, pow(t, 0.45))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.35) * clampf(t * 24.0, 0.0, 1.0)
+		var boom: float = sin(phase) * 0.72
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.20)
+		samples[i] = clampf((boom + prev * 1.15) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_pickup_wav() -> AudioStreamWAV:
+	var duration: float = 0.18
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = 520.0
+		if t > 0.66:
+			freq = 1040.0
+		elif t > 0.33:
+			freq = 780.0
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = sin(t * PI) * (1.0 - t * 0.2)
+		samples[i] = clampf(sin(phase) * 0.68 * env, -1.0, 1.0)
 	return _make_wav(samples)

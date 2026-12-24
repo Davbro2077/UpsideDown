@@ -19,6 +19,7 @@ var _line_right: ColorRect = null
 var _score_label: Label = null
 var _weapon_label: Label = null
 var _fps_label: Label = null
+var _overcharge_label: Label = null
 
 
 func _ready() -> void:
@@ -62,6 +63,16 @@ func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
 func set_weapon_index(index: int, total: int) -> void:
 	if _weapon_label != null:
 		_weapon_label.text = "Бластер: %d / %d" % [index + 1, total]
+
+
+func set_overcharge(remaining: float) -> void:
+	if _overcharge_label == null:
+		return
+	if remaining > 0.01:
+		_overcharge_label.visible = true
+		_overcharge_label.text = "ЭНЕРГОЗАРЯД: %.1f с" % remaining
+	else:
+		_overcharge_label.visible = false
 
 
 func _build_ui() -> void:
@@ -150,6 +161,26 @@ func _build_ui() -> void:
 	_fps_label.add_theme_constant_override("shadow_offset_y", 1)
 	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_fps_label)
+
+	_overcharge_label = Label.new()
+	_overcharge_label.text = "ЭНЕРГОЗАРЯД: 0.0 с"
+	_overcharge_label.visible = false
+	_overcharge_label.anchor_left = 1.0
+	_overcharge_label.anchor_right = 1.0
+	_overcharge_label.anchor_top = 0.0
+	_overcharge_label.anchor_bottom = 0.0
+	_overcharge_label.offset_left = -280.0
+	_overcharge_label.offset_right = -18.0
+	_overcharge_label.offset_top = 92.0
+	_overcharge_label.offset_bottom = 118.0
+	_overcharge_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_overcharge_label.add_theme_font_size_override("font_size", 16)
+	_overcharge_label.add_theme_color_override("font_color", Color(0.28, 0.96, 1.0, 0.95))
+	_overcharge_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	_overcharge_label.add_theme_constant_override("shadow_offset_x", 1)
+	_overcharge_label.add_theme_constant_override("shadow_offset_y", 1)
+	_overcharge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_overcharge_label)
 
 
 func _apply_crosshair_visuals() -> void:

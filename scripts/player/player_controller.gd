@@ -5,6 +5,7 @@ signal landed(impact_speed: float)
 signal jumped
 signal stepped
 signal aim_toggled(is_aiming: bool)
+signal overcharge_changed(remaining: float)
 
 @export var hollow_sphere_path: NodePath
 @export var walk_speed: float = 9.5
@@ -40,6 +41,7 @@ var is_crouching: bool = false
 var is_aiming: bool = false
 var ads_blend: float = 0.0
 var custom_ads_fov: float = 54.0
+var overcharge_timer: float = 0.0
 var walk_cycle_phase: float = 0.0
 var last_mouse_delta: Vector2 = Vector2.ZERO
 
@@ -165,6 +167,10 @@ func _physics_process(delta: float) -> void:
 	var speed: float = crouch_speed if is_crouching else (sprint_speed if sprinting else walk_speed)
 	if is_aiming:
 		speed *= ads_walk_speed_scale
+	if overcharge_timer > 0.0:
+		overcharge_timer = maxf(overcharge_timer - delta, 0.0)
+		speed *= 1.20
+		overcharge_changed.emit(overcharge_timer)
 	var accel: float = ground_accel if is_on_floor() else air_accel
 	horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
 
@@ -218,6 +224,15 @@ func consume_mouse_delta() -> Vector2:
 	var delta: Vector2 = last_mouse_delta
 	last_mouse_delta = Vector2.ZERO
 	return delta
+
+
+func activate_overcharge(duration: float = 8.0) -> void:
+	overcharge_timer = maxf(overcharge_timer, duration)
+	overcharge_changed.emit(overcharge_timer)
+
+
+func apply_impulse(impulse: Vector3) -> void:
+	velocity += impulse
 
 
 func _apply_height(height: float, eye_y: float) -> void:

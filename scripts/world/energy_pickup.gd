@@ -1,0 +1,123 @@
+class_name EnergyPickup
+extends Area3D
+
+signal collected(bonus_points: int)
+
+@export var overcharge_duration: float = 8.0
+@export var bonus_points: int = 75
+@export var lifetime: float = 25.0
+
+var _visual_pivot: Node3D = null
+var _ring: MeshInstance3D = null
+var _base_y: float = 0.0
+var _time: float = 0.0
+var _collected: bool = false
+
+
+func _ready() -> void:
+	collision_layer = 0
+	collision_mask = 4
+	monitoring = true
+	monitorable = false
+
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = 1.05
+	col.shape = sphere
+	add_child(col)
+
+	_visual_pivot = Node3D.new()
+	_visual_pivot.name = "VisualPivot"
+	add_child(_visual_pivot)
+
+	var core_mesh: SphereMesh = SphereMesh.new()
+	core_mesh.radius = 0.30
+	core_mesh.height = 0.72
+	core_mesh.radial_segments = 6
+	core_mesh.rings = 3
+
+	var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.albedo_color = Color(0.28, 0.96, 1.0, 1.0)
+
+	var core: MeshInstance3D = MeshInstance3D.new()
+	core.mesh = core_mesh
+	core.material_override = core_mat
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual_pivot.add_child(core)
+
+	var ring_mesh: TorusMesh = TorusMesh.new()
+	ring_mesh.inner_radius = 0.38
+	ring_mesh.outer_radius = 0.48
+	ring_mesh.rings = 16
+	ring_mesh.ring_segments = 8
+
+	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_color = Color(1.0, 0.86, 0.30, 1.0)
+
+	_ring = MeshInstance3D.new()
+	_ring.mesh = ring_mesh
+	_ring.material_override = ring_mat
+	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual_pivot.add_child(_ring)
+
+	body_entered.connect(_on_body_entered)
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if _time >= lifetime and not _collected:
+		queue_free()
+		return
+
+	if _visual_pivot != null:
+		_visual_pivot.position.y = _base_y + sin(_time * 3.1) * 0.16
+		_visual_pivot.rotation.y += delta * 2.2
+	if _ring != null:
+		_ring.rotation.x += delta * 2.8
+		_ring.rotation.z += delta * 1.4
+
+
+func _on_body_entered(body: Node3D) -> void:
+	if _collected:
+		return
+	if body is PlayerController:
+		_collected = true
+		(body as PlayerController).activate_overcharge(overcharge_duration)
+		collected.emit(bonus_points)
+		_spawn_collect_burst()
+		queue_free()
+
+
+func _spawn_collect_burst() -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var mesh: SphereMesh = SphereMesh.new()
+	mesh.radius = 0.35
+	mesh.height = 0.70
+	mesh.radial_segments = 10
+	mesh.rings = 6
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.32, 0.96, 1.0, 0.85)
+
+	var burst: MeshInstance3D = MeshInstance3D.new()
+	burst.mesh = mesh
+	burst.material_override = mat
+	burst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	burst.global_position = global_position
+	scene_root.add_child(burst)
+
+	var up_dir: Vector3 = global_transform.basis.y.normalized()
+	var tween: Tween = burst.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(burst, "scale", Vector3.ONE * 3.4, 0.28)
+	tween.tween_property(burst, "global_position", global_position + up_dir * 1.4, 0.28)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 0.28)
+	tween.set_parallel(false)
+	tween.tween_callback(burst.queue_free)

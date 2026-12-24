@@ -46,8 +46,9 @@ func _physics_process(delta: float) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
-		_fire(current_spread_deg, ads_blend)
-		_cooldown = fire_interval
+		var overcharged: bool = _player != null and _player.overcharge_timer > 0.0
+		_fire(current_spread_deg, ads_blend, overcharged)
+		_cooldown = fire_interval * (0.68 if overcharged else 1.0)
 
 
 func _compute_spread_deg(ads_blend: float) -> float:
@@ -57,7 +58,7 @@ func _compute_spread_deg(ads_blend: float) -> float:
 	return lerpf(hip_spread, ads_spread, ads_blend)
 
 
-func _fire(spread_deg: float, ads_blend: float) -> void:
+func _fire(spread_deg: float, ads_blend: float, overcharged: bool = false) -> void:
 	if _camera == null:
 		return
 
@@ -67,7 +68,10 @@ func _fire(spread_deg: float, ads_blend: float) -> void:
 		_crosshair_hud.pulse_recoil()
 	fired.emit()
 
-	_bloom_deg = minf(_bloom_deg + spread_bloom_per_shot_deg * lerpf(1.0, 0.35, ads_blend), max_bloom_deg)
+	if not overcharged:
+		_bloom_deg = minf(_bloom_deg + spread_bloom_per_shot_deg * lerpf(1.0, 0.35, ads_blend), max_bloom_deg)
+
+	var shot_damage: float = damage * (1.6 if overcharged else 1.0)
 
 	var origin: Vector3 = _camera.global_position
 	var cam_basis: Basis = _camera.global_transform.basis
@@ -97,27 +101,27 @@ func _fire(spread_deg: float, ads_blend: float) -> void:
 		hit_normal = result["normal"] as Vector3
 
 	var muzzle_pos: Vector3 = _viewmodel.get_muzzle_global_position() if _viewmodel != null else origin + forward * 0.5
-	_spawn_tracer(muzzle_pos, hit_pos)
+	_spawn_tracer(muzzle_pos, hit_pos, overcharged)
 
 	if has_hit:
 		_spawn_impact_spark(hit_pos, hit_normal)
 		var collider: Object = result["collider"] as Object
 		if collider != null:
 			if collider.has_method("on_hit"):
-				collider.call("on_hit", damage, hit_pos, hit_normal)
+				collider.call("on_hit", shot_damage, hit_pos, hit_normal)
 				hit_target.emit()
 				if _crosshair_hud != null:
 					_crosshair_hud.flash_hitmarker()
 			elif collider is Node:
 				var parent: Node = (collider as Node).get_parent()
 				if parent != null and parent.has_method("on_hit"):
-					parent.call("on_hit", damage, hit_pos, hit_normal)
+					parent.call("on_hit", shot_damage, hit_pos, hit_normal)
 					hit_target.emit()
 					if _crosshair_hud != null:
 						_crosshair_hud.flash_hitmarker()
 
 
-func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
+func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, overcharged: bool = false) -> void:
 	var scene_root: Node = get_tree().current_scene
 	if scene_root == null:
 		return
@@ -128,15 +132,15 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
 		return
 
 	var mesh: CylinderMesh = CylinderMesh.new()
-	mesh.top_radius = 0.012
-	mesh.bottom_radius = 0.012
+	mesh.top_radius = 0.016 if overcharged else 0.012
+	mesh.bottom_radius = 0.016 if overcharged else 0.012
 	mesh.height = length
 	mesh.radial_segments = 6
 
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1.0, 0.9, 0.45, 0.92)
+	mat.albedo_color = Color(0.28, 0.95, 1.0, 0.95) if overcharged else Color(1.0, 0.9, 0.45, 0.92)
 
 	var tracer: MeshInstance3D = MeshInstance3D.new()
 	tracer.mesh = mesh

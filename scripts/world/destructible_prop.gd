@@ -1,0 +1,403 @@
+class_name DestructibleProp
+extends StaticBody3D
+
+enum PropKind {
+	SUPPLY_CRATE,
+	EXPLOSIVE_BARREL,
+}
+
+signal destroyed(prop: DestructibleProp, kind: int, world_pos: Vector3, up_dir: Vector3)
+
+var kind: int = PropKind.SUPPLY_CRATE
+var asset_path: String = ""
+var target_height: float = 1.05
+var max_hp: float = 50.0
+var blast_radius: float = 7.5
+
+var _hp: float = 50.0
+var _destroyed: bool = false
+var _chain_queued: bool = false
+var _visual_root: Node3D = null
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	collision_layer = 2
+	collision_mask = 0
+	_rng.randomize()
+	_hp = max_hp
+	_build_prop()
+
+
+func on_hit(damage: float, _hit_pos: Vector3, _hit_normal: Vector3) -> void:
+	if _destroyed:
+		return
+
+	_hp -= damage
+	if _hp <= 0.0:
+		_detonate()
+	elif _visual_root != null:
+		_visual_root.scale = Vector3(1.08, 0.92, 1.08)
+		var tween: Tween = create_tween()
+		tween.tween_property(_visual_root, "scale", Vector3.ONE, 0.11)
+
+
+func trigger_chain_detonation(delay: float = 0.14) -> void:
+	if _destroyed or _chain_queued:
+		return
+	_chain_queued = true
+	var timer: SceneTreeTimer = get_tree().create_timer(delay)
+	timer.timeout.connect(_on_chain_timer)
+
+
+func _on_chain_timer() -> void:
+	if not _destroyed and is_inside_tree():
+		_detonate()
+
+
+func _detonate() -> void:
+	if _destroyed:
+		return
+	_destroyed = true
+
+	var origin: Vector3 = global_position
+	var up_dir: Vector3 = global_transform.basis.y.normalized()
+
+	if kind == PropKind.EXPLOSIVE_BARREL:
+		_spawn_explosion_fx(origin, up_dir)
+		_apply_blast_damage(origin, up_dir)
+	else:
+		_spawn_crate_shards(origin, up_dir)
+
+	destroyed.emit(self, kind, origin, up_dir)
+	queue_free()
+
+
+func _build_prop() -> void:
+	_visual_root = Node3D.new()
+	_visual_root.name = "VisualRoot"
+	add_child(_visual_root)
+
+	var aabb: AABB = AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 1.0, 0.8))
+	var built_from_glb: bool = false
+
+	if asset_path != "" and ResourceLoader.exists(asset_path):
+		var packed: PackedScene = load(asset_path) as PackedScene
+		if packed != null:
+			var model: Node3D = packed.instantiate() as Node3D
+			if model != null:
+				_visual_root.add_child(model)
+				_fix_materials(model, kind == PropKind.EXPLOSIVE_BARREL)
+				var raw_aabb: AABB = _compute_model_aabb(model)
+				var raw_h: float = maxf(raw_aabb.size.y, 0.05)
+				var s: float = target_height / raw_h
+				model.scale = Vector3.ONE * s
+				# Center horizontally and rest bottom strictly at local Y = 0.
+				var center: Vector3 = (raw_aabb.position + raw_aabb.size * 0.5) * s
+				model.position = Vector3(-center.x, -raw_aabb.position.y * s, -center.z)
+				aabb = AABB(
+					Vector3(-raw_aabb.size.x * s * 0.5, 0.0, -raw_aabb.size.z * s * 0.5),
+					raw_aabb.size * s
+				)
+				built_from_glb = true
+
+	if not built_from_glb:
+		var fallback_mi: MeshInstance3D = MeshInstance3D.new()
+		var fallback_mat: StandardMaterial3D = StandardMaterial3D.new()
+		if kind == PropKind.EXPLOSIVE_BARREL:
+			var cyl_m: CylinderMesh = CylinderMesh.new()
+			cyl_m.top_radius = target_height * 0.31
+			cyl_m.bottom_radius = target_height * 0.31
+			cyl_m.height = target_height
+			cyl_m.radial_segments = 12
+			fallback_mi.mesh = cyl_m
+			fallback_mat.albedo_color = Color(0.90, 0.22, 0.14)
+			fallback_mat.metallic = 0.15
+			fallback_mat.roughness = 0.62
+			aabb = AABB(
+				Vector3(-cyl_m.top_radius, 0.0, -cyl_m.top_radius),
+				Vector3(cyl_m.top_radius * 2.0, target_height, cyl_m.top_radius * 2.0)
+			)
+		else:
+			var box_m: BoxMesh = BoxMesh.new()
+			box_m.size = Vector3(target_height * 1.05, target_height, target_height * 0.90)
+			fallback_mi.mesh = box_m
+			fallback_mat.albedo_color = Color(0.66, 0.48, 0.28)
+			fallback_mat.metallic = 0.0
+			fallback_mat.roughness = 0.84
+			aabb = AABB(
+				Vector3(-box_m.size.x * 0.5, 0.0, -box_m.size.z * 0.5),
+				box_m.size
+			)
+		fallback_mi.material_override = fallback_mat
+		fallback_mi.position = Vector3(0.0, target_height * 0.5, 0.0)
+		_visual_root.add_child(fallback_mi)
+
+	if kind == PropKind.EXPLOSIVE_BARREL:
+		var band_radius: float = maxf(aabb.size.x, aabb.size.z) * 0.525
+		var band_mesh: CylinderMesh = CylinderMesh.new()
+		band_mesh.top_radius = band_radius
+		band_mesh.bottom_radius = band_radius
+		band_mesh.height = target_height * 0.14
+		band_mesh.radial_segments = 12
+		var band_mat: StandardMaterial3D = StandardMaterial3D.new()
+		band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		band_mat.albedo_color = Color(1.0, 0.72, 0.14)
+		var band: MeshInstance3D = MeshInstance3D.new()
+		band.mesh = band_mesh
+		band.material_override = band_mat
+		band.position = Vector3(0.0, target_height * 0.52, 0.0)
+		band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_root.add_child(band)
+
+	var col: CollisionShape3D = CollisionShape3D.new()
+	if kind == PropKind.EXPLOSIVE_BARREL:
+		var cyl_shape: CylinderShape3D = CylinderShape3D.new()
+		cyl_shape.radius = maxf(aabb.size.x, aabb.size.z) * 0.52
+		cyl_shape.height = maxf(aabb.size.y, 0.4)
+		col.shape = cyl_shape
+	else:
+		var box_shape: BoxShape3D = BoxShape3D.new()
+		box_shape.size = Vector3(
+			maxf(aabb.size.x, 0.4),
+			maxf(aabb.size.y, 0.4),
+			maxf(aabb.size.z, 0.4)
+		)
+		col.shape = box_shape
+	col.position = Vector3(0.0, aabb.size.y * 0.5, 0.0)
+	add_child(col)
+
+
+func _fix_materials(node: Node, hazard_red: bool) -> void:
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var src_mat: Material = mi.get_active_material(s)
+				var mat: StandardMaterial3D
+				if src_mat is BaseMaterial3D:
+					mat = (src_mat as BaseMaterial3D).duplicate() as StandardMaterial3D
+				else:
+					mat = StandardMaterial3D.new()
+				if hazard_red:
+					mat.albedo_texture = null
+					mat.albedo_color = Color(0.90, 0.22, 0.14)
+					mat.metallic = 0.15
+					mat.roughness = 0.62
+				else:
+					mat.metallic = 0.0
+					mat.roughness = 0.82
+				mi.set_surface_override_material(s, mat)
+	for child: Node in node.get_children():
+		_fix_materials(child, hazard_red)
+
+
+func _compute_model_aabb(root: Node3D) -> AABB:
+	var list: Array[MeshInstance3D] = []
+	_collect_meshes(root, list)
+	var has_bounds: bool = false
+	var combined: AABB = AABB()
+	for mi: MeshInstance3D in list:
+		if mi.mesh == null:
+			continue
+		var rel: Transform3D = _rel_transform(root, mi)
+		var local_box: AABB = rel * mi.get_aabb()
+		if not has_bounds:
+			combined = local_box
+			has_bounds = true
+		else:
+			combined = combined.merge(local_box)
+	if not has_bounds:
+		return AABB(Vector3(-0.4, 0.0, -0.4), Vector3(0.8, 1.0, 0.8))
+	return combined
+
+
+func _collect_meshes(node: Node, out_list: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out_list.append(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_collect_meshes(child, out_list)
+
+
+func _rel_transform(ancestor: Node3D, descendant: Node3D) -> Transform3D:
+	var xf: Transform3D = Transform3D.IDENTITY
+	var cur: Node = descendant
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+
+func _apply_blast_damage(origin: Vector3, up_dir: Vector3) -> void:
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = blast_radius
+	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	params.shape = sphere
+	params.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.6)
+	params.collision_mask = 2 | 4 | 8
+	params.exclude = [get_rid()]
+
+	var hits: Array[Dictionary] = space_state.intersect_shape(params, 32)
+	for h: Dictionary in hits:
+		var col: Object = h.get("collider") as Object
+		if col == null:
+			continue
+		if col is SphereTarget:
+			(col as SphereTarget).on_hit(120.0, origin, up_dir)
+		elif col is DestructibleProp:
+			(col as DestructibleProp).trigger_chain_detonation(0.14)
+		elif col is PlayerController:
+			var pc: PlayerController = col as PlayerController
+			var to_player: Vector3 = pc.global_position - origin
+			var dist: float = to_player.length()
+			var push_dir: Vector3 = (to_player.normalized() if dist > 0.05 else up_dir)
+			var force: float = lerpf(13.5, 4.0, clampf(dist / blast_radius, 0.0, 1.0))
+			pc.apply_impulse((push_dir + up_dir * 0.65).normalized() * force)
+
+
+func _spawn_crate_shards(origin: Vector3, up_dir: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var shard_mat: StandardMaterial3D = StandardMaterial3D.new()
+	shard_mat.albedo_color = Color(0.72, 0.52, 0.30)
+	shard_mat.roughness = 0.85
+
+	var shard_mesh: BoxMesh = BoxMesh.new()
+	shard_mesh.size = Vector3(0.26, 0.14, 0.22)
+
+	for _i: int in range(8):
+		var shard: MeshInstance3D = MeshInstance3D.new()
+		shard.mesh = shard_mesh
+		shard.material_override = shard_mat
+		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shard.global_position = origin + up_dir * 0.5
+		scene_root.add_child(shard)
+
+		var vel_dir: Vector3 = Vector3(
+			_rng.randf_range(-1.0, 1.0),
+			_rng.randf_range(-1.0, 1.0),
+			_rng.randf_range(-1.0, 1.0)
+		).normalized()
+		var target_pos: Vector3 = origin + (vel_dir + up_dir * 0.85).normalized() * _rng.randf_range(1.5, 3.6)
+		var target_rot: Vector3 = Vector3(
+			_rng.randf_range(-5.0, 5.0),
+			_rng.randf_range(-5.0, 5.0),
+			_rng.randf_range(-5.0, 5.0)
+		)
+		var tween: Tween = shard.create_tween()
+		tween.set_parallel(true)
+		tween.tween_property(shard, "global_position", target_pos, 0.48)
+		tween.tween_property(shard, "rotation", target_rot, 0.48)
+		tween.tween_property(shard, "scale", Vector3.ONE * 0.05, 0.48)
+		tween.set_parallel(false)
+		tween.tween_callback(shard.queue_free)
+
+
+func _spawn_explosion_fx(origin: Vector3, up_dir: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var center_pos: Vector3 = origin + up_dir * 0.7
+
+	# Fireball sphere
+	var fb_mesh: SphereMesh = SphereMesh.new()
+	fb_mesh.radius = 0.85
+	fb_mesh.height = 1.70
+	fb_mesh.radial_segments = 12
+	fb_mesh.rings = 8
+	var fb_mat: StandardMaterial3D = StandardMaterial3D.new()
+	fb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fb_mat.albedo_color = Color(1.0, 0.62, 0.16, 0.94)
+	var fb: MeshInstance3D = MeshInstance3D.new()
+	fb.mesh = fb_mesh
+	fb.material_override = fb_mat
+	fb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fb.global_position = center_pos
+	scene_root.add_child(fb)
+
+	var fb_tween: Tween = fb.create_tween()
+	fb_tween.set_parallel(true)
+	fb_tween.tween_property(fb, "scale", Vector3.ONE * 4.2, 0.30)
+	fb_tween.tween_property(fb_mat, "albedo_color:a", 0.0, 0.30)
+	fb_tween.set_parallel(false)
+	fb_tween.tween_callback(fb.queue_free)
+
+	# Expanding shockwave ring oriented along local up_dir
+	var ring_mesh: CylinderMesh = CylinderMesh.new()
+	ring_mesh.top_radius = 1.0
+	ring_mesh.bottom_radius = 1.0
+	ring_mesh.height = 0.12
+	ring_mesh.radial_segments = 20
+	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(1.0, 0.88, 0.45, 0.80)
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	ring.mesh = ring_mesh
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ref_axis: Vector3 = Vector3.FORWARD if absf(up_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+	var right: Vector3 = ref_axis.cross(up_dir).normalized()
+	var forward: Vector3 = up_dir.cross(right).normalized()
+	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.35)
+	scene_root.add_child(ring)
+
+	var ring_tween: Tween = ring.create_tween()
+	ring_tween.set_parallel(true)
+	ring_tween.tween_property(ring, "scale", Vector3(blast_radius * 0.95, 1.0, blast_radius * 0.95), 0.32)
+	ring_tween.tween_property(ring_mat, "albedo_color:a", 0.0, 0.32)
+	ring_tween.set_parallel(false)
+	ring_tween.tween_callback(ring.queue_free)
+
+	# Dynamic orange light flash
+	var flash: OmniLight3D = OmniLight3D.new()
+	flash.light_color = Color(1.0, 0.58, 0.18)
+	flash.light_energy = 6.0
+	flash.omni_range = 18.0
+	flash.global_position = center_pos
+	scene_root.add_child(flash)
+
+	var light_tween: Tween = flash.create_tween()
+	light_tween.tween_property(flash, "light_energy", 0.0, 0.26)
+	light_tween.tween_callback(flash.queue_free)
+
+	# Fiery flying shards
+	var shard_mat: StandardMaterial3D = StandardMaterial3D.new()
+	shard_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shard_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shard_mat.albedo_color = Color(1.0, 0.42, 0.12, 0.95)
+	var shard_mesh: BoxMesh = BoxMesh.new()
+	shard_mesh.size = Vector3.ONE * 0.24
+
+	for _i: int in range(10):
+		var shard: MeshInstance3D = MeshInstance3D.new()
+		shard.mesh = shard_mesh
+		shard.material_override = shard_mat
+		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shard.global_position = center_pos
+		scene_root.add_child(shard)
+
+		var vel_dir: Vector3 = Vector3(
+			_rng.randf_range(-1.0, 1.0),
+			_rng.randf_range(-1.0, 1.0),
+			_rng.randf_range(-1.0, 1.0)
+		).normalized()
+		var target_pos: Vector3 = center_pos + (vel_dir + up_dir * 0.7).normalized() * _rng.randf_range(2.6, 5.8)
+		var target_rot: Vector3 = Vector3(
+			_rng.randf_range(-6.0, 6.0),
+			_rng.randf_range(-6.0, 6.0),
+			_rng.randf_range(-6.0, 6.0)
+		)
+		var tween: Tween = shard.create_tween()
+		tween.set_parallel(true)
+		tween.tween_property(shard, "global_position", target_pos, 0.50)
+		tween.tween_property(shard, "rotation", target_rot, 0.50)
+		tween.tween_property(shard, "scale", Vector3.ONE * 0.05, 0.50)
+		tween.set_parallel(false)
+		tween.tween_callback(shard.queue_free)

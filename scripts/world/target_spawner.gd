@@ -74,6 +74,13 @@ func get_combo() -> int:
 	return _combo
 
 
+func add_bonus_score(bonus: int) -> void:
+	if bonus <= 0:
+		return
+	_score += bonus
+	score_changed.emit(_score, _destroyed_count, _combo)
+
+
 func _spawn_one_target() -> void:
 	if _hollow_sphere == null or not is_inside_tree():
 		return
