@@ -23,6 +23,15 @@ var _sfx_ui_click: AudioStreamWAV = null
 var _sfx_player_hurt: AudioStreamWAV = null
 var _sfx_zombie_attack: AudioStreamWAV = null
 var _sfx_zombie_death: AudioStreamWAV = null
+var _sfx_shotgun: AudioStreamWAV = null
+var _sfx_grenade_launch: AudioStreamWAV = null
+var _sfx_dmr: AudioStreamWAV = null
+var _sfx_railgun: AudioStreamWAV = null
+var _sfx_headshot: AudioStreamWAV = null
+var _sfx_vent_ok: AudioStreamWAV = null
+var _sfx_vent_perfect: AudioStreamWAV = null
+var _sfx_overheat: AudioStreamWAV = null
+var _sfx_slide: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -49,10 +58,54 @@ func _ready() -> void:
 	_sfx_player_hurt = _build_player_hurt_wav()
 	_sfx_zombie_attack = _build_zombie_attack_wav()
 	_sfx_zombie_death = _build_zombie_death_wav()
+	_sfx_shotgun = _build_shotgun_wav()
+	_sfx_grenade_launch = _build_grenade_launch_wav()
+	_sfx_dmr = _build_dmr_wav()
+	_sfx_railgun = _build_railgun_wav()
+	_sfx_headshot = _build_headshot_wav()
+	_sfx_vent_ok = _build_vent_wav(false)
+	_sfx_vent_perfect = _build_vent_wav(true)
+	_sfx_overheat = _build_overheat_wav()
+	_sfx_slide = _build_slide_wav()
 
 
 func play_shoot() -> void:
 	_play(_sfx_shoot, -7.0, _rng.randf_range(0.93, 1.07))
+
+
+func play_weapon_shoot(weapon_idx: int) -> void:
+	match weapon_idx:
+		1:
+			_play(_sfx_shoot, -8.5, _rng.randf_range(1.28, 1.40))
+		2:
+			_play(_sfx_shotgun, -4.0, _rng.randf_range(0.92, 1.04))
+		3:
+			_play(_sfx_grenade_launch, -5.5, _rng.randf_range(0.95, 1.05))
+		4:
+			_play(_sfx_dmr, -5.0, _rng.randf_range(0.94, 1.04))
+		5:
+			_play(_sfx_railgun, -3.0, _rng.randf_range(0.96, 1.04))
+		_:
+			_play(_sfx_shoot, -7.0, _rng.randf_range(0.96, 1.05))
+
+
+func play_headshot() -> void:
+	_play(_sfx_headshot, -4.5, _rng.randf_range(0.98, 1.04))
+
+
+func play_vent(perfect: bool) -> void:
+	if perfect:
+		_play(_sfx_vent_perfect, -5.5, 1.0)
+	else:
+		_play(_sfx_vent_ok, -6.5, _rng.randf_range(0.94, 1.06))
+
+
+func play_overheat() -> void:
+	_play(_sfx_overheat, -5.5, 1.0)
+
+
+func play_slide() -> void:
+	_play(_sfx_slide, -9.5, _rng.randf_range(0.92, 1.08))
 
 
 func play_hit() -> void:
@@ -400,4 +453,165 @@ func _build_zombie_death_wav() -> AudioStreamWAV:
 		var raw: float = _rng.randf_range(-1.0, 1.0)
 		prev = lerpf(prev, raw, 0.28)
 		samples[i] = clampf((tone + prev * 0.7) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_shotgun_wav() -> AudioStreamWAV:
+	var duration: float = 0.20
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(240.0, 58.0, pow(t, 0.5))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.55) * clampf(t * 40.0, 0.0, 1.0)
+		var punch: float = sin(phase) * 0.78
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.52)
+		samples[i] = clampf((punch + prev * 0.92) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_grenade_launch_wav() -> AudioStreamWAV:
+	var duration: float = 0.17
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(310.0, 95.0, pow(t, 0.55))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.7) * clampf(t * 32.0, 0.0, 1.0)
+		var thump: float = sin(phase) * 0.85
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.25)
+		samples[i] = clampf((thump + prev * 0.42) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_dmr_wav() -> AudioStreamWAV:
+	var duration: float = 0.15
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(1400.0, 210.0, pow(t, 0.42))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.65) * clampf(t * 48.0, 0.0, 1.0)
+		var snap: float = sin(phase) * 0.72 + sin(phase * 1.5) * 0.22
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.55)
+		samples[i] = clampf((snap + prev * 0.55 * pow(maxf(1.0 - t * 4.5, 0.0), 2.0)) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_railgun_wav() -> AudioStreamWAV:
+	var duration: float = 0.28
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var p1: float = 0.0
+	var p2: float = 0.0
+	var p_sub: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		p1 += TAU * lerpf(880.0, 180.0, pow(t, 0.5)) / float(MIX_RATE)
+		p2 += TAU * lerpf(1760.0, 320.0, pow(t, 0.45)) / float(MIX_RATE)
+		p_sub += TAU * lerpf(110.0, 42.0, pow(t, 0.6)) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.35) * clampf(t * 60.0, 0.0, 1.0)
+		var chord: float = sin(p1) * 0.46 + sin(p2) * 0.28 + sin(p_sub) * 0.48
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.40)
+		samples[i] = clampf((chord + prev * 0.42 * pow(maxf(1.0 - t * 3.0, 0.0), 1.8)) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_headshot_wav() -> AudioStreamWAV:
+	var duration: float = 0.14
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.9) * clampf(t * 50.0, 0.0, 1.0)
+		var ring: float = sin(TAU * 1760.0 * secs) * 0.58 + sin(TAU * 2640.0 * secs) * 0.42
+		samples[i] = clampf(ring * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_vent_wav(perfect: bool) -> AudioStreamWAV:
+	var duration: float = 0.18
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var prev: float = 0.0
+	var phase: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var env: float = sin(t * PI) * pow(1.0 - t, 0.85)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		var hiss: float = raw - lerpf(prev, raw, 0.35)
+		prev = lerpf(prev, raw, 0.35)
+		var chime: float = 0.0
+		if perfect:
+			var freq: float = lerpf(740.0, 1180.0, clampf(t * 1.4, 0.0, 1.0))
+			phase += TAU * freq / float(MIX_RATE)
+			chime = sin(phase) * 0.55 * pow(1.0 - t, 0.9)
+		samples[i] = clampf((hiss * 0.55 + chime) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_overheat_wav() -> AudioStreamWAV:
+	var duration: float = 0.22
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(520.0, 260.0, t)
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.15) * clampf(t * 30.0, 0.0, 1.0)
+		var buzz: float = (sin(phase) + sin(phase * 2.0) * 0.35) * 0.48
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		var hiss: float = (raw - prev) * 0.35
+		prev = lerpf(prev, raw, 0.38)
+		samples[i] = clampf((buzz + hiss) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_slide_wav() -> AudioStreamWAV:
+	var duration: float = 0.26
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var prev: float = 0.0
+	var prev2: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var env: float = sin(t * PI) * pow(1.0 - t, 0.65)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.32)
+		prev2 = lerpf(prev2, prev, 0.14)
+		var band: float = (prev - prev2 * 0.72) * 1.9
+		samples[i] = clampf(band * env, -1.0, 1.0)
 	return _make_wav(samples)

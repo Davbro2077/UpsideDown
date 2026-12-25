@@ -20,6 +20,12 @@ var _hp_ratio: float = 1.0
 var _hp_lag_ratio: float = 1.0
 var _gfx_mode_label: String = "Высокое GI"
 var _hitmarker_timer: float = 0.0
+var _hitmarker_is_crit: bool = false
+var _hitmarker_is_kill: bool = false
+var _heat_ratio: float = 0.0
+var _heat_overheated: bool = false
+var _heat_perfect: bool = false
+var _charge_ratio: float = 0.0
 var _pulse_time: float = 0.0
 var _fps_timer: float = 0.0
 
@@ -30,6 +36,11 @@ var _line_top: ColorRect = null
 var _line_bottom: ColorRect = null
 var _line_left: ColorRect = null
 var _line_right: ColorRect = null
+var _crit_marks: Array[ColorRect] = []
+var _heat_root: Control = null
+var _heat_fill: ColorRect = null
+var _charge_fill: ColorRect = null
+var _heat_hint_label: Label = null
 var _score_label: Label = null
 var _zombie_label: Label = null
 var _weapon_label: Label = null
@@ -61,6 +72,7 @@ func _process(delta: float) -> void:
 	if _hitmarker_timer > 0.0:
 		_hitmarker_timer = maxf(_hitmarker_timer - delta, 0.0)
 	_apply_crosshair_visuals()
+	_update_heat_bar()
 
 	if _damage_flash > 0.0:
 		_damage_flash = maxf(_damage_flash - delta * 2.4, 0.0)
@@ -98,9 +110,18 @@ func pulse_recoil() -> void:
 	_update_crosshair_rects()
 
 
-func flash_hitmarker() -> void:
-	_hitmarker_timer = 0.12
+func flash_hitmarker(is_crit: bool = false, is_kill: bool = false) -> void:
+	_hitmarker_timer = 0.18 if (is_crit or is_kill) else 0.12
+	_hitmarker_is_crit = is_crit
+	_hitmarker_is_kill = is_kill
 	_apply_crosshair_visuals()
+
+
+func set_heat_and_charge(heat: float, overheated: bool, perfect_cool: bool, charge: float) -> void:
+	_heat_ratio = clampf(heat, 0.0, 1.0)
+	_heat_overheated = overheated
+	_heat_perfect = perfect_cool
+	_charge_ratio = clampf(charge, 0.0, 1.0)
 
 
 func flash_damage() -> void:
@@ -124,9 +145,12 @@ func set_zombie_stats(active: int, max_cap: int, killed: int) -> void:
 		_zombie_label.text = "Зомби: %d / %d  |  Убито: %d" % [active, max_cap, killed]
 
 
-func set_weapon_index(index: int, total: int) -> void:
+func set_weapon_index(index: int, total: int, weapon_name: String = "") -> void:
 	if _weapon_label != null:
-		_weapon_label.text = "Бластер: %d / %d" % [index + 1, total]
+		if weapon_name != "":
+			_weapon_label.text = "Бластер %d/%d • %s" % [index + 1, total, weapon_name]
+		else:
+			_weapon_label.text = "Бластер: %d / %d" % [index + 1, total]
 
 
 func set_overcharge(remaining: float) -> void:
@@ -207,6 +231,73 @@ func _build_ui() -> void:
 	_line_left = _make_rect(Vector2(line_length, line_thickness))
 	_line_right = _make_rect(Vector2(line_length, line_thickness))
 	_update_crosshair_rects()
+
+	# Diagonal dual-hitmarker ticks for headshots and kills.
+	var crit_angles: Array[float] = [deg_to_rad(45.0), deg_to_rad(135.0), deg_to_rad(225.0), deg_to_rad(315.0)]
+	for ang: float in crit_angles:
+		var mark: ColorRect = ColorRect.new()
+		mark.size = Vector2(10.0, 2.5)
+		mark.pivot_offset = Vector2(0.0, 1.25)
+		var dir_v: Vector2 = Vector2(cos(ang), sin(ang))
+		mark.position = dir_v * 6.5 - Vector2(0.0, 1.25)
+		mark.rotation = ang
+		mark.color = Color(1.0, 0.85, 0.2, 0.0)
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_crosshair_root.add_child(mark)
+		_crit_marks.append(mark)
+
+	# Compact under-reticle heat & railgun charge indicator (auto-hides when cool/idle).
+	_heat_root = Control.new()
+	_heat_root.position = Vector2(-42.0, 28.0)
+	_heat_root.size = Vector2(84.0, 22.0)
+	_heat_root.visible = false
+	_heat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_root.add_child(_heat_root)
+
+	var charge_bg: ColorRect = ColorRect.new()
+	charge_bg.position = Vector2(0.0, -4.0)
+	charge_bg.size = Vector2(84.0, 3.0)
+	charge_bg.color = Color(0.06, 0.08, 0.14, 0.55)
+	charge_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_heat_root.add_child(charge_bg)
+
+	_charge_fill = ColorRect.new()
+	_charge_fill.position = Vector2(0.0, -4.0)
+	_charge_fill.size = Vector2(0.0, 3.0)
+	_charge_fill.color = Color(0.88, 0.45, 1.0, 0.96)
+	_charge_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_heat_root.add_child(_charge_fill)
+
+	var heat_bg: ColorRect = ColorRect.new()
+	heat_bg.size = Vector2(84.0, 6.0)
+	heat_bg.color = Color(0.05, 0.08, 0.12, 0.72)
+	heat_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_heat_root.add_child(heat_bg)
+
+	# Golden active-vent zone (60% .. 88%).
+	var sweet_spot: ColorRect = ColorRect.new()
+	sweet_spot.position = Vector2(84.0 * 0.60, 0.0)
+	sweet_spot.size = Vector2(84.0 * 0.28, 6.0)
+	sweet_spot.color = Color(1.0, 0.84, 0.24, 0.34)
+	sweet_spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heat_bg.add_child(sweet_spot)
+
+	_heat_fill = ColorRect.new()
+	_heat_fill.size = Vector2(0.0, 6.0)
+	_heat_fill.color = Color(0.28, 0.92, 0.96, 0.95)
+	_heat_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heat_bg.add_child(_heat_fill)
+
+	_heat_hint_label = Label.new()
+	_heat_hint_label.position = Vector2(-18.0, 7.0)
+	_heat_hint_label.size = Vector2(120.0, 16.0)
+	_heat_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_heat_hint_label.add_theme_font_size_override("font_size", 10)
+	_heat_hint_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.82))
+	_heat_hint_label.add_theme_constant_override("shadow_offset_x", 1)
+	_heat_hint_label.add_theme_constant_override("shadow_offset_y", 1)
+	_heat_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_heat_root.add_child(_heat_hint_label)
 
 	# Top-left clickable "СТОП" (Pause) button with compact Esc icon.
 	var stop_btn: Button = _make_styled_button(
@@ -480,11 +571,12 @@ func _build_pause_overlay() -> ColorRect:
 		{"icons": ["shift_white.png"], "label": "Спринт"},
 		{"icons": ["space_md_white.png"], "label": "Прыжок"},
 		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
-		{"icons": ["mouse_left.png"], "label": "Огонь"},
+		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
+		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
-		{"icons": ["1_white.png", "6_white.png"], "label": "Бластер 1–6"},
+		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
+		{"icons": ["r_white.png"], "label": "Охлаждение"},
 		{"icons": ["tab_white.png"], "label": "Курсор"},
-		{"icons": ["r_white.png"], "label": "Новый раунд"},
 		{"icons": ["f3_white.png"], "label": "Графика / GI"},
 		{"icons": ["escape_white.png"], "label": "Пауза / Стоп"},
 	]
@@ -671,6 +763,10 @@ func _apply_crosshair_visuals() -> void:
 	var line_alpha: float = 0.95 if is_hit else lerpf(0.9, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
 	var dot_alpha: float = 0.95 if is_hit else lerpf(0.92, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
 	var base_rgb: Color = Color(1.0, 0.35, 0.2) if is_hit else Color(1.0, 1.0, 1.0)
+	if is_hit and _hitmarker_is_crit:
+		base_rgb = Color(1.0, 0.84, 0.16)
+	elif is_hit and _hitmarker_is_kill:
+		base_rgb = Color(1.0, 0.24, 0.18)
 	var line_col: Color = Color(base_rgb.r, base_rgb.g, base_rgb.b, line_alpha)
 	if _dot != null:
 		_dot.color = Color(base_rgb.r, base_rgb.g, base_rgb.b, dot_alpha)
@@ -679,6 +775,50 @@ func _apply_crosshair_visuals() -> void:
 		_line_bottom.color = line_col
 		_line_left.color = line_col
 		_line_right.color = line_col
+	var crit_alpha: float = clampf(_hitmarker_timer / 0.18, 0.0, 1.0) if (is_hit and (_hitmarker_is_crit or _hitmarker_is_kill)) else 0.0
+	var crit_rgb: Color = Color(1.0, 0.84, 0.16, crit_alpha) if _hitmarker_is_crit else Color(1.0, 0.26, 0.20, crit_alpha)
+	for mark: ColorRect in _crit_marks:
+		mark.color = crit_rgb
+
+
+func _update_heat_bar() -> void:
+	if _heat_root == null or _heat_fill == null:
+		return
+	var show_bar: bool = _heat_ratio > 0.02 or _charge_ratio > 0.02 or _heat_overheated or _heat_perfect
+	_heat_root.visible = show_bar
+	if not show_bar:
+		return
+
+	_heat_fill.size.x = 84.0 * _heat_ratio
+	if _heat_perfect:
+		_heat_fill.size.x = 84.0
+		_heat_fill.color = Color(0.28, 1.0, 0.88, 0.94)
+	elif _heat_overheated:
+		var blink: float = 0.65 + 0.35 * sin(_pulse_time * 16.0)
+		_heat_fill.color = Color(1.0 * blink, 0.22, 0.18, 0.98)
+	elif _heat_ratio >= 0.60 and _heat_ratio <= 0.88:
+		_heat_fill.color = Color(1.0, 0.84, 0.20, 0.98)
+	elif _heat_ratio > 0.88:
+		_heat_fill.color = Color(1.0, 0.42, 0.16, 0.98)
+	else:
+		_heat_fill.color = Color(0.28, 0.90, 0.98, 0.92)
+
+	if _charge_fill != null:
+		_charge_fill.visible = _charge_ratio > 0.02
+		_charge_fill.size.x = 84.0 * _charge_ratio
+
+	if _heat_hint_label != null:
+		if _heat_overheated:
+			_heat_hint_label.text = "ПЕРЕГРЕВ [R]"
+			_heat_hint_label.add_theme_color_override("font_color", Color(1.0, 0.34, 0.28, 0.98))
+		elif _heat_perfect:
+			_heat_hint_label.text = "ОХЛАЖДЕНО!"
+			_heat_hint_label.add_theme_color_override("font_color", Color(0.32, 1.0, 0.88, 0.98))
+		elif _heat_ratio >= 0.60 and _heat_ratio <= 0.88:
+			_heat_hint_label.text = "[R] СБРОС"
+			_heat_hint_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.24, 0.98))
+		else:
+			_heat_hint_label.text = ""
 
 
 func _make_rect(rect_size: Vector2) -> ColorRect:

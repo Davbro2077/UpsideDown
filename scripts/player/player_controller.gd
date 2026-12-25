@@ -11,6 +11,11 @@ signal water_splashed(world_pos: Vector3, up_dir: Vector3, intensity: float)
 signal health_changed(current: float, maximum: float)
 signal player_damaged(amount: float)
 signal player_died
+signal slide_started
+
+const SLIDE_DURATION: float = 0.68
+const SLIDE_COOLDOWN: float = 0.95
+const SLIDE_EYE_Y: float = 1.08
 
 @export var hollow_sphere_path: NodePath
 @export var max_hp: float = 100.0
@@ -44,6 +49,8 @@ var horizontal_speed_ratio: float = 0.0
 var vertical_velocity_local: float = 0.0
 var is_grounded: bool = false
 var is_crouching: bool = false
+var is_sliding: bool = false
+var slide_blend: float = 0.0
 var is_in_water: bool = false
 var water_submerged_depth: float = 0.0
 var is_aiming: bool = false
@@ -64,6 +71,12 @@ var _step_timer: float = 0.25
 var _current_height: float = 2.35
 var _hurt_cooldown: float = 0.0
 var _regen_delay: float = 0.0
+var _slide_timer: float = 0.0
+var _slide_cooldown_timer: float = 0.0
+var _slide_dir: Vector3 = Vector3.ZERO
+var _was_crouch_pressed: bool = false
+var _shake_trauma: float = 0.0
+var _shake_time: float = 0.0
 
 
 func _ready() -> void:
@@ -175,15 +188,33 @@ func _physics_process(delta: float) -> void:
 		wish_dir = wish_dir.normalized()
 
 	var want_crouch: bool = Input.is_action_pressed("crouch") or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C)
-	if want_crouch:
+	var crouch_just_pressed: bool = want_crouch and not _was_crouch_pressed
+	_was_crouch_pressed = want_crouch
+	_slide_cooldown_timer = maxf(_slide_cooldown_timer - delta, 0.0)
+
+	if not is_sliding and is_on_floor() and crouch_just_pressed and _slide_cooldown_timer <= 0.0 and (Input.is_action_pressed("sprint") or horizontal_speed_ratio > 1.08) and horizontal_vel.length() > 4.5:
+		is_sliding = true
+		is_crouching = true
+		_slide_timer = SLIDE_DURATION
+		_slide_cooldown_timer = SLIDE_COOLDOWN
+		_slide_dir = horizontal_vel.normalized()
+		slide_started.emit()
+	elif is_sliding:
+		_slide_timer -= delta
+		if _slide_timer <= 0.0 or (not want_crouch and _slide_timer < SLIDE_DURATION - 0.25):
+			is_sliding = false
+
+	if want_crouch or is_sliding:
 		is_crouching = true
 	elif is_crouching and _can_stand_up(target_up):
 		is_crouching = false
 
+	slide_blend = lerpf(slide_blend, 1.0 if is_sliding else 0.0, clampf(delta * 14.0, 0.0, 1.0))
+
 	var target_h: float = crouch_height if is_crouching else standing_height
-	var target_eye: float = crouch_eye_y if is_crouching else standing_eye_y
+	var target_eye: float = SLIDE_EYE_Y if is_sliding else (crouch_eye_y if is_crouching else standing_eye_y)
 	_current_height = lerpf(_current_height, target_h, clampf(delta * 11.0, 0.0, 1.0))
-	var eye_y: float = lerpf(_camera_pivot.position.y if _camera_pivot != null else target_eye, target_eye, clampf(delta * 11.0, 0.0, 1.0))
+	var eye_y: float = lerpf(_camera_pivot.position.y if _camera_pivot != null else target_eye, target_eye, clampf(delta * 12.0, 0.0, 1.0))
 	_apply_height(_current_height, eye_y)
 
 	var want_aim: bool = Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
@@ -192,7 +223,7 @@ func _physics_process(delta: float) -> void:
 		aim_toggled.emit(is_aiming)
 	ads_blend = lerpf(ads_blend, 1.0 if is_aiming else 0.0, clampf(delta * 13.0, 0.0, 1.0))
 
-	var sprinting: bool = (not is_crouching) and (not is_aiming) and Input.is_action_pressed("sprint")
+	var sprinting: bool = (not is_crouching) and (not is_sliding) and (not is_aiming) and Input.is_action_pressed("sprint")
 	var speed: float = crouch_speed if is_crouching else (sprint_speed if sprinting else walk_speed)
 	if is_aiming:
 		speed *= ads_walk_speed_scale
@@ -215,13 +246,32 @@ func _physics_process(delta: float) -> void:
 			speed *= lerpf(1.0, 0.74, clampf(water_submerged_depth / 0.85, 0.0, 1.0))
 			if not was_in_water:
 				water_splashed.emit(_sphere_center + radial_dir * water_r, target_up, 0.85)
-	var accel: float = ground_accel if is_on_floor() else air_accel
-	horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
+	if is_sliding:
+		var proj_slide: Vector3 = _slide_dir - target_up * _slide_dir.dot(target_up)
+		if proj_slide.length_squared() > 0.0001:
+			_slide_dir = proj_slide.normalized()
+		if wish_dir.length_squared() > 0.0001:
+			var steered: Vector3 = _slide_dir + wish_dir * (0.22 * delta * 6.0)
+			steered -= target_up * steered.dot(target_up)
+			if steered.length_squared() > 0.0001:
+				_slide_dir = steered.normalized()
+		var slide_t: float = 1.0 - clampf(_slide_timer / SLIDE_DURATION, 0.0, 1.0)
+		var slide_spd: float = lerpf(sprint_speed * 1.42, crouch_speed * 1.05, slide_t * slide_t)
+		if is_in_water:
+			slide_spd *= 0.78
+		if overcharge_timer > 0.0:
+			slide_spd *= 1.15
+		horizontal_vel = horizontal_vel.lerp(_slide_dir * slide_spd, clampf(delta * 18.0, 0.0, 1.0))
+	else:
+		var accel: float = ground_accel if is_on_floor() else air_accel
+		horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
 
 	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
 		vertical_speed = jump_velocity
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
+		is_sliding = false
+		_slide_timer = 0.0
 		jumped.emit()
 	else:
 		if is_on_floor() and vertical_speed < 0.0:
@@ -270,8 +320,15 @@ func _physics_process(delta: float) -> void:
 
 	if _camera != null:
 		var hip_fov: float = 87.0 if (sprinting and horizontal_speed_ratio > 0.8) else 80.0
+		hip_fov = lerpf(hip_fov, 91.0, slide_blend)
 		var target_fov: float = lerpf(hip_fov, custom_ads_fov, ads_blend)
 		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 12.0, 0.0, 1.0))
+		_shake_time += delta * 34.0
+		_shake_trauma = maxf(_shake_trauma - delta * 2.8, 0.0)
+		var shake_mag: float = _shake_trauma * _shake_trauma
+		_camera.h_offset = sin(_shake_time * 1.7) * 0.055 * shake_mag
+		_camera.v_offset = cos(_shake_time * 2.3) * 0.045 * shake_mag
+		_camera.rotation.z = deg_to_rad(-3.4) * slide_blend * (1.0 - ads_blend * 0.6) + sin(_shake_time * 1.9) * 0.025 * shake_mag
 
 
 func consume_mouse_delta() -> Vector2:
@@ -288,6 +345,10 @@ func activate_overcharge(duration: float = 8.0) -> void:
 
 func apply_impulse(impulse: Vector3) -> void:
 	velocity += impulse
+
+
+func add_camera_shake(amount: float) -> void:
+	_shake_trauma = clampf(_shake_trauma + amount, 0.0, 1.0)
 
 
 func take_damage(amount: float, attacker_pos: Vector3) -> void:
@@ -326,6 +387,12 @@ func heal(amount: float) -> void:
 func reset_vitality() -> void:
 	current_hp = max_hp
 	is_dead = false
+	is_sliding = false
+	slide_blend = 0.0
+	_slide_timer = 0.0
+	_slide_cooldown_timer = 0.0
+	_was_crouch_pressed = false
+	_shake_trauma = 0.0
 	overcharge_timer = 0.0
 	_hurt_cooldown = 0.0
 	_regen_delay = 0.0
@@ -333,6 +400,10 @@ func reset_vitality() -> void:
 	_pitch = 0.0
 	if _camera_pivot != null:
 		_camera_pivot.rotation.x = 0.0
+	if _camera != null:
+		_camera.h_offset = 0.0
+		_camera.v_offset = 0.0
+		_camera.rotation.z = 0.0
 	if _hollow_sphere != null:
 		var spawn_dir: Vector3 = Vector3.DOWN
 		var surface_pos: Vector3 = _hollow_sphere.get_surface_point_at(spawn_dir)

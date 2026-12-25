@@ -520,19 +520,30 @@ func _physics_process(delta: float) -> void:
 		_animate_limbs(delta, horiz_vel.length() / maxf(move_speed, 0.1))
 
 
-func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
+func on_hit(
+	damage: float,
+	hit_pos: Vector3,
+	hit_normal: Vector3,
+	headshot_mult: float = 2.0,
+	knockback_force: float = 4.5
+) -> Dictionary:
 	if _dead:
-		return
+		return {
+			"damage": 0.0,
+			"headshot": false,
+			"killed": false,
+			"is_brute": archetype == Archetype.BRUTE,
+		}
 
 	# Headshot check (upper 27% of body).
 	var local_hit_y: float = (hit_pos - global_position).dot(up_direction)
 	var is_headshot: bool = local_hit_y >= zombie_height * 0.73
-	var final_dmg: float = damage * (2.0 if is_headshot else 1.0)
+	var final_dmg: float = damage * (headshot_mult if is_headshot else 1.0)
 	_hp -= final_dmg
 
 	# Hit knockback + brief flash + flinch snap.
 	var safe_n: Vector3 = hit_normal.normalized() if hit_normal.length_squared() > 0.0001 else Vector3.UP
-	velocity += (-safe_n * 4.5) + (up_direction * 1.4)
+	velocity += (-safe_n * knockback_force) + (up_direction * clampf(knockback_force * 0.28, 0.8, 4.2))
 	_flinch_amount = 1.4 if is_headshot else 1.0
 	_apply_hit_flash()
 
@@ -566,6 +577,13 @@ func on_hit(damage: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
 			collapse.tween_callback(queue_free)
 		else:
 			queue_free()
+
+	return {
+		"damage": final_dmg,
+		"headshot": is_headshot,
+		"killed": _dead,
+		"is_brute": archetype == Archetype.BRUTE,
+	}
 
 
 func _animate_limbs(delta: float, speed_ratio: float) -> void:

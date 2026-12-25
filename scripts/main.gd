@@ -18,6 +18,29 @@ extends Node3D
 
 var _high_gi_enabled: bool = true
 var _cel_outline_quad: MeshInstance3D = null
+var _hitstop_end_usec: int = 0
+
+
+func _process(_delta: float) -> void:
+	if _hitstop_end_usec > 0 and Time.get_ticks_usec() >= _hitstop_end_usec:
+		_hitstop_end_usec = 0
+		Engine.time_scale = 1.0
+
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
+func _trigger_hitstop(duration_sec: float = 0.028) -> void:
+	if get_tree().paused:
+		return
+	Engine.time_scale = 0.14
+	_hitstop_end_usec = Time.get_ticks_usec() + int(duration_sec * 1000000.0)
+
+
+func _clear_hitstop() -> void:
+	_hitstop_end_usec = 0
+	Engine.time_scale = 1.0
 
 
 func _ready() -> void:
@@ -55,6 +78,7 @@ func _ready() -> void:
 			_player.landed.connect(func(_impact: float) -> void: _sfx.play_land())
 			_player.aim_toggled.connect(_sfx.play_aim)
 			_player.water_stepped.connect(_sfx.play_water_step)
+			_player.slide_started.connect(_sfx.play_slide)
 		if _water_sphere != null:
 			_player.water_splashed.connect(_water_sphere.spawn_splash)
 		if _hud != null:
@@ -68,15 +92,29 @@ func _ready() -> void:
 			_player.player_died.connect(_on_player_died)
 			_hud.set_health(_player.current_hp, _player.max_hp)
 
-	if _weapon_shooter != null and _sfx != null:
-		_weapon_shooter.fired.connect(_sfx.play_shoot)
-		_weapon_shooter.hit_target.connect(_sfx.play_hit)
-		_weapon_shooter.water_hit.connect(_sfx.play_water_step)
+	if _weapon_shooter != null:
+		_weapon_shooter.heavy_kill_hitstop.connect(_trigger_hitstop)
+		_weapon_shooter.headshot_scored.connect(func(killed: bool, is_brute: bool) -> void:
+			if _sfx != null:
+				_sfx.play_headshot()
+			if killed and is_brute:
+				_trigger_hitstop(0.032)
+		)
+		if _sfx != null:
+			_weapon_shooter.weapon_fired.connect(_sfx.play_weapon_shoot)
+			_weapon_shooter.hit_target.connect(_sfx.play_hit)
+			_weapon_shooter.water_hit.connect(_sfx.play_water_step)
+			_weapon_shooter.heat_vented.connect(_sfx.play_vent)
+			_weapon_shooter.overheated_triggered.connect(_sfx.play_overheat)
 
 	if _shooter_props != null:
 		if _sfx != null:
 			_shooter_props.crate_broken_sfx.connect(_sfx.play_crate_break)
-			_shooter_props.barrel_exploded_sfx.connect(_sfx.play_explosion)
+			_shooter_props.barrel_exploded_sfx.connect(func() -> void:
+				_sfx.play_explosion()
+				if _player != null:
+					_player.add_camera_shake(0.32)
+			)
 			_shooter_props.pickup_collected.connect(func(_pts: int) -> void: _sfx.play_pickup())
 		if _target_spawner != null:
 			_shooter_props.pickup_collected.connect(_target_spawner.add_bonus_score)
@@ -96,8 +134,8 @@ func _ready() -> void:
 			_zombie_spawner.pickup_collected.connect(_target_spawner.add_bonus_score)
 
 	if _viewmodel != null and _hud != null:
-		_viewmodel.blaster_changed.connect(_hud.set_weapon_index)
-		_hud.set_weapon_index(_viewmodel.get_current_blaster_index(), FPSViewmodel.BLASTER_PATHS.size())
+		var init_idx: int = _viewmodel.get_current_blaster_index()
+		_hud.set_weapon_index(init_idx, FPSViewmodel.BLASTER_PATHS.size(), WeaponShooter.get_weapon_name(init_idx))
 
 	if _hud != null:
 		_hud.stop_pressed.connect(_toggle_pause)
@@ -121,7 +159,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						else Input.MOUSE_MODE_CAPTURED
 					)
 			elif ke.keycode == KEY_R and not get_tree().paused:
-				_restart_round()
+				if ke.ctrl_pressed:
+					_restart_round()
+				elif _weapon_shooter != null:
+					_weapon_shooter.try_active_vent()
 			elif ke.keycode == KEY_F3:
 				_high_gi_enabled = not _high_gi_enabled
 				var gs: Node = get_node_or_null("/root/GameSettings")
@@ -131,6 +172,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _toggle_pause() -> void:
+	_clear_hitstop()
 	if get_tree().paused:
 		_resume_game()
 	else:
@@ -143,6 +185,7 @@ func _toggle_pause() -> void:
 
 
 func _resume_game() -> void:
+	_clear_hitstop()
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if _hud != null:
@@ -152,6 +195,7 @@ func _resume_game() -> void:
 
 
 func _restart_round() -> void:
+	_clear_hitstop()
 	get_tree().paused = false
 	if _sfx != null:
 		_sfx.play_ui_click()
@@ -160,6 +204,8 @@ func _restart_round() -> void:
 		_hud.hide_game_over()
 	if _player != null:
 		_player.reset_vitality()
+	if _weapon_shooter != null:
+		_weapon_shooter.reset_state()
 	if _target_spawner != null:
 		_target_spawner.reset_round()
 	if _shooter_props != null:
@@ -170,6 +216,7 @@ func _restart_round() -> void:
 
 
 func _go_to_main_menu() -> void:
+	_clear_hitstop()
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _sfx != null:
@@ -178,6 +225,7 @@ func _go_to_main_menu() -> void:
 
 
 func _on_player_died() -> void:
+	_clear_hitstop()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _hud != null:
 		var score_val: int = _target_spawner.get_score() if _target_spawner != null else 0

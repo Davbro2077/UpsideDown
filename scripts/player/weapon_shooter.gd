@@ -2,8 +2,141 @@ class_name WeaponShooter
 extends Node3D
 
 signal fired
+signal weapon_fired(weapon_idx: int)
 signal hit_target
 signal water_hit
+signal headshot_scored(killed: bool, is_brute: bool)
+signal heat_vented(perfect: bool)
+signal overheated_triggered
+signal heavy_kill_hitstop
+
+const WEAPON_SPECS: Array[Dictionary] = [
+	{
+		"name": "Карабин",
+		"mode": "hitscan",
+		"damage": 25.0,
+		"interval": 0.145,
+		"pellets": 1,
+		"range": 185.0,
+		"hs_mult": 2.0,
+		"knockback": 4.5,
+		"hip_base": 1.25,
+		"hip_move": 1.35,
+		"ads_spread": 0.06,
+		"bloom": 0.38,
+		"max_bloom": 2.4,
+		"heat": 0.072,
+		"recoil": 1.0,
+		"shake": 0.05,
+		"color": Color(1.0, 0.90, 0.42, 0.94),
+		"radius": 0.013,
+	},
+	{
+		"name": "Плазменный ПП",
+		"mode": "hitscan",
+		"damage": 15.5,
+		"interval": 0.078,
+		"pellets": 1,
+		"range": 135.0,
+		"hs_mult": 1.85,
+		"knockback": 2.6,
+		"hip_base": 1.40,
+		"hip_move": 0.42,
+		"ads_spread": 0.22,
+		"bloom": 0.20,
+		"max_bloom": 2.7,
+		"heat": 0.044,
+		"recoil": 0.56,
+		"shake": 0.03,
+		"color": Color(0.24, 0.96, 0.88, 0.94),
+		"radius": 0.011,
+	},
+	{
+		"name": "Дробовик-импульс",
+		"mode": "shotgun",
+		"damage": 14.5,
+		"interval": 0.56,
+		"pellets": 7,
+		"range": 54.0,
+		"hs_mult": 1.85,
+		"knockback": 3.4,
+		"hip_base": 4.6,
+		"hip_move": 0.75,
+		"ads_spread": 2.85,
+		"bloom": 0.85,
+		"max_bloom": 2.0,
+		"heat": 0.21,
+		"recoil": 1.85,
+		"shake": 0.18,
+		"color": Color(1.0, 0.60, 0.18, 0.92),
+		"radius": 0.010,
+	},
+	{
+		"name": "Гранатомёт сферы",
+		"mode": "grenade",
+		"damage": 118.0,
+		"interval": 0.70,
+		"pellets": 1,
+		"range": 160.0,
+		"hs_mult": 1.0,
+		"knockback": 11.5,
+		"hip_base": 0.9,
+		"hip_move": 0.8,
+		"ads_spread": 0.15,
+		"bloom": 0.6,
+		"max_bloom": 1.8,
+		"heat": 0.25,
+		"recoil": 1.65,
+		"shake": 0.16,
+		"color": Color(0.32, 1.0, 0.72, 0.95),
+		"radius": 0.020,
+	},
+	{
+		"name": "Винтовка DMR",
+		"mode": "hitscan",
+		"damage": 48.0,
+		"interval": 0.33,
+		"pellets": 1,
+		"range": 210.0,
+		"hs_mult": 2.8,
+		"knockback": 7.8,
+		"hip_base": 2.1,
+		"hip_move": 1.9,
+		"ads_spread": 0.015,
+		"bloom": 0.52,
+		"max_bloom": 2.1,
+		"heat": 0.135,
+		"recoil": 1.35,
+		"shake": 0.11,
+		"color": Color(0.52, 1.0, 0.44, 0.95),
+		"radius": 0.015,
+	},
+	{
+		"name": "Рельсотрон",
+		"mode": "railgun",
+		"damage": 145.0,
+		"interval": 0.48,
+		"pellets": 1,
+		"range": 220.0,
+		"hs_mult": 2.5,
+		"knockback": 13.5,
+		"hip_base": 0.75,
+		"hip_move": 0.85,
+		"ads_spread": 0.0,
+		"bloom": 0.4,
+		"max_bloom": 1.2,
+		"heat": 0.36,
+		"recoil": 2.15,
+		"shake": 0.26,
+		"color": Color(0.86, 0.42, 1.0, 0.98),
+		"radius": 0.034,
+	},
+]
+
+const MAX_DMG_LABELS: int = 18
+const GRENADE_SPEED: float = 36.0
+const GRENADE_GRAVITY: float = 18.5
+const GRENADE_BLAST_RADIUS: float = 5.2
 
 @export var player_path: NodePath
 @export var camera_path: NodePath
@@ -11,14 +144,6 @@ signal water_hit
 @export var crosshair_hud_path: NodePath
 @export var hollow_sphere_path: NodePath
 @export var water_sphere_path: NodePath
-@export var fire_interval: float = 0.16
-@export var max_range: float = 180.0
-@export var damage: float = 25.0
-@export var hip_base_spread_deg: float = 1.4
-@export var hip_move_spread_deg: float = 1.6
-@export var ads_spread_deg: float = 0.06
-@export var spread_bloom_per_shot_deg: float = 0.45
-@export var max_bloom_deg: float = 2.6
 
 var _player: PlayerController = null
 var _camera: Camera3D = null
@@ -26,11 +151,36 @@ var _viewmodel: FPSViewmodel = null
 var _crosshair_hud: CrosshairHUD = null
 var _hollow_sphere: HollowSphere = null
 var _water_sphere: WaterSphere = null
+
+var _weapon_index: int = 0
 var _cooldown: float = 0.0
 var _bloom_deg: float = 0.0
+var _heat: float = 0.0
+var _overheated: bool = false
+var _cool_delay: float = 0.0
+var _perfect_cool_timer: float = 0.0
+var _vent_lock_timer: float = 0.0
+var _vent_failed_in_overheat: bool = false
+var _rail_charge: float = 0.0
+var _rail_charging: bool = false
+
+var _active_grenades: Array[Dictionary] = []
+var _active_dmg_labels: Array[Label3D] = []
+
 var _tracer_unit_mesh: CylinderMesh = null
 var _spark_mesh: SphereMesh = null
+var _grenade_core_mesh: SphereMesh = null
+var _grenade_halo_mesh: SphereMesh = null
+var _grenade_core_mat: StandardMaterial3D = null
+var _grenade_halo_mat: StandardMaterial3D = null
+var _blast_sphere_mesh: SphereMesh = null
+var _blast_ring_mesh: CylinderMesh = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+
+static func get_weapon_name(index: int) -> String:
+	var idx: int = clampi(index, 0, WEAPON_SPECS.size() - 1)
+	return WEAPON_SPECS[idx]["name"] as String
 
 
 func _ready() -> void:
@@ -46,6 +196,40 @@ func _ready() -> void:
 	_spark_mesh.height = 0.24
 	_spark_mesh.radial_segments = 8
 	_spark_mesh.rings = 4
+
+	_grenade_core_mesh = SphereMesh.new()
+	_grenade_core_mesh.radius = 0.14
+	_grenade_core_mesh.height = 0.28
+	_grenade_core_mesh.radial_segments = 10
+	_grenade_core_mesh.rings = 6
+
+	_grenade_halo_mesh = SphereMesh.new()
+	_grenade_halo_mesh.radius = 0.24
+	_grenade_halo_mesh.height = 0.48
+	_grenade_halo_mesh.radial_segments = 10
+	_grenade_halo_mesh.rings = 6
+
+	_grenade_core_mat = StandardMaterial3D.new()
+	_grenade_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_grenade_core_mat.albedo_color = Color(0.55, 1.0, 0.85, 1.0)
+
+	_grenade_halo_mat = StandardMaterial3D.new()
+	_grenade_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_grenade_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_grenade_halo_mat.albedo_color = Color(0.22, 0.95, 0.68, 0.36)
+
+	_blast_sphere_mesh = SphereMesh.new()
+	_blast_sphere_mesh.radius = 0.65
+	_blast_sphere_mesh.height = 1.30
+	_blast_sphere_mesh.radial_segments = 12
+	_blast_sphere_mesh.rings = 8
+
+	_blast_ring_mesh = CylinderMesh.new()
+	_blast_ring_mesh.top_radius = 1.0
+	_blast_ring_mesh.bottom_radius = 1.0
+	_blast_ring_mesh.height = 0.10
+	_blast_ring_mesh.radial_segments = 20
+
 	_player = get_node_or_null(player_path) as PlayerController
 	_camera = get_node_or_null(camera_path) as Camera3D
 	_viewmodel = get_node_or_null(viewmodel_path) as FPSViewmodel
@@ -61,50 +245,246 @@ func _ready() -> void:
 		if _water_sphere == null:
 			_water_sphere = scene_root.get_node_or_null("WaterSphere") as WaterSphere
 
+	if _viewmodel != null:
+		_weapon_index = clampi(_viewmodel.get_current_blaster_index(), 0, WEAPON_SPECS.size() - 1)
+		_viewmodel.blaster_changed.connect(_on_blaster_changed)
+		if _crosshair_hud != null:
+			_crosshair_hud.set_weapon_index(_weapon_index, WEAPON_SPECS.size(), get_weapon_name(_weapon_index))
+
+
+func _on_blaster_changed(index: int, total: int) -> void:
+	_weapon_index = clampi(index, 0, WEAPON_SPECS.size() - 1)
+	_rail_charge = 0.0
+	_rail_charging = false
+	_bloom_deg = 0.0
+	if _viewmodel != null:
+		_viewmodel.set_charge_ratio(0.0)
+	if _crosshair_hud != null:
+		_crosshair_hud.set_weapon_index(_weapon_index, total, get_weapon_name(_weapon_index))
+
+
+func get_heat() -> float:
+	return _heat
+
+
+func is_overheated() -> bool:
+	return _overheated
+
+
+func is_perfect_cool_active() -> bool:
+	return _perfect_cool_timer > 0.0
+
+
+func get_rail_charge() -> float:
+	return _rail_charge
+
+
+func try_active_vent() -> bool:
+	if _player != null and _player.is_dead:
+		return false
+	if _overheated:
+		if not _vent_failed_in_overheat:
+			if _heat >= 0.40 and _heat <= 0.74:
+				_overheated = false
+				_heat = 0.0
+				_cool_delay = 0.0
+				_perfect_cool_timer = 2.0
+				_vent_failed_in_overheat = false
+				if _viewmodel != null:
+					_viewmodel.trigger_vent()
+				heat_vented.emit(true)
+				return true
+			else:
+				_vent_failed_in_overheat = true
+				overheated_triggered.emit()
+				return false
+		return false
+
+	if _heat < 0.15 or _vent_lock_timer > 0.0:
+		return false
+
+	if _heat >= 0.60 and _heat <= 0.88:
+		_heat = 0.0
+		_cool_delay = 0.0
+		_perfect_cool_timer = 2.5
+		if _viewmodel != null:
+			_viewmodel.trigger_vent()
+		heat_vented.emit(true)
+		return true
+
+	_heat = 0.0
+	_cool_delay = 0.0
+	_vent_lock_timer = 0.32
+	if _viewmodel != null:
+		_viewmodel.trigger_vent()
+	heat_vented.emit(false)
+	return true
+
+
+func reset_state() -> void:
+	_cooldown = 0.0
+	_bloom_deg = 0.0
+	_heat = 0.0
+	_overheated = false
+	_cool_delay = 0.0
+	_perfect_cool_timer = 0.0
+	_vent_lock_timer = 0.0
+	_vent_failed_in_overheat = false
+	_rail_charge = 0.0
+	_rail_charging = false
+	if _viewmodel != null:
+		_viewmodel.set_charge_ratio(0.0)
+	for g: Dictionary in _active_grenades:
+		var node: Node = g.get("node") as Node
+		if is_instance_valid(node):
+			node.queue_free()
+	_active_grenades.clear()
+	for lbl: Label3D in _active_dmg_labels:
+		if is_instance_valid(lbl):
+			lbl.queue_free()
+	_active_dmg_labels.clear()
+	if _crosshair_hud != null:
+		_crosshair_hud.set_heat_and_charge(0.0, false, false, 0.0)
+
 
 func _physics_process(delta: float) -> void:
+	_update_grenades(delta)
+
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_bloom_deg = maxf(_bloom_deg - delta * 6.5, 0.0)
+	_cool_delay = maxf(_cool_delay - delta, 0.0)
+	_vent_lock_timer = maxf(_vent_lock_timer - delta, 0.0)
+	_perfect_cool_timer = maxf(_perfect_cool_timer - delta, 0.0)
 
+	if _overheated:
+		_heat = maxf(_heat - delta * 0.44, 0.0)
+		if _heat <= 0.0:
+			_overheated = false
+			_vent_failed_in_overheat = false
+	elif _cool_delay <= 0.0 and _heat > 0.0:
+		_heat = maxf(_heat - delta * 0.34, 0.0)
+
+	var spec: Dictionary = WEAPON_SPECS[_weapon_index]
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
-	var current_spread_deg: float = _compute_spread_deg(ads_blend)
+	var current_spread_deg: float = _compute_spread_deg(spec, ads_blend)
 	if _crosshair_hud != null:
 		_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
+		_crosshair_hud.set_heat_and_charge(_heat, _overheated, _perfect_cool_timer > 0.0, _rail_charge)
 
 	if _player != null and _player.is_dead:
+		_cancel_rail_charge()
 		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_cancel_rail_charge()
 		return
-	if Input.is_action_pressed("shoot") and _cooldown <= 0.0:
-		var overcharged: bool = _player != null and _player.overcharge_timer > 0.0
-		_fire(current_spread_deg, ads_blend, overcharged)
-		_cooldown = fire_interval * (0.68 if overcharged else 1.0)
+
+	var overcharged: bool = _player != null and _player.overcharge_timer > 0.0
+	var shoot_held: bool = Input.is_action_pressed("shoot")
+	var can_shoot: bool = (not _overheated) and _vent_lock_timer <= 0.0 and _cooldown <= 0.0
+	var mode: String = spec["mode"] as String
+
+	if mode == "railgun":
+		if shoot_held and can_shoot:
+			_rail_charging = true
+			var charge_time: float = 0.26 if overcharged else 0.42
+			_rail_charge = minf(_rail_charge + delta / charge_time, 1.0)
+			if _viewmodel != null:
+				_viewmodel.set_charge_ratio(_rail_charge)
+			if _rail_charge >= 0.99:
+				_execute_shot(spec, current_spread_deg, ads_blend, overcharged, _rail_charge)
+				_rail_charge = 0.0
+				_rail_charging = false
+				if _viewmodel != null:
+					_viewmodel.set_charge_ratio(0.0)
+		elif _rail_charging:
+			if _rail_charge >= 0.35 and can_shoot:
+				_execute_shot(spec, current_spread_deg, ads_blend, overcharged, _rail_charge)
+			_rail_charge = 0.0
+			_rail_charging = false
+			if _viewmodel != null:
+				_viewmodel.set_charge_ratio(0.0)
+		else:
+			_rail_charge = maxf(_rail_charge - delta * 4.0, 0.0)
+			if _viewmodel != null:
+				_viewmodel.set_charge_ratio(_rail_charge)
+		return
+
+	if shoot_held and can_shoot:
+		_execute_shot(spec, current_spread_deg, ads_blend, overcharged, 1.0)
 
 
-func _compute_spread_deg(ads_blend: float) -> float:
+func _cancel_rail_charge() -> void:
+	if _rail_charging or _rail_charge > 0.0:
+		_rail_charging = false
+		_rail_charge = 0.0
+		if _viewmodel != null:
+			_viewmodel.set_charge_ratio(0.0)
+
+
+func _compute_spread_deg(spec: Dictionary, ads_blend: float) -> float:
 	var move_ratio: float = clampf(_player.horizontal_speed_ratio, 0.0, 1.5) if _player != null else 0.0
-	var hip_spread: float = hip_base_spread_deg + move_ratio * hip_move_spread_deg + _bloom_deg
-	var ads_spread: float = ads_spread_deg + _bloom_deg * 0.22
+	var hip_spread: float = float(spec["hip_base"]) + move_ratio * float(spec["hip_move"]) + _bloom_deg
+	var ads_spread: float = float(spec["ads_spread"]) + _bloom_deg * 0.22
 	return lerpf(hip_spread, ads_spread, ads_blend)
 
 
-func _fire(spread_deg: float, ads_blend: float, overcharged: bool = false) -> void:
+func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overcharged: bool, charge_factor: float) -> void:
 	if _camera == null:
 		return
 
-	if _viewmodel != null:
-		_viewmodel.trigger_fire()
-	if _crosshair_hud != null:
-		_crosshair_hud.pulse_recoil()
-	fired.emit()
+	var perf_cool: bool = _perfect_cool_timer > 0.0
+	var base_interval: float = float(spec["interval"])
+	var rate_mult: float = 1.0
+	if overcharged:
+		rate_mult *= 0.68
+	if perf_cool:
+		rate_mult *= 0.80
+	_cooldown = base_interval * rate_mult
+
+	if not overcharged and not perf_cool:
+		_heat = clampf(_heat + float(spec["heat"]), 0.0, 1.0)
+		_cool_delay = 0.36
+		if _heat >= 0.999:
+			_heat = 1.0
+			_overheated = true
+			_vent_failed_in_overheat = false
+			overheated_triggered.emit()
+	else:
+		_cool_delay = 0.14
 
 	if not overcharged:
-		_bloom_deg = minf(_bloom_deg + spread_bloom_per_shot_deg * lerpf(1.0, 0.35, ads_blend), max_bloom_deg)
+		_bloom_deg = minf(
+			_bloom_deg + float(spec["bloom"]) * lerpf(1.0, 0.35, ads_blend),
+			float(spec["max_bloom"])
+		)
 
-	var shot_damage: float = damage * (1.6 if overcharged else 1.0)
+	var muzzle_col: Color = spec["color"] as Color
+	if overcharged:
+		muzzle_col = Color(0.28, 0.96, 1.0, 0.96)
+	var recoil_mult: float = float(spec["recoil"])
+	if _viewmodel != null:
+		_viewmodel.trigger_fire(recoil_mult, muzzle_col)
+	if _crosshair_hud != null:
+		_crosshair_hud.pulse_recoil()
+	if _player != null:
+		_player.add_camera_shake(float(spec["shake"]) * lerpf(1.0, 0.55, ads_blend))
 
-	var origin: Vector3 = _camera.global_position
-	var cam_basis: Basis = _camera.global_transform.basis
+	fired.emit()
+	weapon_fired.emit(_weapon_index)
+
+	var dmg_mul: float = (1.55 if overcharged else 1.0) * (lerpf(0.52, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0)
+	var mode: String = spec["mode"] as String
+
+	if mode == "grenade":
+		_fire_grenade(float(spec["damage"]) * (1.5 if overcharged else 1.0), spread_deg)
+	elif mode == "railgun":
+		_fire_railgun(spec, spread_deg, dmg_mul, muzzle_col)
+	else:
+		var pellets: int = int(spec["pellets"])
+		_fire_hitscan_pellets(spec, pellets, spread_deg, dmg_mul, muzzle_col)
+
+
+func _sample_spread_direction(cam_basis: Basis, spread_deg: float) -> Vector3:
 	var forward: Vector3 = -cam_basis.z.normalized()
 	if spread_deg > 0.001:
 		var spread_rad: float = deg_to_rad(spread_deg)
@@ -113,62 +493,471 @@ func _fire(spread_deg: float, ads_blend: float, overcharged: bool = false) -> vo
 		var right: Vector3 = cam_basis.x.normalized()
 		var up: Vector3 = cam_basis.y.normalized()
 		forward = (forward + right * (cos(angle) * radius) + up * (sin(angle) * radius)).normalized()
-	var end_pos: Vector3 = origin + forward * max_range
+	return forward
 
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
-	query.collision_mask = 1 | 2 | 8 | 16
+
+func _check_water_ray(origin: Vector3, forward: Vector3, max_dist: float) -> void:
+	if _hollow_sphere == null or _water_sphere == null:
+		return
+	var rel_origin: Vector3 = origin - _hollow_sphere.global_position
+	var water_r: float = _hollow_sphere.get_water_radius()
+	var b: float = rel_origin.dot(forward)
+	var c: float = rel_origin.dot(rel_origin) - water_r * water_r
+	var disc: float = b * b - c
+	if disc >= 0.0:
+		var t_water: float = -b + sqrt(disc)
+		if t_water > 0.05 and t_water < max_dist:
+			var w_hit: Vector3 = origin + forward * t_water
+			var w_dir: Vector3 = (w_hit - _hollow_sphere.global_position).normalized()
+			if _hollow_sphere.is_underwater_at(w_dir, 0.02):
+				_water_sphere.spawn_splash(w_hit, -w_dir, 0.55)
+				water_hit.emit()
+
+
+func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dmg_mul: float, tracer_col: Color) -> void:
+	var origin: Vector3 = _camera.global_position
+	var cam_basis: Basis = _camera.global_transform.basis
+	var muzzle_pos: Vector3 = _viewmodel.get_muzzle_global_position() if _viewmodel != null else origin - cam_basis.z * 0.5
+	var max_r: float = float(spec["range"])
+	var base_dmg: float = float(spec["damage"]) * dmg_mul
+	var hs_mult: float = float(spec["hs_mult"])
+	var knockback: float = float(spec["knockback"])
+	var radius: float = float(spec["radius"])
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var exclude_arr: Array[RID] = []
 	if _player != null:
-		query.exclude = [_player.get_rid()]
+		exclude_arr.append(_player.get_rid())
+
+	var any_hit: bool = false
+	var any_hs: bool = false
+	var any_kill: bool = false
+	var brute_killed: bool = false
+	var zombie_dmg_sum: Dictionary = {}
+
+	for _p: int in range(pellets):
+		var forward: Vector3 = _sample_spread_direction(cam_basis, spread_deg)
+		var end_pos: Vector3 = origin + forward * max_r
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
+		query.collision_mask = 1 | 2 | 8 | 16
+		query.exclude = exclude_arr
+		var result: Dictionary = space_state.intersect_ray(query)
+
+		var hit_pos: Vector3 = end_pos
+		var hit_normal: Vector3 = -forward
+		var has_hit: bool = not result.is_empty()
+		if has_hit:
+			hit_pos = result["position"] as Vector3
+			hit_normal = result["normal"] as Vector3
+
+		_check_water_ray(origin, forward, origin.distance_to(hit_pos))
+		_spawn_tracer(muzzle_pos, hit_pos, tracer_col, radius, 0.075)
+
+		if has_hit:
+			_spawn_impact_spark(hit_pos, hit_normal, tracer_col)
+			var info: Dictionary = _apply_hit_to_collider(result["collider"] as Object, base_dmg, hit_pos, hit_normal, hs_mult, knockback)
+			if bool(info["hit"]):
+				any_hit = true
+				var is_hs: bool = bool(info["headshot"])
+				var killed: bool = bool(info["killed"])
+				if is_hs:
+					any_hs = true
+				if killed:
+					any_kill = true
+					if bool(info["is_brute"]):
+						brute_killed = true
+				var target_id: int = int(info["id"])
+				if target_id != 0 and float(info["damage"]) > 0.0:
+					if not zombie_dmg_sum.has(target_id):
+						zombie_dmg_sum[target_id] = {"dmg": 0.0, "pos": hit_pos, "crit": false}
+					var rec: Dictionary = zombie_dmg_sum[target_id] as Dictionary
+					rec["dmg"] = float(rec["dmg"]) + float(info["damage"])
+					rec["pos"] = hit_pos
+					rec["crit"] = bool(rec["crit"]) or is_hs
+
+	for rec_var: Variant in zombie_dmg_sum.values():
+		var rec: Dictionary = rec_var as Dictionary
+		_spawn_damage_number(rec["pos"] as Vector3, float(rec["dmg"]), bool(rec["crit"]))
+
+	if any_hit:
+		hit_target.emit()
+		if _crosshair_hud != null:
+			_crosshair_hud.flash_hitmarker(any_hs, any_kill)
+		if any_hs:
+			headshot_scored.emit(any_kill, brute_killed)
+		elif brute_killed:
+			heavy_kill_hitstop.emit()
+
+
+func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_col: Color) -> void:
+	var origin: Vector3 = _camera.global_position
+	var cam_basis: Basis = _camera.global_transform.basis
+	var muzzle_pos: Vector3 = _viewmodel.get_muzzle_global_position() if _viewmodel != null else origin - cam_basis.z * 0.5
+	var forward: Vector3 = _sample_spread_direction(cam_basis, spread_deg)
+	var max_r: float = float(spec["range"])
+	var base_dmg: float = float(spec["damage"]) * dmg_mul
+	var hs_mult: float = float(spec["hs_mult"])
+	var knockback: float = float(spec["knockback"])
+	var radius: float = float(spec["radius"])
 
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var result: Dictionary = space_state.intersect_ray(query)
+	var exclude_list: Array[RID] = []
+	if _player != null:
+		exclude_list.append(_player.get_rid())
 
-	var hit_pos: Vector3 = end_pos
-	var hit_normal: Vector3 = -forward
-	var has_hit: bool = not result.is_empty()
-	if has_hit:
-		hit_pos = result["position"] as Vector3
-		hit_normal = result["normal"] as Vector3
+	var cur_origin: Vector3 = origin
+	var end_pos: Vector3 = origin + forward * max_r
+	var final_hit_pos: Vector3 = end_pos
+	var any_hit: bool = false
+	var any_hs: bool = false
+	var kills: int = 0
+	var brute_killed: bool = false
 
-	# Check bullet intersection against the concentric water sphere surface.
-	if _hollow_sphere != null and _water_sphere != null:
-		var rel_origin: Vector3 = origin - _hollow_sphere.global_position
-		var water_r: float = _hollow_sphere.get_water_radius()
-		var b: float = rel_origin.dot(forward)
-		var c: float = rel_origin.dot(rel_origin) - water_r * water_r
-		var disc: float = b * b - c
-		if disc >= 0.0:
-			var t_water: float = -b + sqrt(disc)
-			var solid_dist: float = origin.distance_to(hit_pos)
-			if t_water > 0.05 and t_water < solid_dist:
-				var w_hit: Vector3 = origin + forward * t_water
-				var w_dir: Vector3 = (w_hit - _hollow_sphere.global_position).normalized()
-				if _hollow_sphere.is_underwater_at(w_dir, 0.02):
-					_water_sphere.spawn_splash(w_hit, -w_dir, 0.55)
-					water_hit.emit()
+	for _step: int in range(8):
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cur_origin, end_pos)
+		query.collision_mask = 1 | 2 | 8 | 16
+		query.exclude = exclude_list
+		var result: Dictionary = space_state.intersect_ray(query)
+		if result.is_empty():
+			break
 
-	var muzzle_pos: Vector3 = _viewmodel.get_muzzle_global_position() if _viewmodel != null else origin + forward * 0.5
-	_spawn_tracer(muzzle_pos, hit_pos, overcharged)
-
-	if has_hit:
-		_spawn_impact_spark(hit_pos, hit_normal)
+		var hit_pos: Vector3 = result["position"] as Vector3
+		var hit_normal: Vector3 = result["normal"] as Vector3
 		var collider: Object = result["collider"] as Object
-		if collider != null:
-			if collider.has_method("on_hit"):
-				collider.call("on_hit", shot_damage, hit_pos, hit_normal)
-				hit_target.emit()
-				if _crosshair_hud != null:
-					_crosshair_hud.flash_hitmarker()
-			elif collider is Node:
-				var parent: Node = (collider as Node).get_parent()
-				if parent != null and parent.has_method("on_hit"):
-					parent.call("on_hit", shot_damage, hit_pos, hit_normal)
-					hit_target.emit()
-					if _crosshair_hud != null:
-						_crosshair_hud.flash_hitmarker()
+		_spawn_impact_spark(hit_pos, hit_normal, tracer_col)
+		final_hit_pos = hit_pos
+
+		var info: Dictionary = _apply_hit_to_collider(collider, base_dmg, hit_pos, hit_normal, hs_mult, knockback)
+		if bool(info["hit"]):
+			any_hit = true
+			if bool(info["headshot"]):
+				any_hs = true
+			if bool(info["killed"]):
+				kills += 1
+				if bool(info["is_brute"]):
+					brute_killed = true
+			if float(info["damage"]) > 0.0:
+				_spawn_damage_number(hit_pos, float(info["damage"]), bool(info["headshot"]) or float(info["damage"]) >= 95.0)
+			if collider is CollisionObject3D:
+				exclude_list.append((collider as CollisionObject3D).get_rid())
+			cur_origin = hit_pos + forward * 0.25
+			continue
+		break
+
+	_check_water_ray(origin, forward, origin.distance_to(final_hit_pos))
+	_spawn_tracer(muzzle_pos, final_hit_pos, tracer_col, radius, 0.22)
+	# Bright white core beam for crisp railgun silhouette.
+	_spawn_tracer(muzzle_pos, final_hit_pos, Color(1.0, 0.96, 1.0, 0.95), radius * 0.42, 0.14)
+
+	if any_hit:
+		hit_target.emit()
+		if _crosshair_hud != null:
+			_crosshair_hud.flash_hitmarker(any_hs, kills > 0)
+		if any_hs:
+			headshot_scored.emit(kills > 0, brute_killed)
+		if kills >= 2 or brute_killed:
+			heavy_kill_hitstop.emit()
 
 
-func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, overcharged: bool = false) -> void:
+func _fire_grenade(blast_damage: float, spread_deg: float) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null or _camera == null:
+		return
+
+	var cam_basis: Basis = _camera.global_transform.basis
+	var forward: Vector3 = _sample_spread_direction(cam_basis, spread_deg)
+	var start_pos: Vector3 = _camera.global_position + forward * 0.85
+	var center: Vector3 = _hollow_sphere.global_position if _hollow_sphere != null else Vector3.ZERO
+	var local_up: Vector3 = (center - start_pos).normalized()
+	var launch_vel: Vector3 = forward * GRENADE_SPEED + local_up * 4.2
+
+	var g_root: Node3D = Node3D.new()
+	g_root.name = "PlasmaGrenade"
+	var core: MeshInstance3D = MeshInstance3D.new()
+	core.mesh = _grenade_core_mesh
+	core.material_override = _grenade_core_mat
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g_root.add_child(core)
+
+	var halo: MeshInstance3D = MeshInstance3D.new()
+	halo.mesh = _grenade_halo_mesh
+	halo.material_override = _grenade_halo_mat
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g_root.add_child(halo)
+
+	scene_root.add_child(g_root)
+	g_root.global_position = start_pos
+
+	_active_grenades.append({
+		"node": g_root,
+		"pos": start_pos,
+		"vel": launch_vel,
+		"life": 3.2,
+		"damage": blast_damage,
+	})
+
+
+func _update_grenades(delta: float) -> void:
+	if _active_grenades.is_empty():
+		return
+	var center: Vector3 = _hollow_sphere.global_position if _hollow_sphere != null else Vector3.ZERO
+	var water_r: float = _hollow_sphere.get_water_radius() if _hollow_sphere != null else -1.0
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var exclude_arr: Array[RID] = []
+	if _player != null:
+		exclude_arr.append(_player.get_rid())
+
+	for i: int in range(_active_grenades.size() - 1, -1, -1):
+		var g: Dictionary = _active_grenades[i]
+		var node: Node3D = g["node"] as Node3D
+		if not is_instance_valid(node):
+			_active_grenades.remove_at(i)
+			continue
+
+		var pos: Vector3 = g["pos"] as Vector3
+		var vel: Vector3 = g["vel"] as Vector3
+		var life: float = float(g["life"]) - delta
+		var dmg: float = float(g["damage"])
+
+		# Inverted hollow-sphere gravity bends grenade arcs outward toward the terrain wall.
+		var offset: Vector3 = pos - center
+		var radial_out: Vector3 = offset.normalized() if offset.length_squared() > 0.01 else Vector3.DOWN
+		vel += radial_out * (GRENADE_GRAVITY * delta)
+		var next_pos: Vector3 = pos + vel * delta
+
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(pos, next_pos)
+		query.collision_mask = 1 | 2 | 8 | 16
+		query.exclude = exclude_arr
+		var hit: Dictionary = space_state.intersect_ray(query)
+
+		var hit_water: bool = false
+		if water_r > 0.0 and _hollow_sphere != null and offset.length() < water_r and (next_pos - center).length() >= water_r:
+			var w_dir: Vector3 = (next_pos - center).normalized()
+			if _hollow_sphere.is_underwater_at(w_dir, 0.02):
+				hit_water = true
+				next_pos = center + w_dir * water_r
+
+		if not hit.is_empty():
+			var hit_pos: Vector3 = hit["position"] as Vector3
+			var hit_up: Vector3 = (center - hit_pos).normalized()
+			node.queue_free()
+			_active_grenades.remove_at(i)
+			_detonate_plasma_grenade(hit_pos, hit_up, dmg)
+		elif hit_water:
+			var w_up: Vector3 = (center - next_pos).normalized()
+			if _water_sphere != null:
+				_water_sphere.spawn_splash(next_pos, w_up, 1.35)
+				water_hit.emit()
+			node.queue_free()
+			_active_grenades.remove_at(i)
+			_detonate_plasma_grenade(next_pos, w_up, dmg)
+		elif life <= 0.0:
+			var exp_up: Vector3 = (center - pos).normalized()
+			node.queue_free()
+			_active_grenades.remove_at(i)
+			_detonate_plasma_grenade(pos, exp_up, dmg)
+		else:
+			g["pos"] = next_pos
+			g["vel"] = vel
+			g["life"] = life
+			node.global_position = next_pos
+
+
+func _detonate_plasma_grenade(origin: Vector3, up_dir: Vector3, max_dmg: float) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = GRENADE_BLAST_RADIUS
+	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	params.shape = sphere
+	params.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.45)
+	params.collision_mask = 2 | 4 | 8 | 16
+
+	var hits: Array[Dictionary] = space_state.intersect_shape(params, 32)
+	var seen_ids: Dictionary = {}
+	var any_hit: bool = false
+	var any_kill: bool = false
+	var brute_killed: bool = false
+
+	for h: Dictionary in hits:
+		var col: Object = h.get("collider") as Object
+		if col == null:
+			continue
+		var cid: int = col.get_instance_id()
+		if seen_ids.has(cid):
+			continue
+		seen_ids[cid] = true
+
+		if col is PlayerController:
+			# Safe rocket-jump impulse with zero self-damage.
+			var pc: PlayerController = col as PlayerController
+			var to_p: Vector3 = pc.global_position - origin
+			var dist: float = to_p.length()
+			var push_dir: Vector3 = to_p.normalized() if dist > 0.05 else up_dir
+			var force: float = lerpf(10.5, 2.8, clampf(dist / GRENADE_BLAST_RADIUS, 0.0, 1.0))
+			pc.apply_impulse((push_dir + up_dir * 0.78).normalized() * force)
+			continue
+
+		var target_pos: Vector3 = (col as Node3D).global_position if col is Node3D else origin
+		var dist_t: float = target_pos.distance_to(origin)
+		var falloff: float = lerpf(1.0, 0.35, clampf(dist_t / GRENADE_BLAST_RADIUS, 0.0, 1.0))
+		var blast_dmg: float = max_dmg * falloff
+		var push_n: Vector3 = (origin - target_pos).normalized() if dist_t > 0.05 else -up_dir
+		var info: Dictionary = _apply_hit_to_collider(col, blast_dmg, target_pos + up_dir * 0.8, push_n, 1.0, 11.5 * falloff)
+		if bool(info["hit"]):
+			any_hit = true
+			if bool(info["killed"]):
+				any_kill = true
+				if bool(info["is_brute"]):
+					brute_killed = true
+			if float(info["damage"]) > 0.0:
+				_spawn_damage_number(target_pos + up_dir * 1.4, float(info["damage"]), float(info["damage"]) >= 90.0)
+
+	if any_hit:
+		hit_target.emit()
+		if _crosshair_hud != null:
+			_crosshair_hud.flash_hitmarker(any_kill, any_kill)
+		if brute_killed:
+			heavy_kill_hitstop.emit()
+
+	if _player != null:
+		var pd: float = _player.global_position.distance_to(origin)
+		var shake_w: float = clampf(1.0 - pd / 28.0, 0.05, 0.34)
+		_player.add_camera_shake(shake_w)
+
+	_spawn_grenade_blast_fx(origin, up_dir)
+
+
+func _spawn_grenade_blast_fx(origin: Vector3, up_dir: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+
+	var fb_mat: StandardMaterial3D = StandardMaterial3D.new()
+	fb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fb_mat.albedo_color = Color(0.28, 1.0, 0.72, 0.90)
+	var fb: MeshInstance3D = MeshInstance3D.new()
+	fb.mesh = _blast_sphere_mesh
+	fb.material_override = fb_mat
+	fb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scene_root.add_child(fb)
+	fb.global_position = origin + up_dir * 0.4
+
+	var fb_tw: Tween = fb.create_tween()
+	fb_tw.set_parallel(true)
+	fb_tw.tween_property(fb, "scale", Vector3.ONE * 5.2, 0.28)
+	fb_tw.tween_property(fb_mat, "albedo_color:a", 0.0, 0.28)
+	fb_tw.set_parallel(false)
+	fb_tw.tween_callback(fb.queue_free)
+
+	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(0.62, 1.0, 0.90, 0.78)
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	ring.mesh = _blast_ring_mesh
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ref_axis: Vector3 = Vector3.FORWARD if absf(up_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+	var right: Vector3 = ref_axis.cross(up_dir).normalized()
+	var forward: Vector3 = up_dir.cross(right).normalized()
+	scene_root.add_child(ring)
+	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.2)
+
+	var r_tw: Tween = ring.create_tween()
+	r_tw.set_parallel(true)
+	r_tw.tween_property(ring, "scale", Vector3(GRENADE_BLAST_RADIUS, 1.0, GRENADE_BLAST_RADIUS), 0.30)
+	r_tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.30)
+	r_tw.set_parallel(false)
+	r_tw.tween_callback(ring.queue_free)
+
+	var sfx: Node = scene_root.get_node_or_null("SFXManager")
+	if sfx != null and sfx.has_method("play_explosion"):
+		sfx.call("play_explosion")
+
+
+func _apply_hit_to_collider(
+	collider: Object,
+	dmg: float,
+	hit_pos: Vector3,
+	hit_normal: Vector3,
+	hs_mult: float,
+	knockback: float
+) -> Dictionary:
+	var target: Object = null
+	if collider != null:
+		if collider.has_method("on_hit"):
+			target = collider
+		elif collider is Node:
+			var parent: Node = (collider as Node).get_parent()
+			if parent != null and parent.has_method("on_hit"):
+				target = parent
+
+	if target == null:
+		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_brute": false, "id": 0}
+
+	if target is ZombieNPC:
+		var res: Dictionary = (target as ZombieNPC).on_hit(dmg, hit_pos, hit_normal, hs_mult, knockback)
+		return {
+			"hit": true,
+			"damage": float(res.get("damage", dmg)),
+			"headshot": bool(res.get("headshot", false)),
+			"killed": bool(res.get("killed", false)),
+			"is_brute": bool(res.get("is_brute", false)),
+			"id": target.get_instance_id(),
+		}
+
+	target.call("on_hit", dmg, hit_pos, hit_normal)
+	return {"hit": true, "damage": dmg, "headshot": false, "killed": false, "is_brute": false, "id": target.get_instance_id()}
+
+
+func _spawn_damage_number(world_pos: Vector3, amount: float, is_crit: bool) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null or amount < 1.0:
+		return
+
+	while _active_dmg_labels.size() >= MAX_DMG_LABELS:
+		var oldest: Label3D = _active_dmg_labels.pop_front()
+		if is_instance_valid(oldest):
+			oldest.queue_free()
+
+	var center: Vector3 = _hollow_sphere.global_position if _hollow_sphere != null else Vector3.ZERO
+	var up_dir: Vector3 = (center - world_pos).normalized()
+	var ref_axis: Vector3 = Vector3.RIGHT if absf(up_dir.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
+	var right: Vector3 = ref_axis.cross(up_dir).normalized()
+	var start_pos: Vector3 = world_pos + up_dir * 0.28 + right * _rng.randf_range(-0.18, 0.18)
+
+	var lbl: Label3D = Label3D.new()
+	lbl.text = ("%d!" % int(roundf(amount))) if (is_crit or amount >= 95.0) else ("%d" % int(roundf(amount)))
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.render_priority = 15
+	lbl.pixel_size = 0.0105 if is_crit else 0.0082
+	lbl.font_size = 42
+	lbl.outline_size = 10
+	lbl.modulate = Color(1.0, 0.84, 0.20, 1.0) if is_crit else Color(0.96, 0.98, 1.0, 0.96)
+	lbl.outline_modulate = Color(0.06, 0.08, 0.12, 0.92)
+	scene_root.add_child(lbl)
+	lbl.global_position = start_pos
+	_active_dmg_labels.append(lbl)
+
+	var end_pos: Vector3 = start_pos + up_dir * 0.95 + right * _rng.randf_range(-0.22, 0.22)
+	var tw: Tween = lbl.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lbl, "global_position", end_pos, 0.52).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.set_parallel(false)
+	tw.tween_callback(func() -> void:
+		_active_dmg_labels.erase(lbl)
+		if is_instance_valid(lbl):
+			lbl.queue_free()
+	)
+
+
+func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, color_val: Color, radius: float, duration: float) -> void:
 	var scene_root: Node = get_tree().current_scene
 	if scene_root == null:
 		return
@@ -178,11 +967,10 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, overcharged: bool = fal
 	if length < 0.05:
 		return
 
-	var radius: float = 0.016 if overcharged else 0.012
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.28, 0.95, 1.0, 0.95) if overcharged else Color(1.0, 0.9, 0.45, 0.92)
+	mat.albedo_color = color_val
 
 	var tracer: MeshInstance3D = MeshInstance3D.new()
 	tracer.mesh = _tracer_unit_mesh
@@ -198,11 +986,11 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, overcharged: bool = fal
 	scene_root.add_child(tracer)
 
 	var tween: Tween = tracer.create_tween()
-	tween.tween_property(mat, "albedo_color:a", 0.0, 0.07)
+	tween.tween_property(mat, "albedo_color:a", 0.0, duration)
 	tween.tween_callback(tracer.queue_free)
 
 
-func _spawn_impact_spark(hit_pos: Vector3, hit_normal: Vector3) -> void:
+func _spawn_impact_spark(hit_pos: Vector3, hit_normal: Vector3, color_val: Color) -> void:
 	var scene_root: Node = get_tree().current_scene
 	if scene_root == null:
 		return
@@ -210,7 +998,7 @@ func _spawn_impact_spark(hit_pos: Vector3, hit_normal: Vector3) -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1.0, 0.78, 0.25, 0.95)
+	mat.albedo_color = Color(color_val.r, color_val.g, color_val.b, 0.95)
 
 	var spark: MeshInstance3D = MeshInstance3D.new()
 	spark.mesh = _spark_mesh

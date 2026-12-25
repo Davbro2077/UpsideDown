@@ -52,6 +52,8 @@ var _left_arm_root: Node3D = null
 var _sprint_blend: float = 0.0
 var _crouch_blend: float = 0.0
 var _fire_sprint_lock: float = 0.0
+var _vent_anim: float = 0.0
+var _charge_ratio: float = 0.0
 var _optic_offset: Vector3 = Vector3(0.0, 0.24, 0.04)
 var _toon_shader: Shader = null
 var _toon_mat_cache: Dictionary = {}
@@ -175,6 +177,17 @@ func _process(delta: float) -> void:
 	var want_crouch: bool = _player != null and _player.is_crouching
 	_crouch_blend = lerpf(_crouch_blend, 1.0 if want_crouch else 0.0, clampf(delta * 10.0, 0.0, 1.0))
 
+	_vent_anim = maxf(_vent_anim - delta * 3.2, 0.0)
+	var vent_arc: float = sin(_vent_anim * PI)
+	var vent_rot: Vector3 = Vector3(0.18, 0.24, -0.38) * vent_arc
+	var vent_pos: Vector3 = Vector3(-0.028, 0.022, 0.025) * vent_arc
+	var slide_b: float = _player.slide_blend if _player != null else 0.0
+	var slide_rot: Vector3 = Vector3(0.04, 0.08, -0.22) * slide_b * (1.0 - ads_blend)
+	var charge_vib: Vector3 = Vector3.ZERO
+	if _charge_ratio > 0.02:
+		var amp: float = 0.0024 * _charge_ratio
+		charge_vib = Vector3(sin(_time * 83.0) * amp, cos(_time * 97.0) * amp, 0.012 * _charge_ratio)
+
 	var sprint_pos: Vector3 = Vector3(-0.065, -0.045, 0.035) * _sprint_blend * (1.0 - ads_blend)
 	var sprint_rot: Vector3 = Vector3(-0.12, 0.32, -0.18) * _sprint_blend * (1.0 - ads_blend)
 	var crouch_pos: Vector3 = Vector3(0.0, -0.015, 0.0) * _crouch_blend * (1.0 - ads_blend)
@@ -182,10 +195,10 @@ func _process(delta: float) -> void:
 	var air_pitch: float = clampf(-vertical_vel * 0.006, -0.08, 0.08) * (0.0 if grounded else motion_scale)
 
 	if _weapon_rig != null:
-		_weapon_rig.position = target_base + sprint_pos + crouch_pos + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
-		_weapon_rig.rotation = sprint_rot + crouch_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
+		_weapon_rig.position = target_base + sprint_pos + crouch_pos + vent_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
+		_weapon_rig.rotation = sprint_rot + crouch_rot + slide_rot + vent_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
 
-	# Muzzle flash timer
+	# Muzzle flash timer / railgun charge glow
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(_flash_timer - delta, 0.0)
 		var active: bool = _flash_timer > 0.0
@@ -193,6 +206,22 @@ func _process(delta: float) -> void:
 			_muzzle_flash.visible = active
 		if _muzzle_light != null:
 			_muzzle_light.light_energy = 3.2 if active else 0.0
+	elif _charge_ratio > 0.05:
+		if _muzzle_flash != null:
+			_muzzle_flash.visible = true
+			var cs: float = lerpf(0.28, 1.15, _charge_ratio)
+			_muzzle_flash.scale = Vector3(cs, cs, cs)
+			var fm: StandardMaterial3D = _muzzle_flash.material_override as StandardMaterial3D
+			if fm != null:
+				fm.albedo_color = Color(0.86, 0.42, 1.0, 0.92)
+		if _muzzle_light != null:
+			_muzzle_light.light_color = Color(0.86, 0.42, 1.0)
+			_muzzle_light.light_energy = _charge_ratio * 2.1
+	else:
+		if _muzzle_flash != null and _muzzle_flash.visible:
+			_muzzle_flash.visible = false
+		if _muzzle_light != null and _muzzle_light.light_energy > 0.0:
+			_muzzle_light.light_energy = 0.0
 
 
 func equip_blaster(index: int, animate: bool = true) -> void:
@@ -252,22 +281,34 @@ func get_current_blaster_index() -> int:
 	return _current_blaster_index
 
 
-func trigger_fire() -> void:
+func trigger_fire(recoil_mult: float = 1.0, muzzle_color: Color = Color(1.0, 0.85, 0.35, 1.0)) -> void:
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
-	var recoil_scale: float = lerpf(1.0, 0.42, ads_blend)
-	var flash_scale: float = lerpf(1.0, 0.65, ads_blend)
+	var recoil_scale: float = lerpf(1.0, 0.42, ads_blend) * recoil_mult
+	var flash_scale: float = lerpf(1.0, 0.65, ads_blend) * clampf(0.75 + recoil_mult * 0.25, 0.75, 1.45)
 	_recoil_pos += Vector3(0.0, 0.024, 0.095) * recoil_scale
 	_recoil_rot += Vector3(0.13, 0.0, _rng.randf_range(-0.03, 0.03)) * recoil_scale
 	_trigger_pull = 1.0
 	_fire_sprint_lock = 0.28
-	_flash_timer = 0.05
+	_flash_timer = 0.055
 	if _muzzle_flash != null:
 		_muzzle_flash.visible = true
 		var s: float = _rng.randf_range(0.85, 1.35) * flash_scale
 		_muzzle_flash.scale = Vector3(s, s, s)
 		_muzzle_flash.rotation.z = _rng.randf_range(0.0, TAU)
+		var fm: StandardMaterial3D = _muzzle_flash.material_override as StandardMaterial3D
+		if fm != null:
+			fm.albedo_color = muzzle_color
 	if _muzzle_light != null:
+		_muzzle_light.light_color = Color(muzzle_color.r, muzzle_color.g, muzzle_color.b)
 		_muzzle_light.light_energy = 3.2 * flash_scale
+
+
+func trigger_vent() -> void:
+	_vent_anim = 1.0
+
+
+func set_charge_ratio(ratio: float) -> void:
+	_charge_ratio = clampf(ratio, 0.0, 1.0)
 
 
 func get_muzzle_global_position() -> Vector3:

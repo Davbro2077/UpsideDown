@@ -64,6 +64,14 @@ func _process(delta: float) -> void:
 	var left_lift: float = -maxf(0.0, cos(phase)) * 0.65 * _move_blend
 	var right_lift: float = -maxf(0.0, -cos(phase)) * 0.65 * _move_blend
 
+	var slide_k: float = _player.slide_blend
+	if slide_k > 0.05:
+		_left_hip.rotation.x = lerpf(_left_hip.rotation.x, -0.55, slide_k)
+		_left_knee.rotation.x = lerpf(_left_knee.rotation.x, -0.18, slide_k)
+		_right_hip.rotation.x = lerpf(_right_hip.rotation.x, 0.95, slide_k)
+		_right_knee.rotation.x = lerpf(_right_knee.rotation.x, -1.45, slide_k)
+		return
+
 	_left_hip.rotation.x = crouch_hip + left_swing
 	_left_knee.rotation.x = crouch_knee + left_lift
 	_right_hip.rotation.x = crouch_hip + right_swing
