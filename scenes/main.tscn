@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://scripts/world/sun_god_rays.gd" id="11_god_rays"]
 [ext_resource type="Script" path="res://scripts/world/sky_clouds.gd" id="12_clouds"]
 [ext_resource type="Script" path="res://scripts/world/zombie_spawner.gd" id="13_zombies"]
+[ext_resource type="Script" path="res://scripts/world/gravity_geyser_spawner.gd" id="14_geysers"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
@@ -191,6 +192,11 @@ draw_pass_1 = SubResource("BoxMesh_wind")
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
 script = ExtResource("2_grass")
 hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="GravityGeyserSpawner" type="Node3D" parent="."]
+script = ExtResource("14_geysers")
+hollow_sphere_path = NodePath("../HollowSphere")
+player_path = NodePath("../Player")
 
 [node name="PropScatter" type="Node3D" parent="." unique_id=1313950082]
 script = ExtResource("3_props")

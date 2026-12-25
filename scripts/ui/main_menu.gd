@@ -202,8 +202,8 @@ func _build_settings_panel() -> PanelContainer:
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -468.0
 	panel.offset_right = -48.0
-	panel.offset_top = -255.0
-	panel.offset_bottom = 255.0
+	panel.offset_top = -268.0
+	panel.offset_bottom = 268.0
 	panel.add_theme_stylebox_override("panel", _make_glass_panel_style(Color(0.05, 0.09, 0.14, 0.84), Color(0.98, 0.78, 0.38, 0.42)))
 
 	var margin: MarginContainer = MarginContainer.new()
@@ -296,6 +296,8 @@ func _build_settings_panel() -> PanelContainer:
 		{"icons": ["space_md_white.png"], "label": "Прыжок"},
 		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
 		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
+		{"icons": ["c_white.png"], "label": "Грави-удар (возд.)"},
+		{"icons": ["__badge:Q__"], "label": "Крюк-кошка"},
 		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
 		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
@@ -309,6 +311,23 @@ func _build_settings_panel() -> PanelContainer:
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_theme_constant_override("separation", 3)
 		for icon_name: String in (mk["icons"] as Array):
+			if icon_name.begins_with("__badge:") and icon_name.ends_with("__"):
+				var badge_txt: String = icon_name.substr(8, icon_name.length() - 10)
+				var pc: PanelContainer = PanelContainer.new()
+				pc.custom_minimum_size = Vector2(18.0, 18.0)
+				var sb_k: StyleBoxFlat = StyleBoxFlat.new()
+				sb_k.bg_color = Color(0.95, 0.97, 1.0, 0.95)
+				sb_k.set_corner_radius_all(4)
+				pc.add_theme_stylebox_override("panel", sb_k)
+				var l_k: Label = Label.new()
+				l_k.text = badge_txt
+				l_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				l_k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				l_k.add_theme_font_size_override("font_size", 10)
+				l_k.add_theme_color_override("font_color", Color(0.08, 0.12, 0.18, 1.0))
+				pc.add_child(l_k)
+				row.add_child(pc)
+				continue
 			var ipath: String = "res://assets/ui/controls/" + icon_name
 			if ResourceLoader.exists(ipath):
 				var tr: TextureRect = TextureRect.new()

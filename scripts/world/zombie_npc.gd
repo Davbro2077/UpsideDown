@@ -64,6 +64,8 @@ var _body_meshes: Array[MeshInstance3D] = []
 var _flash_mat: StandardMaterial3D = null
 var _hp_bar_root: Node3D = null
 var _hp_bar_fill: MeshInstance3D = null
+var _growl_player: AudioStreamPlayer3D = null
+var _growl_timer: float = 3.5
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -84,6 +86,7 @@ func _ready() -> void:
 	_build_visual()
 	_build_contact_shadow()
 	_build_hp_bar()
+	_build_growl_audio()
 	_last_check_pos = global_position
 
 	# Emerge smoothly from ground.
@@ -405,6 +408,22 @@ func _build_hp_bar() -> void:
 	_hp_bar_root.add_child(_hp_bar_fill)
 
 
+func _build_growl_audio() -> void:
+	if not resource_pool.has("growl_stream"):
+		return
+	var stream: AudioStreamWAV = resource_pool["growl_stream"] as AudioStreamWAV
+	if stream == null:
+		return
+	_growl_player = AudioStreamPlayer3D.new()
+	_growl_player.stream = stream
+	_growl_player.unit_size = 9.0
+	_growl_player.max_distance = 38.0
+	_growl_player.volume_db = -8.0
+	_growl_player.pitch_scale = 0.76 if archetype == Archetype.BRUTE else (1.22 if archetype == Archetype.RUNNER else 0.98)
+	add_child(_growl_player)
+	_growl_timer = _rng.randf_range(1.5, 5.0)
+
+
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
@@ -434,6 +453,12 @@ func _physics_process(delta: float) -> void:
 	var radial_dir: Vector3 = offset.normalized() if offset.length_squared() > 0.0001 else Vector3.DOWN
 	var desired_dir: Vector3 = Vector3.ZERO
 	var dist_to_player: float = global_position.distance_to(player.global_position) if (player != null and not player.is_dead) else 999.0
+	if _growl_player != null and dist_to_player < 34.0:
+		_growl_timer -= delta
+		if _growl_timer <= 0.0:
+			_growl_timer = _rng.randf_range(3.8, 6.5)
+			if not _growl_player.playing:
+				_growl_player.play()
 	_sense_timer -= delta
 	var run_sense: bool = _sense_timer <= 0.0
 	if run_sense:

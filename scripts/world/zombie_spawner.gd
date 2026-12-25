@@ -137,6 +137,8 @@ void fragment() {
 	var shadow_mat: ShaderMaterial = ShaderMaterial.new()
 	shadow_mat.shader = shadow_shader
 
+	var growl_stream: AudioStreamWAV = _build_growl_wav()
+
 	_resource_pool = {
 		"packed": packed_map,
 		"aabb": aabb_map,
@@ -155,8 +157,37 @@ void fragment() {
 		"hit_vfx_packed": hit_vfx_packed,
 		"shadow_mesh": shadow_mesh,
 		"shadow_mat": shadow_mat,
+		"growl_stream": growl_stream,
 		"burst_mats": {},
 	}
+
+
+func _build_growl_wav() -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var duration: float = 0.34
+	var count: int = int(duration * float(mix_rate))
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(count * 2)
+	var phase: float = 0.0
+	var prev: float = 0.0
+	var local_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	local_rng.seed = 404
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var secs: float = float(i) / float(mix_rate)
+		var freq: float = lerpf(115.0, 78.0, t) + sin(TAU * 18.0 * secs) * 14.0
+		phase += TAU * maxf(freq, 40.0) / float(mix_rate)
+		var env: float = sin(t * PI) * pow(1.0 - t, 0.55)
+		var tone: float = sin(phase) * 0.62 + sin(phase * 2.0) * 0.24
+		prev = lerpf(prev, local_rng.randf_range(-1.0, 1.0), 0.24)
+		var s_val: float = clampf((tone + prev * 0.55) * env, -1.0, 1.0)
+		data.encode_s16(i * 2, clampi(int(s_val * 32767.0), -32768, 32767))
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
 
 
 func _measure_aabb(root: Node3D) -> AABB:
@@ -238,6 +269,11 @@ func get_killed_total() -> int:
 func get_active_count() -> int:
 	_prune_invalid()
 	return _active_zombies.size()
+
+
+func get_active_zombies() -> Array[ZombieNPC]:
+	_prune_invalid()
+	return _active_zombies
 
 
 func _spawn_one_zombie() -> void:

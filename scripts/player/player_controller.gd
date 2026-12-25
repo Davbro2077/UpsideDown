@@ -12,10 +12,15 @@ signal health_changed(current: float, maximum: float)
 signal player_damaged(amount: float)
 signal player_died
 signal slide_started
+signal gravity_slam_landed(world_pos: Vector3, up_dir: Vector3, intensity: float)
+signal grapple_fired(anchor_pos: Vector3)
 
 const SLIDE_DURATION: float = 0.68
 const SLIDE_COOLDOWN: float = 0.95
 const SLIDE_EYE_Y: float = 1.08
+const GRAPPLE_MAX_DIST: float = 64.0
+const GRAPPLE_COOLDOWN: float = 2.4
+const GRAPPLE_MAX_TIME: float = 1.15
 
 @export var hollow_sphere_path: NodePath
 @export var max_hp: float = 100.0
@@ -77,6 +82,12 @@ var _slide_dir: Vector3 = Vector3.ZERO
 var _was_crouch_pressed: bool = false
 var _shake_trauma: float = 0.0
 var _shake_time: float = 0.0
+var _is_slamming: bool = false
+var _is_grappling: bool = false
+var _grapple_point: Vector3 = Vector3.ZERO
+var _grapple_timer: float = 0.0
+var _grapple_cooldown_timer: float = 0.0
+var _grapple_beam: MeshInstance3D = null
 
 
 func _ready() -> void:
@@ -106,8 +117,115 @@ func _ready() -> void:
 
 	if _camera != null:
 		_camera.current = true
+	_build_grapple_beam()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	health_changed.emit(current_hp, max_hp)
+
+
+func _build_grapple_beam() -> void:
+	var bm: CylinderMesh = CylinderMesh.new()
+	bm.top_radius = 0.024
+	bm.bottom_radius = 0.024
+	bm.height = 1.0
+	bm.radial_segments = 6
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.26, 0.96, 1.0, 0.88)
+	_grapple_beam = MeshInstance3D.new()
+	_grapple_beam.name = "GrappleBeam"
+	_grapple_beam.mesh = bm
+	_grapple_beam.material_override = mat
+	_grapple_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grapple_beam.top_level = true
+	_grapple_beam.visible = false
+	add_child(_grapple_beam)
+
+
+func _process(_delta: float) -> void:
+	if _grapple_beam == null:
+		return
+	if not _is_grappling:
+		if _grapple_beam.visible:
+			_grapple_beam.visible = false
+		return
+	var start_pos: Vector3 = global_position + up_direction * 1.55 - global_transform.basis.x * 0.28
+	var vec: Vector3 = _grapple_point - start_pos
+	var len_v: float = vec.length()
+	if len_v < 0.1:
+		_grapple_beam.visible = false
+		return
+	var up_v: Vector3 = vec / len_v
+	var ref_axis: Vector3 = Vector3.RIGHT if absf(up_v.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
+	var fwd_v: Vector3 = ref_axis.cross(up_v).normalized()
+	var right_v: Vector3 = up_v.cross(fwd_v).normalized()
+	_grapple_beam.visible = true
+	_grapple_beam.global_transform = Transform3D(Basis(right_v, up_v * len_v, fwd_v), (start_pos + _grapple_point) * 0.5)
+
+
+func is_grappling() -> bool:
+	return _is_grappling
+
+
+func get_grapple_cooldown_ratio() -> float:
+	return clampf(1.0 - _grapple_cooldown_timer / GRAPPLE_COOLDOWN, 0.0, 1.0)
+
+
+func get_grapple_cooldown_remaining() -> float:
+	return _grapple_cooldown_timer
+
+
+func try_grapple() -> bool:
+	if is_dead or _camera == null:
+		return false
+	if _is_grappling:
+		_is_grappling = false
+		return true
+	if _grapple_cooldown_timer > 0.0:
+		return false
+
+	var origin: Vector3 = _camera.global_position
+	var fwd: Vector3 = -_camera.global_transform.basis.z.normalized()
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + fwd * GRAPPLE_MAX_DIST)
+	query.collision_mask = 1 | 2 | 8
+	query.exclude = [get_rid()]
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return false
+	var target_pt: Vector3 = hit["position"] as Vector3
+	if origin.distance_to(target_pt) < 4.5:
+		return false
+
+	_is_grappling = true
+	_is_slamming = false
+	is_sliding = false
+	_slide_timer = 0.0
+	_grapple_point = target_pt
+	_grapple_timer = GRAPPLE_MAX_TIME
+	_grapple_cooldown_timer = GRAPPLE_COOLDOWN
+	grapple_fired.emit(_grapple_point)
+	return true
+
+
+func launch_from_geyser(geyser_up: Vector3, launch_speed_val: float = 31.5) -> void:
+	if is_dead:
+		return
+	is_sliding = false
+	_is_grappling = false
+	_is_slamming = false
+	_slide_timer = 0.0
+	_coyote_timer = 0.0
+	var up_n: Vector3 = geyser_up.normalized()
+	var h_vel: Vector3 = velocity - up_n * velocity.dot(up_n)
+	if h_vel.length() < 8.5 and _camera != null:
+		var look_h: Vector3 = -_camera.global_transform.basis.z
+		look_h -= up_n * look_h.dot(up_n)
+		if look_h.length_squared() > 0.001:
+			h_vel = look_h.normalized() * 8.5
+	else:
+		h_vel *= 1.28
+	velocity = h_vel + up_n * maxf(launch_speed_val, velocity.dot(up_n))
+	add_camera_shake(0.18)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -120,6 +238,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 				get_viewport().set_input_as_handled()
+			return
+
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_Q and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			try_grapple()
 			return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -191,8 +315,21 @@ func _physics_process(delta: float) -> void:
 	var crouch_just_pressed: bool = want_crouch and not _was_crouch_pressed
 	_was_crouch_pressed = want_crouch
 	_slide_cooldown_timer = maxf(_slide_cooldown_timer - delta, 0.0)
+	_grapple_cooldown_timer = maxf(_grapple_cooldown_timer - delta, 0.0)
 
-	if not is_sliding and is_on_floor() and crouch_just_pressed and _slide_cooldown_timer <= 0.0 and (Input.is_action_pressed("sprint") or horizontal_speed_ratio > 1.08) and horizontal_vel.length() > 4.5:
+	# Gravity Slam activation when high above the sphere interior wall.
+	var radial_dir_cur: Vector3 = offset.normalized()
+	var cur_alt: float = 0.0
+	if _hollow_sphere != null:
+		cur_alt = maxf(0.0, _hollow_sphere.get_surface_radius_at(radial_dir_cur) - offset.length())
+	if not _is_slamming and not is_on_floor() and crouch_just_pressed and cur_alt >= 3.6:
+		_is_slamming = true
+		_is_grappling = false
+		is_sliding = false
+		vertical_speed = -33.0
+		_slide_timer = 0.0
+
+	if not is_sliding and not _is_grappling and is_on_floor() and crouch_just_pressed and _slide_cooldown_timer <= 0.0 and (Input.is_action_pressed("sprint") or horizontal_speed_ratio > 1.08) and horizontal_vel.length() > 4.5:
 		is_sliding = true
 		is_crouching = true
 		_slide_timer = SLIDE_DURATION
@@ -279,6 +416,31 @@ func _physics_process(delta: float) -> void:
 		else:
 			vertical_speed -= gravity * delta
 
+	if _is_grappling:
+		_grapple_timer -= delta
+		var to_anchor: Vector3 = _grapple_point - (global_position + target_up * 1.35)
+		var dist_a: float = to_anchor.length()
+		if Input.is_action_just_pressed("jump"):
+			# Grapple-slingshot jump boost preserving momentum.
+			_is_grappling = false
+			velocity += target_up * (jump_velocity * 0.85)
+			jumped.emit()
+		elif dist_a < 3.0 or _grapple_timer <= 0.0:
+			_is_grappling = false
+		else:
+			var pull_vel: Vector3 = (to_anchor / dist_a) * 27.5 + wish_dir * 5.5
+			velocity = velocity.lerp(pull_vel, clampf(delta * 11.0, 0.0, 1.0))
+			move_and_slide()
+			is_grounded = is_on_floor()
+			vertical_velocity_local = velocity.dot(target_up)
+			horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
+			if _camera != null:
+				_camera.fov = lerpf(_camera.fov, lerpf(92.0, custom_ads_fov, ads_blend), clampf(delta * 10.0, 0.0, 1.0))
+			return
+
+	if _is_slamming:
+		vertical_speed = minf(vertical_speed, -31.0)
+
 	vertical_speed = clampf(vertical_speed, -max_vertical_speed, max_vertical_speed)
 	var was_grounded: bool = is_grounded
 	var prev_vertical_speed: float = vertical_speed
@@ -289,6 +451,10 @@ func _physics_process(delta: float) -> void:
 	is_grounded = is_on_floor()
 	vertical_velocity_local = velocity.dot(target_up)
 	horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
+	if is_grounded and not was_grounded and _is_slamming:
+		_is_slamming = false
+		add_camera_shake(0.38)
+		gravity_slam_landed.emit(global_position, target_up, 1.0)
 	if is_grounded and not was_grounded and prev_vertical_speed < -2.5:
 		landed.emit(absf(prev_vertical_speed))
 		if is_in_water and _hollow_sphere != null:
@@ -393,6 +559,12 @@ func reset_vitality() -> void:
 	_slide_cooldown_timer = 0.0
 	_was_crouch_pressed = false
 	_shake_trauma = 0.0
+	_is_slamming = false
+	_is_grappling = false
+	_grapple_timer = 0.0
+	_grapple_cooldown_timer = 0.0
+	if _grapple_beam != null:
+		_grapple_beam.visible = false
 	overcharge_timer = 0.0
 	_hurt_cooldown = 0.0
 	_regen_delay = 0.0

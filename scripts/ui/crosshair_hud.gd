@@ -50,6 +50,9 @@ var _overcharge_label: Label = null
 var _hp_label: Label = null
 var _hp_lag_bar: ColorRect = null
 var _hp_fill_bar: ColorRect = null
+var _radar: SphericalRadar = null
+var _grapple_label: Label = null
+var _player_ref: PlayerController = null
 var _pause_overlay: ColorRect = null
 var _pause_main_card: PanelContainer = null
 var _pause_controls_card: PanelContainer = null
@@ -89,6 +92,19 @@ func _process(delta: float) -> void:
 	# Smooth trailing HP bar animation.
 	_hp_lag_ratio = lerpf(_hp_lag_ratio, _hp_ratio, clampf(delta * 3.8, 0.0, 1.0))
 	_update_hp_bars()
+
+	if _grapple_label != null and _player_ref != null and is_instance_valid(_player_ref):
+		if _player_ref.is_grappling():
+			_grapple_label.text = "[Q] ТРОС АКТИВЕН"
+			_grapple_label.add_theme_color_override("font_color", Color(0.32, 1.0, 0.88, 0.98))
+		else:
+			var rem: float = _player_ref.get_grapple_cooldown_remaining()
+			if rem > 0.05:
+				_grapple_label.text = "[Q] КРЮК: %.1f с" % rem
+				_grapple_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.94, 0.72))
+			else:
+				_grapple_label.text = "[Q] КРЮК: ГОТОВ"
+				_grapple_label.add_theme_color_override("font_color", Color(0.36, 0.94, 1.0, 0.96))
 
 	if _fps_label != null:
 		_fps_timer -= delta
@@ -171,6 +187,20 @@ func set_overcharge(remaining: float) -> void:
 
 func set_graphics_mode(label_text: String) -> void:
 	_gfx_mode_label = label_text
+
+
+func bind_radar_sources(
+	p: PlayerController,
+	zs: ZombieSpawner,
+	gs: GravityGeyserSpawner,
+	sp: ShooterPropSpawner
+) -> void:
+	_player_ref = p
+	if _radar != null:
+		_radar.player = p
+		_radar.zombie_spawner = zs
+		_radar.geyser_spawner = gs
+		_radar.shooter_props = sp
 
 
 func set_paused_overlay(visible_state: bool) -> void:
@@ -431,6 +461,38 @@ func _build_ui() -> void:
 	_hp_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	track.add_child(_hp_fill_bar)
 
+	# Bottom-right holographic spherical radar & grapple cooldown badge (isolated corner).
+	_radar = SphericalRadar.new()
+	_radar.name = "SphericalRadar"
+	_radar.anchor_left = 1.0
+	_radar.anchor_top = 1.0
+	_radar.anchor_right = 1.0
+	_radar.anchor_bottom = 1.0
+	_radar.offset_left = -144.0
+	_radar.offset_right = -20.0
+	_radar.offset_top = -162.0
+	_radar.offset_bottom = -38.0
+	add_child(_radar)
+
+	_grapple_label = Label.new()
+	_grapple_label.text = "[Q] КРЮК: ГОТОВ"
+	_grapple_label.anchor_left = 1.0
+	_grapple_label.anchor_top = 1.0
+	_grapple_label.anchor_right = 1.0
+	_grapple_label.anchor_bottom = 1.0
+	_grapple_label.offset_left = -160.0
+	_grapple_label.offset_right = -20.0
+	_grapple_label.offset_top = -36.0
+	_grapple_label.offset_bottom = -16.0
+	_grapple_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_grapple_label.add_theme_font_size_override("font_size", 11)
+	_grapple_label.add_theme_color_override("font_color", Color(0.36, 0.94, 1.0, 0.96))
+	_grapple_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.78))
+	_grapple_label.add_theme_constant_override("shadow_offset_x", 1)
+	_grapple_label.add_theme_constant_override("shadow_offset_y", 1)
+	_grapple_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_grapple_label)
+
 	# Pause ("ИГРА ОСТАНОВЛЕНА") overlay.
 	_pause_overlay = _build_pause_overlay()
 	_pause_overlay.visible = false
@@ -533,10 +595,10 @@ func _build_pause_overlay() -> ColorRect:
 	ctrl_card.anchor_top = 0.5
 	ctrl_card.anchor_right = 0.5
 	ctrl_card.anchor_bottom = 0.5
-	ctrl_card.offset_left = -225.0
-	ctrl_card.offset_right = 225.0
-	ctrl_card.offset_top = -188.0
-	ctrl_card.offset_bottom = 188.0
+	ctrl_card.offset_left = -232.0
+	ctrl_card.offset_right = 232.0
+	ctrl_card.offset_top = -206.0
+	ctrl_card.offset_bottom = 206.0
 	ctrl_card.visible = false
 	ctrl_card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.94), Color(0.98, 0.78, 0.38, 0.50), 18))
 	dim.add_child(ctrl_card)
@@ -572,6 +634,8 @@ func _build_pause_overlay() -> ColorRect:
 		{"icons": ["space_md_white.png"], "label": "Прыжок"},
 		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
 		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
+		{"icons": ["c_white.png"], "label": "Грави-удар (возд.)"},
+		{"icons": ["__badge:Q__"], "label": "Крюк-кошка"},
 		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
 		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
@@ -585,6 +649,10 @@ func _build_pause_overlay() -> ColorRect:
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_theme_constant_override("separation", 4)
 		for icon_name: String in (kr["icons"] as Array):
+			if icon_name.begins_with("__badge:") and icon_name.ends_with("__"):
+				var badge_txt: String = icon_name.substr(8, icon_name.length() - 10)
+				row.add_child(_make_key_badge(badge_txt, 20.0))
+				continue
 			var ipath: String = "res://assets/ui/controls/" + icon_name
 			if ResourceLoader.exists(ipath):
 				var tr: TextureRect = TextureRect.new()
@@ -713,6 +781,27 @@ func _make_stat_label(text_val: String, font_sz: int, color_val: Color) -> Label
 	lbl.add_theme_constant_override("shadow_offset_y", 1)
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return lbl
+
+
+func _make_key_badge(letter: String, side_px: float) -> PanelContainer:
+	var pc: PanelContainer = PanelContainer.new()
+	pc.custom_minimum_size = Vector2(side_px, side_px)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.95, 0.97, 1.0, 0.95)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 0.0
+	sb.content_margin_right = 0.0
+	sb.content_margin_top = 0.0
+	sb.content_margin_bottom = 0.0
+	pc.add_theme_stylebox_override("panel", sb)
+	var l: Label = Label.new()
+	l.text = letter
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 11)
+	l.add_theme_color_override("font_color", Color(0.08, 0.12, 0.18, 1.0))
+	pc.add_child(l)
+	return pc
 
 
 func _make_panel_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:

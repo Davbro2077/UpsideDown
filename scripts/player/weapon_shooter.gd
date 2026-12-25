@@ -175,6 +175,9 @@ var _grenade_core_mat: StandardMaterial3D = null
 var _grenade_halo_mat: StandardMaterial3D = null
 var _blast_sphere_mesh: SphereMesh = null
 var _blast_ring_mesh: CylinderMesh = null
+var _impact_concrete: Node = null
+var _impact_metal: Node = null
+var _impact_wood: Node = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -229,6 +232,10 @@ func _ready() -> void:
 	_blast_ring_mesh.bottom_radius = 1.0
 	_blast_ring_mesh.height = 0.10
 	_blast_ring_mesh.radial_segments = 20
+
+	_impact_concrete = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_concrete.tscn", "ImpactConcrete")
+	_impact_metal = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_metal.tscn", "ImpactMetal")
+	_impact_wood = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_wood.tscn", "ImpactWood")
 
 	_player = get_node_or_null(player_path) as PlayerController
 	_camera = get_node_or_null(camera_path) as Camera3D
@@ -553,8 +560,9 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 		_spawn_tracer(muzzle_pos, hit_pos, tracer_col, radius, 0.075)
 
 		if has_hit:
-			_spawn_impact_spark(hit_pos, hit_normal, tracer_col)
-			var info: Dictionary = _apply_hit_to_collider(result["collider"] as Object, base_dmg, hit_pos, hit_normal, hs_mult, knockback)
+			var col_obj: Object = result["collider"] as Object
+			_spawn_surface_impact_fx(hit_pos, hit_normal, tracer_col, col_obj, 1.0)
+			var info: Dictionary = _apply_hit_to_collider(col_obj, base_dmg, hit_pos, hit_normal, hs_mult, knockback)
 			if bool(info["hit"]):
 				any_hit = true
 				var is_hs: bool = bool(info["headshot"])
@@ -623,7 +631,7 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 		var hit_pos: Vector3 = result["position"] as Vector3
 		var hit_normal: Vector3 = result["normal"] as Vector3
 		var collider: Object = result["collider"] as Object
-		_spawn_impact_spark(hit_pos, hit_normal, tracer_col)
+		_spawn_surface_impact_fx(hit_pos, hit_normal, tracer_col, collider, 1.35)
 		final_hit_pos = hit_pos
 
 		var info: Dictionary = _apply_hit_to_collider(collider, base_dmg, hit_pos, hit_normal, hs_mult, knockback)
@@ -877,6 +885,118 @@ func _spawn_grenade_blast_fx(origin: Vector3, up_dir: Vector3) -> void:
 	var sfx: Node = scene_root.get_node_or_null("SFXManager")
 	if sfx != null and sfx.has_method("play_explosion"):
 		sfx.call("play_explosion")
+
+
+func trigger_gravity_slam(origin: Vector3, up_dir: Vector3) -> void:
+	const SLAM_RADIUS: float = 6.8
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = SLAM_RADIUS
+	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	params.shape = sphere
+	params.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.6)
+	params.collision_mask = 2 | 8 | 16
+
+	var hits: Array[Dictionary] = space_state.intersect_shape(params, 32)
+	var seen_ids: Dictionary = {}
+	var any_hit: bool = false
+	var any_kill: bool = false
+	for h: Dictionary in hits:
+		var col: Object = h.get("collider") as Object
+		if col == null:
+			continue
+		var cid: int = col.get_instance_id()
+		if seen_ids.has(cid):
+			continue
+		seen_ids[cid] = true
+		var t_pos: Vector3 = (col as Node3D).global_position if col is Node3D else origin
+		var dist_t: float = t_pos.distance_to(origin)
+		var push_n: Vector3 = (origin - t_pos).normalized() if dist_t > 0.05 else -up_dir
+		var info: Dictionary = _apply_hit_to_collider(col, 88.0, t_pos + up_dir * 0.8, push_n, 1.0, 15.5)
+		if bool(info["hit"]):
+			any_hit = true
+			if bool(info["killed"]):
+				any_kill = true
+			if float(info["damage"]) > 0.0:
+				_spawn_damage_number(t_pos + up_dir * 1.4, float(info["damage"]), true)
+
+	if any_hit and _crosshair_hud != null:
+		_crosshair_hud.flash_hitmarker(true, any_kill)
+
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(0.28, 0.96, 1.0, 0.88)
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	ring.mesh = _blast_ring_mesh
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ref_axis: Vector3 = Vector3.FORWARD if absf(up_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+	var right: Vector3 = ref_axis.cross(up_dir).normalized()
+	var forward: Vector3 = up_dir.cross(right).normalized()
+	scene_root.add_child(ring)
+	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.18)
+
+	var tw: Tween = ring.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(SLAM_RADIUS, 1.2, SLAM_RADIUS), 0.36).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.36)
+	tw.set_parallel(false)
+	tw.tween_callback(ring.queue_free)
+
+
+func _spawn_impact_pool(preset_path: String, node_name: String) -> Node:
+	if not ResourceLoader.exists(preset_path):
+		return null
+	var packed: PackedScene = load(preset_path) as PackedScene
+	if packed == null:
+		return null
+	var node: Node = packed.instantiate()
+	node.name = node_name
+	if "autoplay" in node:
+		node.set("autoplay", false)
+	if "free_when_done" in node:
+		node.set("free_when_done", false)
+	add_child(node)
+	return node
+
+
+func _resolve_surface_type(collider: Object) -> StringName:
+	if collider is SphereTarget:
+		return &"metal"
+	if collider is ZombieNPC:
+		return &"metal" if (collider as ZombieNPC).archetype == ZombieNPC.Archetype.BRUTE else &""
+	if collider is DestructibleProp:
+		return &"metal" if (collider as DestructibleProp).kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL else &"wood"
+	if collider is Node:
+		var cur: Node = collider as Node
+		for _depth: int in range(3):
+			if cur == null:
+				break
+			var nm: String = cur.name.to_lower()
+			if nm.contains("tree") or nm.contains("pallet") or nm.contains("table") or nm.contains("fence") or nm.contains("box") or nm.contains("crate") or nm.contains("chest") or nm.contains("stick") or nm.contains("sofa"):
+				return &"wood"
+			if nm.contains("barrier") or nm.contains("shelf") or nm.contains("bathtub") or nm.contains("jerry") or nm.contains("barrel") or nm.contains("metal") or nm.contains("geyser"):
+				return &"metal"
+			cur = cur.get_parent()
+	return &"concrete"
+
+
+func _spawn_surface_impact_fx(hit_pos: Vector3, hit_normal: Vector3, color_val: Color, collider: Object, strength: float) -> void:
+	_spawn_impact_spark(hit_pos, hit_normal, color_val)
+	var surf: StringName = _resolve_surface_type(collider)
+	if surf == &"":
+		return
+	var pool_node: Node = _impact_concrete
+	if surf == &"metal":
+		pool_node = _impact_metal
+	elif surf == &"wood":
+		pool_node = _impact_wood
+	if pool_node != null and pool_node.has_method(&"burst"):
+		pool_node.call(&"burst", hit_pos, hit_normal, surf, strength)
 
 
 func _apply_hit_to_collider(

@@ -1,10 +1,13 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert_wrap;
+render_mode cull_disabled, diffuse_lambert_wrap, alpha_to_coverage;
 
 uniform vec3 ground_grass_color : source_color = vec3(0.19, 0.47, 0.10);
 uniform vec3 ground_lush_color : source_color = vec3(0.38, 0.71, 0.14);
 uniform vec4 tip_color : source_color = vec4(0.58, 0.88, 0.16, 1.0);
 uniform vec4 warm_tip_color : source_color = vec4(0.84, 0.68, 0.18, 1.0);
+uniform sampler2D shape_atlas : hint_default_white;
+uniform bool use_atlas = false;
+uniform float random_highlight_chance : hint_range(0.0, 0.15) = 0.035;
 uniform float noise_scale = 0.065;
 uniform float detail_scale = 0.26;
 uniform float wind_strength = 0.20;
@@ -15,6 +18,7 @@ varying vec3 v_ground_col;
 varying vec3 v_world_up;
 varying float v_color_var;
 varying float v_wave_sheen;
+varying flat int v_inst_id;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -74,6 +78,7 @@ void vertex() {
 	VERTEX.z += sway * 0.65 * dist_scale;
 	v_color_var = smoothstep(0.32, 0.88, 0.5 + 0.5 * sin(dot(world_origin, vec3(0.075, 0.06, 0.095))));
 	v_wave_sheen = clamp(macro_wave * 0.5 + 0.5, 0.0, 1.0);
+	v_inst_id = INSTANCE_ID;
 }
 
 void fragment() {
@@ -82,7 +87,22 @@ void fragment() {
 
 	float h = clamp(COLOR.r, 0.0, 1.0);
 	float blade_var = clamp(COLOR.g, 0.0, 1.0);
+
+	if (use_atlas) {
+		int tile_idx = (v_inst_id + int(round(COLOR.b * 3.0))) % 4;
+		vec2 tile_uv = clamp(UV, vec2(0.02), vec2(0.98)) * 0.5 + vec2(float(tile_idx % 2), float(tile_idx / 2)) * 0.5;
+		float shape_a = texture(shape_atlas, tile_uv).r;
+		// Keep bottom roots dense and seamless while carving Binbun hand-drawn tips above.
+		float root_fill = 1.0 - smoothstep(0.0, 0.24, h);
+		ALPHA = clamp(max(shape_a, root_fill), 0.0, 1.0);
+		ALPHA_SCISSOR_THRESHOLD = 0.22;
+	}
+
 	vec3 varied_tip = mix(tip_color.rgb, warm_tip_color.rgb, v_color_var * 0.62 + blade_var * 0.16);
+	float sun_pick = fract(sin(float(v_inst_id) * 12.9898) * 43758.5453);
+	if (sun_pick < random_highlight_chance) {
+		varied_tip = mix(varied_tip, vec3(0.92, 0.90, 0.34), 0.52);
+	}
 	vec3 col = mix(v_ground_col, varied_tip, smoothstep(0.08, 0.96, h));
 	// Soft sunlit wind wave ripple on upper tips.
 	col += vec3(0.07, 0.11, 0.02) * v_wave_sheen * h * h;

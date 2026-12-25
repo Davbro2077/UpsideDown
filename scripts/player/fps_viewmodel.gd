@@ -74,7 +74,27 @@ func _ready() -> void:
 
 	_setup_arms()
 	equip_blaster(0, false)
+	_build_muzzle_star()
 	_disable_shadows_recursive(self)
+
+
+func _build_muzzle_star() -> void:
+	if _muzzle_flash == null:
+		return
+	var star_mat: Material = _muzzle_flash.material_override
+	var sizes: Array[Vector3] = [
+		Vector3(0.26, 0.032, 0.032),
+		Vector3(0.032, 0.26, 0.032),
+		Vector3(0.030, 0.030, 0.28),
+	]
+	for sz: Vector3 in sizes:
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = sz
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.mesh = bm
+		mi.material_override = star_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_muzzle_flash.add_child(mi)
 
 
 func _unhandled_input(event: InputEvent) -> void:

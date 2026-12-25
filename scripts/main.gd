@@ -3,6 +3,7 @@ extends Node3D
 @onready var _target_spawner: TargetSpawner = $TargetSpawner
 @onready var _shooter_props: ShooterPropSpawner = $ShooterPropSpawner
 @onready var _zombie_spawner: ZombieSpawner = $ZombieSpawner
+@onready var _geyser_spawner: GravityGeyserSpawner = $GravityGeyserSpawner
 @onready var _water_sphere: WaterSphere = $WaterSphere
 @onready var _sfx: SFXManager = $SFXManager
 @onready var _player: PlayerController = $Player
@@ -72,6 +73,12 @@ func _ready() -> void:
 			_target_spawner.target_destroyed_sfx.connect(_sfx.play_target_destroy)
 
 	if _player != null:
+		if _weapon_shooter != null:
+			_player.gravity_slam_landed.connect(func(pos: Vector3, up_d: Vector3, _int: float) -> void:
+				_weapon_shooter.trigger_gravity_slam(pos, up_d)
+				if _sfx != null:
+					_sfx.play_gravity_slam()
+			)
 		if _sfx != null:
 			_player.jumped.connect(_sfx.play_jump)
 			_player.stepped.connect(_sfx.play_step)
@@ -79,6 +86,7 @@ func _ready() -> void:
 			_player.aim_toggled.connect(_sfx.play_aim)
 			_player.water_stepped.connect(_sfx.play_water_step)
 			_player.slide_started.connect(_sfx.play_slide)
+			_player.grapple_fired.connect(func(_pt: Vector3) -> void: _sfx.play_grapple())
 		if _water_sphere != null:
 			_player.water_splashed.connect(_water_sphere.spawn_splash)
 		if _hud != null:
@@ -137,7 +145,11 @@ func _ready() -> void:
 		var init_idx: int = _viewmodel.get_current_blaster_index()
 		_hud.set_weapon_index(init_idx, FPSViewmodel.BLASTER_PATHS.size(), WeaponShooter.get_weapon_name(init_idx))
 
+	if _geyser_spawner != null and _sfx != null:
+		_geyser_spawner.geyser_launched.connect(_sfx.play_geyser_launch)
+
 	if _hud != null:
+		_hud.bind_radar_sources(_player, _zombie_spawner, _geyser_spawner, _shooter_props)
 		_hud.stop_pressed.connect(_toggle_pause)
 		_hud.resume_pressed.connect(_resume_game)
 		_hud.restart_pressed.connect(_restart_round)
@@ -249,5 +261,6 @@ func _apply_graphics_mode() -> void:
 		_grass_scatter.set_density_scale(1.0 if _high_gi_enabled else 0.52)
 	if _cel_outline_quad != null:
 		_cel_outline_quad.visible = _high_gi_enabled
+	Muzzlux.quality = Muzzlux.Quality.HIGH if _high_gi_enabled else Muzzlux.Quality.LOW
 	if _hud != null:
 		_hud.set_graphics_mode("Высокое GI" if _high_gi_enabled else "Производительность")

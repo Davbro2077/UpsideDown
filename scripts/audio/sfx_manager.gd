@@ -32,6 +32,9 @@ var _sfx_vent_ok: AudioStreamWAV = null
 var _sfx_vent_perfect: AudioStreamWAV = null
 var _sfx_overheat: AudioStreamWAV = null
 var _sfx_slide: AudioStreamWAV = null
+var _sfx_geyser: AudioStreamWAV = null
+var _sfx_slam: AudioStreamWAV = null
+var _sfx_grapple: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -67,6 +70,9 @@ func _ready() -> void:
 	_sfx_vent_perfect = _build_vent_wav(true)
 	_sfx_overheat = _build_overheat_wav()
 	_sfx_slide = _build_slide_wav()
+	_sfx_geyser = _build_geyser_wav()
+	_sfx_slam = _build_slam_wav()
+	_sfx_grapple = _build_grapple_wav()
 
 
 func play_shoot() -> void:
@@ -106,6 +112,18 @@ func play_overheat() -> void:
 
 func play_slide() -> void:
 	_play(_sfx_slide, -9.5, _rng.randf_range(0.92, 1.08))
+
+
+func play_geyser_launch() -> void:
+	_play(_sfx_geyser, -4.5, _rng.randf_range(0.96, 1.05))
+
+
+func play_gravity_slam() -> void:
+	_play(_sfx_slam, -2.5, _rng.randf_range(0.94, 1.04))
+
+
+func play_grapple() -> void:
+	_play(_sfx_grapple, -6.5, _rng.randf_range(0.96, 1.06))
 
 
 func play_hit() -> void:
@@ -614,4 +632,64 @@ func _build_slide_wav() -> AudioStreamWAV:
 		prev2 = lerpf(prev2, prev, 0.14)
 		var band: float = (prev - prev2 * 0.72) * 1.9
 		samples[i] = clampf(band * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_geyser_wav() -> AudioStreamWAV:
+	var duration: float = 0.34
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(160.0, 720.0, pow(t, 0.72))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = sin(t * PI) * clampf(t * 20.0, 0.0, 1.0)
+		var tone: float = sin(phase) * 0.56 + sin(phase * 1.5) * 0.24
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.24)
+		samples[i] = clampf((tone + prev * 0.65) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_slam_wav() -> AudioStreamWAV:
+	var duration: float = 0.38
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(190.0, 34.0, pow(t, 0.40))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.45) * clampf(t * 50.0, 0.0, 1.0)
+		var sub: float = sin(phase) * 0.85
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.28)
+		samples[i] = clampf((sub + prev * 0.95) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_grapple_wav() -> AudioStreamWAV:
+	var duration: float = 0.14
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(620.0, 1480.0, t)
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.55) * clampf(t * 45.0, 0.0, 1.0)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		var zip_noise: float = (raw - prev) * 0.42
+		prev = lerpf(prev, raw, 0.40)
+		samples[i] = clampf((sin(phase) * 0.56 + zip_noise) * env, -1.0, 1.0)
 	return _make_wav(samples)
