@@ -13,6 +13,9 @@ const BLASTER_PATHS: Array[String] = [
 ]
 const SCOPE_SMALL_PATH: String = "res://assets/models/weapons/kenney_blaster/scope-small.glb"
 const SCOPE_LARGE_PATH: String = "res://assets/models/weapons/kenney_blaster/scope-large-a.glb"
+const GRAPPLE_LAUNCHER_PATH: String = "res://assets/models/blender/grapple_wrist_launcher.glb"
+const HOLO_SIGHT_SMALL_PATH: String = "res://assets/models/blender/holo_sight_small.glb"
+const HOLO_SIGHT_LARGE_PATH: String = "res://assets/models/blender/holo_sight_large.glb"
 const RAIL_YS: Array[float] = [0.184, 0.153, 0.1134, 0.171, 0.100, 0.133]
 const SCOPE_ZS: Array[float] = [0.04, 0.02, 0.02, 0.02, 0.04, 0.04]
 
@@ -49,6 +52,9 @@ var _trigger_pull: float = 0.0
 var _trigger_finger: Node3D = null
 var _trigger_base_z: float = -0.025
 var _left_arm_root: Node3D = null
+var _grapple_launcher: Node3D = null
+var _docked_grapple_claw: Node3D = null
+var _grapple_muzzle: Marker3D = null
 var _sprint_blend: float = 0.0
 var _crouch_blend: float = 0.0
 var _fire_sprint_lock: float = 0.0
@@ -176,6 +182,11 @@ func _process(delta: float) -> void:
 	if _trigger_finger != null:
 		_trigger_finger.rotation.x = _trigger_pull * 0.45
 		_trigger_finger.position.z = _trigger_base_z + _trigger_pull * 0.018
+
+	if _docked_grapple_claw != null:
+		var grappling: bool = _player != null and _player.is_grappling()
+		if _docked_grapple_claw.visible == grappling:
+			_docked_grapple_claw.visible = not grappling
 
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var motion_scale: float = lerpf(1.0, 0.12, ads_blend)
@@ -337,6 +348,14 @@ func get_muzzle_global_position() -> Vector3:
 	return global_position
 
 
+func get_grapple_origin_global_position() -> Vector3:
+	if _grapple_muzzle != null and is_instance_valid(_grapple_muzzle):
+		return _grapple_muzzle.global_position
+	if _grapple_launcher != null and is_instance_valid(_grapple_launcher):
+		return _grapple_launcher.global_position
+	return global_position
+
+
 func _on_player_landed(impact_speed: float) -> void:
 	var strength: float = clampf(impact_speed * 0.045, 0.1, 0.65)
 	_land_vel -= strength * 2.2
@@ -356,11 +375,38 @@ func _setup_arms() -> void:
 			_trigger_finger = arms_node.find_child("TriggerFinger", true, false) as Node3D
 			if _trigger_finger != null:
 				_trigger_base_z = _trigger_finger.position.z
+			_attach_grapple_launcher()
 			_apply_toon_recursive(arms_node)
 			_disable_shadows_recursive(arms_node)
 			return
 
 	_build_stylized_arms(_arms_anchor)
+	_attach_grapple_launcher()
+
+
+func _attach_grapple_launcher() -> void:
+	if _left_arm_root == null or not ResourceLoader.exists(GRAPPLE_LAUNCHER_PATH):
+		return
+	var packed: PackedScene = load(GRAPPLE_LAUNCHER_PATH) as PackedScene
+	if packed == null:
+		return
+	var launcher: Node3D = packed.instantiate() as Node3D
+	if launcher == null:
+		return
+	launcher.name = "GrappleWristLauncher"
+	# Mounted flush on the outer upper face of Bracer_Left, pointing forward toward wrist (-Z).
+	launcher.position = Vector3(-0.168, -0.096, -0.048)
+	launcher.rotation = Vector3(0.40, -0.56, -0.26)
+	launcher.scale = Vector3.ONE * 0.90
+	_left_arm_root.add_child(launcher)
+	_grapple_launcher = launcher
+	_docked_grapple_claw = launcher.find_child("DockedClaw", true, false) as Node3D
+	_grapple_muzzle = Marker3D.new()
+	_grapple_muzzle.name = "GrappleMuzzle"
+	_grapple_muzzle.position = Vector3(0.0, 0.008, -0.115)
+	launcher.add_child(_grapple_muzzle)
+	_apply_toon_recursive(launcher)
+	_disable_shadows_recursive(launcher)
 
 
 func _find_first_glb(dir_path: String) -> String:
@@ -561,44 +607,55 @@ func _build_holo_sight(parent: Node3D, rail_y: float, scope_z: float, is_large: 
 	sight_root.position = Vector3(0.0, rail_y, scope_z)
 	parent.add_child(sight_root)
 
-	# Flattened Kenney scope mesh serves as a low-profile rail mount base.
-	var scope_path: String = SCOPE_LARGE_PATH if is_large else SCOPE_SMALL_PATH
-	var scope_packed: PackedScene = load(scope_path) as PackedScene
-	if scope_packed != null:
-		var scope_base: Node = scope_packed.instantiate()
-		if scope_base is Node3D:
-			var sb: Node3D = scope_base as Node3D
-			sb.scale = Vector3(0.75, 0.35, 0.75)
-			sb.position = Vector3(-0.004, -0.004, 0.0)
-		sight_root.add_child(scope_base)
-
-	var frame_mat: StandardMaterial3D = StandardMaterial3D.new()
-	frame_mat.albedo_color = Color(0.14, 0.16, 0.19)
-	frame_mat.roughness = 0.45
-	frame_mat.metallic = 0.35
-
-	var frame_w: float = 0.068 if is_large else 0.056
+	var frame_w: float = 0.070 if is_large else 0.058
 	var frame_h: float = 0.068 if is_large else 0.058
 	var frame_d: float = 0.018
 	var t: float = 0.007
 	var base_y: float = 0.035
 	var center_y: float = base_y + frame_h * 0.5
 
-	# Open U-shaped housing with thin top hood so view remains completely clear.
-	var bars: Array[Dictionary] = [
-		{"pos": Vector3(0.0, base_y, 0.0), "size": Vector3(frame_w, t, frame_d)},
-		{"pos": Vector3(-frame_w * 0.5 + t * 0.5, center_y, 0.0), "size": Vector3(t, frame_h, frame_d)},
-		{"pos": Vector3(frame_w * 0.5 - t * 0.5, center_y, 0.0), "size": Vector3(t, frame_h, frame_d)},
-		{"pos": Vector3(0.0, base_y + frame_h - t * 0.35, 0.0), "size": Vector3(frame_w, t * 0.65, frame_d * 0.85)},
-	]
-	for bar_def: Dictionary in bars:
-		var box: BoxMesh = BoxMesh.new()
-		box.size = bar_def["size"] as Vector3
-		var mi: MeshInstance3D = MeshInstance3D.new()
-		mi.mesh = box
-		mi.material_override = frame_mat
-		mi.position = bar_def["pos"] as Vector3
-		sight_root.add_child(mi)
+	# Custom Blender 3D holographic sight housing (open sightline), with fallback to primitives.
+	var custom_sight_path: String = HOLO_SIGHT_LARGE_PATH if is_large else HOLO_SIGHT_SMALL_PATH
+	var built_custom_sight: bool = false
+	if ResourceLoader.exists(custom_sight_path):
+		var s_packed: PackedScene = load(custom_sight_path) as PackedScene
+		if s_packed != null:
+			var s_node: Node = s_packed.instantiate()
+			if s_node != null:
+				sight_root.add_child(s_node)
+				built_custom_sight = true
+
+	if not built_custom_sight:
+		# Fallback: flattened Kenney scope base + procedural U-shaped housing.
+		var scope_path: String = SCOPE_LARGE_PATH if is_large else SCOPE_SMALL_PATH
+		var scope_packed: PackedScene = load(scope_path) as PackedScene
+		if scope_packed != null:
+			var scope_base: Node = scope_packed.instantiate()
+			if scope_base is Node3D:
+				var sb: Node3D = scope_base as Node3D
+				sb.scale = Vector3(0.75, 0.35, 0.75)
+				sb.position = Vector3(-0.004, -0.004, 0.0)
+			sight_root.add_child(scope_base)
+
+		var frame_mat: StandardMaterial3D = StandardMaterial3D.new()
+		frame_mat.albedo_color = Color(0.14, 0.16, 0.19)
+		frame_mat.roughness = 0.45
+		frame_mat.metallic = 0.35
+
+		var bars: Array[Dictionary] = [
+			{"pos": Vector3(0.0, base_y, 0.0), "size": Vector3(frame_w, t, frame_d)},
+			{"pos": Vector3(-frame_w * 0.5 + t * 0.5, center_y, 0.0), "size": Vector3(t, frame_h, frame_d)},
+			{"pos": Vector3(frame_w * 0.5 - t * 0.5, center_y, 0.0), "size": Vector3(t, frame_h, frame_d)},
+			{"pos": Vector3(0.0, base_y + frame_h - t * 0.35, 0.0), "size": Vector3(frame_w, t * 0.65, frame_d * 0.85)},
+		]
+		for bar_def: Dictionary in bars:
+			var box: BoxMesh = BoxMesh.new()
+			box.size = bar_def["size"] as Vector3
+			var mi: MeshInstance3D = MeshInstance3D.new()
+			mi.mesh = box
+			mi.material_override = frame_mat
+			mi.position = bar_def["pos"] as Vector3
+			sight_root.add_child(mi)
 
 	# Semi-transparent tinted holographic glass lens.
 	var lens_mesh: QuadMesh = QuadMesh.new()

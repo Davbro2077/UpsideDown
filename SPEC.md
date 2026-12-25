@@ -265,3 +265,21 @@ UpsideDown/
 - **Грави-гейзеры и `Gravity Slam` (`GravityGeyserSpawner`, `PlayerController`, `WeaponShooter`):** 8 гейзеров по сфере подбрасывают игрока к центру (`31.5 м/с` с горизонтальным ускорением) и подкидывают зашедших зомби (`21 м/с`). На высоте `>= 3.6 м` нажатие `C / Ctrl` активирует пикирование `Gravity Slam` (`-33 м/с`) с ударной волной радиуса `6.8 м` при приземлении (`88` урона, отброс `15.5`, бирюзовое кольцо, тряска и звук).
 - **Крюк-кошка (`Q`), Сферический радар и 3D-звук:** `PlayerController.try_grapple()` (`KEY_Q`, дальность `64 м`, КД `2.4 с`, скорость `27.5 м/с`, 3D-трос `GrappleBeam` и `grapple-slingshot` прыжком `Space`). В правом нижнем углу `CrosshairHUD` размещён `SphericalRadar` (`124×124 px`, 1 вызов `_draw()`, плотные точки врагов на полу и полые кольца врагов на «потолке» сферы, гейзеры, энергопаки + подпись `[Q] КРЮК: ГОТОВ`). У каждого `ZombieNPC` добавлен `AudioStreamPlayer3D` с общим `growl_stream`. Сетка управления в меню и паузе расширена до `14` пунктов (`7 × 2`).
 - **Замеры (`GTX 1660 SUPER`, Vulkan Forward+):** `main.tscn` — **`122.0 FPS (8.20 мс, DC 457)`**, `main_menu.tscn` — **`179.8 FPS (5.56 мс, DC 218)`**, **`0` ошибок и предупреждений**.
+
+
+## 24. Усиление грави-рамп ×1.5, 8 авторских 3D-моделей Blender 5.3 и CC0-персонаж Quaternius (Шаг 22)
+- **Грави-рампы ×1.5 (`GravityGeyserSpawner`, `PlayerController`, `ZombieNPC`):**
+  - Скорость запуска игрока увеличена с `31.5` до **`47.25 м/с`**, зомби — с `21.0` до **`31.5 м/с`**; высота столба потока `10.5 м`, подъём колец до `9.6 м`.
+  - Поднят лимит вертикальной скорости `PlayerController.max_vertical_speed = 55.0` (проверено автотестом: реальная скорость на следующем тике **`46.88 м/с`**) и `ZombieNPC` (`-38.0..34.0`).
+- **8 новых 3D-моделей (`.glb`) в Blender 5.3.1 (`8 476` tris суммарно, `assets/models/blender/`):**
+  - `grapple_claw.glb` (`1 148` tris) — трёхлапый коготь-якорь с кольцом троса и плазменным ядром (летит и вращается в `PlayerController`, двухслойный энерготрос).
+  - `grapple_wrist_launcher.glb` (`632` tris) — наручный пусковой модуль крюка-кошки на левом предплечье `FPSViewmodel` со складным `DockedClaw` (скрывается на время активного зацепа, `Emission Strength <= 0.18`).
+  - `gravity_geyser_pad.glb` (`1 656` tris) и `gravity_geyser_ring.glb` (`420` tris) — восьмигранная платформа с 3 наклонными пилонами и профилированные кольца со стабилизаторами.
+  - `plasma_grenade.glb` (`756` tris) — ребристый снаряд «Гранатомёта сферы» со стабилизаторами, ориентируемый по вектору скорости и вращающийся в полёте.
+  - `holo_sight_small.glb` (`596` tris) и `holo_sight_large.glb` (`592` tris) — открытые 3D-коллиматоры (пикатинни-крепление, фаски, боковой излучатель/козырёк) для всех 6 бластеров с сохранением точной оси ADS.
+  - `explosive_collar.glb` (`2 676` tris) — промышленный пояс-детонатор с 3 янтарными энергокапсулами на взрывных бочках (`DestructibleProp`).
+  - Сохранена сцена-витрина `blender_source/upsidedown_step22_showcase.blend` (`176 КБ`, изолирована `.gdignore`).
+- **CC0 3D-персонаж Quaternius (`assets/models/characters/player/scifi_hero.glb`, `LICENSE.txt`):**
+  - Собран в Blender 5.3.1 из бесплатных CC0-паков **Universal Base Characters [Standard]** и **Universal Animation Library [Standard]** (`quaternius.itch.io`): `65`-костный гуманоидный скелет, `10` встроенных циклов (`Crouch_Fwd`, `Crouch_Idle`, `Idle`, `Jog_Fwd`, `Jump`, `Jump_Land`, `Jump_Start`, `Pistol_Idle`, `Sprint`, `Walk`).
+  - Разделён на `HeroLowerBody` (`SHADOW_CASTING_SETTING_ON`, обрезка талии `z <= 0.96` с закрытой овальной крышкой пояса для чистого вида вниз без дыр и клиппинга, `z = 0.25..0.38`) и `HeroUpperShadow` (`SHADOW_CASTING_SETTING_SHADOWS_ONLY`, с нагрудником, рюкзаком, наплечниками, шлемом и внутренним мостом торса для сплошной тени).
+- **Замеры (`GTX 1660 SUPER`, Vulkan Forward+):** `main.tscn` — **`111.4–129.7 FPS (7.71–8.98 мс, DC 467–486)`**, **`0` ошибок и предупреждений**.

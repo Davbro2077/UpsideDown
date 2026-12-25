@@ -153,27 +153,39 @@ func _build_prop() -> void:
 
 	if kind == PropKind.EXPLOSIVE_BARREL:
 		var band_radius: float = maxf(aabb.size.x, aabb.size.z) * 0.525
-		var band_mesh: CylinderMesh = resource_pool["band_mesh"] as CylinderMesh if resource_pool.has("band_mesh") else null
-		var band_mat: StandardMaterial3D = resource_pool["band_mat"] as StandardMaterial3D if resource_pool.has("band_mat") else null
-		var band: MeshInstance3D = MeshInstance3D.new()
-		if band_mesh != null:
-			band.mesh = band_mesh
-			band.scale = Vector3(band_radius, target_height * 0.14, band_radius)
-		else:
-			var bm: CylinderMesh = CylinderMesh.new()
-			bm.top_radius = band_radius
-			bm.bottom_radius = band_radius
-			bm.height = target_height * 0.14
-			bm.radial_segments = 12
-			band.mesh = bm
-		if band_mat == null:
-			band_mat = StandardMaterial3D.new()
-			band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			band_mat.albedo_color = Color(1.0, 0.72, 0.14)
-		band.material_override = band_mat
-		band.position = Vector3(0.0, target_height * 0.52, 0.0)
-		band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_visual_root.add_child(band)
+		var collar_packed: PackedScene = resource_pool["collar_packed"] as PackedScene if resource_pool.has("collar_packed") else null
+		if collar_packed == null and ResourceLoader.exists("res://assets/models/blender/explosive_collar.glb"):
+			collar_packed = load("res://assets/models/blender/explosive_collar.glb") as PackedScene
+		var placed_collar: bool = false
+		if collar_packed != null:
+			var collar: Node3D = collar_packed.instantiate() as Node3D
+			if collar != null:
+				collar.scale = Vector3(band_radius, target_height * 0.85, band_radius)
+				collar.position = Vector3(0.0, target_height * 0.52, 0.0)
+				_visual_root.add_child(collar)
+				placed_collar = true
+		if not placed_collar:
+			var band_mesh: CylinderMesh = resource_pool["band_mesh"] as CylinderMesh if resource_pool.has("band_mesh") else null
+			var band_mat: StandardMaterial3D = resource_pool["band_mat"] as StandardMaterial3D if resource_pool.has("band_mat") else null
+			var band: MeshInstance3D = MeshInstance3D.new()
+			if band_mesh != null:
+				band.mesh = band_mesh
+				band.scale = Vector3(band_radius, target_height * 0.14, band_radius)
+			else:
+				var bm: CylinderMesh = CylinderMesh.new()
+				bm.top_radius = band_radius
+				bm.bottom_radius = band_radius
+				bm.height = target_height * 0.14
+				bm.radial_segments = 12
+				band.mesh = bm
+			if band_mat == null:
+				band_mat = StandardMaterial3D.new()
+				band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				band_mat.albedo_color = Color(1.0, 0.72, 0.14)
+			band.material_override = band_mat
+			band.position = Vector3(0.0, target_height * 0.52, 0.0)
+			band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_visual_root.add_child(band)
 
 	# Attach exact 1:1 per-mesh ConvexPolygonShape3D matching the 3D prop model.
 	var added_convex: bool = false

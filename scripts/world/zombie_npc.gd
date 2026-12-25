@@ -531,7 +531,7 @@ func _physics_process(delta: float) -> void:
 		vert_speed = -0.8
 	else:
 		vert_speed -= _gravity * delta
-	vert_speed = clampf(vert_speed, -30.0, 20.0)
+	vert_speed = clampf(vert_speed, -38.0, 34.0)
 
 	velocity = horiz_vel + target_up * vert_speed
 	move_and_slide()

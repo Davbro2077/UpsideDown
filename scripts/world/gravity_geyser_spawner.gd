@@ -7,7 +7,7 @@ signal geyser_launched
 @export var player_path: NodePath
 @export var geyser_count: int = 8
 @export var scatter_seed: int = 909
-@export var launch_speed: float = 31.5
+@export var launch_speed: float = 47.25
 
 var _hollow_sphere: HollowSphere = null
 var _player: PlayerController = null
@@ -50,11 +50,12 @@ func _process(delta: float) -> void:
 		var rings: Array = rec["rings"] as Array
 		var phase_off: float = float(rec["phase"])
 		for idx: int in range(rings.size()):
-			var r_mi: MeshInstance3D = rings[idx] as MeshInstance3D
+			var r_node: Node3D = rings[idx] as Node3D
 			var frac: float = fposmod(_anim_time * 0.72 + float(idx) * 0.333 + phase_off, 1.0)
-			r_mi.position.y = 0.35 + frac * 6.8
+			r_node.position.y = 0.35 + frac * 9.6
+			r_node.rotation.y += delta * 1.1
 			var sc: float = lerpf(1.02, 0.52, frac)
-			r_mi.scale = Vector3(sc, 1.0, sc)
+			r_node.scale = Vector3(sc, 1.0, sc)
 
 
 func _spawn_geysers() -> void:
@@ -101,7 +102,7 @@ func _spawn_geysers() -> void:
 	var beam_mesh: CylinderMesh = CylinderMesh.new()
 	beam_mesh.top_radius = 1.10
 	beam_mesh.bottom_radius = 1.32
-	beam_mesh.height = 7.5
+	beam_mesh.height = 10.5
 	beam_mesh.radial_segments = 14
 
 	var beam_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -113,6 +114,19 @@ func _spawn_geysers() -> void:
 	var base_col_shape: CylinderShape3D = CylinderShape3D.new()
 	base_col_shape.radius = 1.72
 	base_col_shape.height = 0.28
+
+	var pad_packed: PackedScene = null
+	const PAD_GLB: String = "res://assets/models/blender/gravity_geyser_pad.glb"
+	if ResourceLoader.exists(PAD_GLB):
+		pad_packed = load(PAD_GLB) as PackedScene
+
+	var ring_packed: PackedScene = null
+	const RING_GLB: String = "res://assets/models/blender/gravity_geyser_ring.glb"
+	if ResourceLoader.exists(RING_GLB):
+		ring_packed = load(RING_GLB) as PackedScene
+
+	var toon_sh: Shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH) else null
+	var mat_cache: Dictionary = {}
 
 	var trigger_shape: CylinderShape3D = CylinderShape3D.new()
 	trigger_shape.radius = 1.45
@@ -150,57 +164,68 @@ func _spawn_geysers() -> void:
 		g_node.name = "GravityGeyser_%d" % placed
 		g_node.transform = _hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3.ONE, 0.85, 1.45, 0.08)
 
-		# Solid pedestal rim
+		# Solid pedestal rim (custom Blender pad with fallback)
 		var body: StaticBody3D = StaticBody3D.new()
 		body.collision_layer = 2
 		body.collision_mask = 0
-		var b_mi: MeshInstance3D = MeshInstance3D.new()
-		b_mi.mesh = base_mesh
-		b_mi.material_override = base_mat
-		b_mi.position = Vector3(0.0, 0.14, 0.0)
-		body.add_child(b_mi)
 		var b_col: CollisionShape3D = CollisionShape3D.new()
 		b_col.shape = base_col_shape
 		b_col.position = Vector3(0.0, 0.14, 0.0)
 		body.add_child(b_col)
+		if pad_packed != null:
+			var pad_node: Node3D = pad_packed.instantiate() as Node3D
+			if pad_node != null:
+				_style_geyser_node(pad_node, toon_sh, mat_cache, core_mat)
+				body.add_child(pad_node)
+		else:
+			var b_mi: MeshInstance3D = MeshInstance3D.new()
+			b_mi.mesh = base_mesh
+			b_mi.material_override = base_mat
+			b_mi.position = Vector3(0.0, 0.14, 0.0)
+			body.add_child(b_mi)
+
+			var c_mi: MeshInstance3D = MeshInstance3D.new()
+			c_mi.mesh = core_mesh
+			c_mi.material_override = core_mat
+			c_mi.position = Vector3(0.0, 0.28, 0.0)
+			c_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			g_node.add_child(c_mi)
+
+			for k: int in range(3):
+				var ang: float = (float(k) / 3.0) * TAU
+				var pylon: MeshInstance3D = MeshInstance3D.new()
+				pylon.mesh = pylon_mesh
+				pylon.material_override = base_mat
+				pylon.position = Vector3(cos(ang) * 1.48, 0.45, sin(ang) * 1.48)
+				pylon.rotation = Vector3(0.0, -ang, -0.32)
+				g_node.add_child(pylon)
 		g_node.add_child(body)
-
-		# Glowing cyan launch pad core
-		var c_mi: MeshInstance3D = MeshInstance3D.new()
-		c_mi.mesh = core_mesh
-		c_mi.material_override = core_mat
-		c_mi.position = Vector3(0.0, 0.28, 0.0)
-		c_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		g_node.add_child(c_mi)
-
-		# 3 angled industrial emitter pylons around the rim
-		for k: int in range(3):
-			var ang: float = (float(k) / 3.0) * TAU
-			var pylon: MeshInstance3D = MeshInstance3D.new()
-			pylon.mesh = pylon_mesh
-			pylon.material_override = base_mat
-			pylon.position = Vector3(cos(ang) * 1.48, 0.45, sin(ang) * 1.48)
-			pylon.rotation = Vector3(0.0, -ang, -0.32)
-			g_node.add_child(pylon)
 
 		# Translucent vertical updraft column
 		var beam: MeshInstance3D = MeshInstance3D.new()
 		beam.mesh = beam_mesh
 		beam.material_override = beam_mat
-		beam.position = Vector3(0.0, 3.9, 0.0)
+		beam.position = Vector3(0.0, 5.4, 0.0)
 		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		g_node.add_child(beam)
 
 		# 3 animated rising rings
-		var ring_list: Array[MeshInstance3D] = []
+		var ring_list: Array[Node3D] = []
 		for r_idx: int in range(3):
-			var r_mi: MeshInstance3D = MeshInstance3D.new()
-			r_mi.mesh = ring_mesh
-			r_mi.material_override = ring_mat
-			r_mi.position = Vector3(0.0, 0.6 + float(r_idx) * 2.2, 0.0)
-			r_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			g_node.add_child(r_mi)
-			ring_list.append(r_mi)
+			var r_node: Node3D
+			if ring_packed != null:
+				r_node = ring_packed.instantiate() as Node3D
+				_style_geyser_node(r_node, toon_sh, mat_cache, ring_mat)
+				_disable_shadows_recursive(r_node)
+			else:
+				var r_mi: MeshInstance3D = MeshInstance3D.new()
+				r_mi.mesh = ring_mesh
+				r_mi.material_override = ring_mat
+				r_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				r_node = r_mi
+			r_node.position = Vector3(0.0, 0.6 + float(r_idx) * 2.8, 0.0)
+			g_node.add_child(r_node)
+			ring_list.append(r_node)
 
 		# Launch trigger area
 		var area: Area3D = Area3D.new()
@@ -237,4 +262,34 @@ func _on_body_entered_geyser(body: Node3D, geyser_up: Vector3) -> void:
 		geyser_launched.emit()
 	elif body is ZombieNPC:
 		var z: ZombieNPC = body as ZombieNPC
-		z.velocity += geyser_up * 21.0
+		z.velocity += geyser_up * 31.5
+
+
+func _style_geyser_node(node: Node, toon_sh: Shader, mat_cache: Dictionary, glow_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		var nm: String = mi.name.to_lower()
+		if nm.contains("core") or nm.contains("strip") or nm.contains("glow"):
+			mi.material_override = glow_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif toon_sh != null and mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var src_mat: Material = mi.get_active_material(s)
+				if src_mat == null:
+					continue
+				var key: String = "geyser|%s" % src_mat.resource_name
+				var tm: Material = ToonMaterialHelper.create_toon_material(
+					toon_sh, src_mat, mat_cache, key, Color.WHITE,
+					Color(0.18, 0.28, 0.42, 1.0), Color(0.28, 0.90, 1.0, 1.0), 0.24, 3.0, null, 0.35, true, 0.06
+				)
+				if tm != src_mat:
+					mi.set_surface_override_material(s, tm)
+	for c: Node in node.get_children():
+		_style_geyser_node(c, toon_sh, mat_cache, glow_mat)
+
+
+func _disable_shadows_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c: Node in node.get_children():
+		_disable_shadows_recursive(c)

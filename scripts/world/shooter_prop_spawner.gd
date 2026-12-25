@@ -155,6 +155,11 @@ func _build_prop_pool() -> void:
 	band_mesh.height = 1.0
 	band_mesh.radial_segments = 12
 
+	var collar_packed: PackedScene = null
+	const COLLAR_GLB: String = "res://assets/models/blender/explosive_collar.glb"
+	if ResourceLoader.exists(COLLAR_GLB):
+		collar_packed = load(COLLAR_GLB) as PackedScene
+
 	_prop_pool = {
 		"packed": _packed_cache,
 		"aabb": _aabb_cache,
@@ -165,6 +170,7 @@ func _build_prop_pool() -> void:
 		"toon_shader": _toon_shader,
 		"band_mat": band_mat,
 		"band_mesh": band_mesh,
+		"collar_packed": collar_packed,
 		"crate_shard_mat": crate_shard_mat,
 		"crate_shard_mesh": crate_shard_mesh,
 		"fire_shard_mesh": fire_shard_mesh,

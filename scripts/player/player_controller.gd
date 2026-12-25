@@ -43,7 +43,7 @@ const GRAPPLE_MAX_TIME: float = 1.15
 @export var coyote_time: float = 0.14
 @export var jump_buffer_time: float = 0.14
 @export var min_radius_from_center: float = 6.0
-@export var max_vertical_speed: float = 35.0
+@export var max_vertical_speed: float = 55.0
 @export var spawn_height_offset: float = 0.25
 
 @onready var _camera_pivot: Node3D = $CameraPivot
@@ -88,6 +88,10 @@ var _grapple_point: Vector3 = Vector3.ZERO
 var _grapple_timer: float = 0.0
 var _grapple_cooldown_timer: float = 0.0
 var _grapple_beam: MeshInstance3D = null
+var _grapple_core_beam: MeshInstance3D = null
+var _grapple_claw: Node3D = null
+var _grapple_flight_age: float = 0.0
+var _viewmodel_ref: Node3D = null
 
 
 func _ready() -> void:
@@ -117,6 +121,7 @@ func _ready() -> void:
 
 	if _camera != null:
 		_camera.current = true
+	_viewmodel_ref = get_node_or_null("CameraPivot/Camera3D/ViewmodelMount/FPSViewmodel") as Node3D
 	_build_grapple_beam()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	health_changed.emit(current_hp, max_hp)
@@ -124,14 +129,14 @@ func _ready() -> void:
 
 func _build_grapple_beam() -> void:
 	var bm: CylinderMesh = CylinderMesh.new()
-	bm.top_radius = 0.024
-	bm.bottom_radius = 0.024
+	bm.top_radius = 0.030
+	bm.bottom_radius = 0.030
 	bm.height = 1.0
 	bm.radial_segments = 6
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.26, 0.96, 1.0, 0.88)
+	mat.albedo_color = Color(0.20, 0.92, 1.0, 0.44)
 	_grapple_beam = MeshInstance3D.new()
 	_grapple_beam.name = "GrappleBeam"
 	_grapple_beam.mesh = bm
@@ -141,26 +146,87 @@ func _build_grapple_beam() -> void:
 	_grapple_beam.visible = false
 	add_child(_grapple_beam)
 
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = 0.011
+	cm.bottom_radius = 0.011
+	cm.height = 1.0
+	cm.radial_segments = 6
+	var cmat: StandardMaterial3D = StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.albedo_color = Color(0.84, 0.98, 1.0, 1.0)
+	_grapple_core_beam = MeshInstance3D.new()
+	_grapple_core_beam.name = "GrappleBeamCore"
+	_grapple_core_beam.mesh = cm
+	_grapple_core_beam.material_override = cmat
+	_grapple_core_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grapple_core_beam.top_level = true
+	_grapple_core_beam.visible = false
+	add_child(_grapple_core_beam)
 
-func _process(_delta: float) -> void:
+	const CLAW_GLB: String = "res://assets/models/blender/grapple_claw.glb"
+	if ResourceLoader.exists(CLAW_GLB):
+		var c_packed: PackedScene = load(CLAW_GLB) as PackedScene
+		if c_packed != null:
+			var claw_node: Node3D = c_packed.instantiate() as Node3D
+			if claw_node != null:
+				claw_node.name = "GrappleClaw"
+				claw_node.top_level = true
+				claw_node.visible = false
+				_disable_shadows_recursive(claw_node)
+				add_child(claw_node)
+				_grapple_claw = claw_node
+
+
+func _disable_shadows_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c: Node in node.get_children():
+		_disable_shadows_recursive(c)
+
+
+func _process(delta: float) -> void:
 	if _grapple_beam == null:
 		return
 	if not _is_grappling:
 		if _grapple_beam.visible:
 			_grapple_beam.visible = false
+		if _grapple_core_beam != null and _grapple_core_beam.visible:
+			_grapple_core_beam.visible = false
+		if _grapple_claw != null and _grapple_claw.visible:
+			_grapple_claw.visible = false
 		return
-	var start_pos: Vector3 = global_position + up_direction * 1.55 - global_transform.basis.x * 0.28
+	_grapple_flight_age += delta
+	var start_pos: Vector3
+	if _viewmodel_ref != null and _viewmodel_ref.has_method("get_grapple_origin_global_position"):
+		start_pos = _viewmodel_ref.call("get_grapple_origin_global_position") as Vector3
+	else:
+		start_pos = global_position + up_direction * 1.55 - global_transform.basis.x * 0.28
 	var vec: Vector3 = _grapple_point - start_pos
 	var len_v: float = vec.length()
 	if len_v < 0.1:
 		_grapple_beam.visible = false
+		if _grapple_core_beam != null:
+			_grapple_core_beam.visible = false
+		if _grapple_claw != null:
+			_grapple_claw.visible = false
 		return
 	var up_v: Vector3 = vec / len_v
 	var ref_axis: Vector3 = Vector3.RIGHT if absf(up_v.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
 	var fwd_v: Vector3 = ref_axis.cross(up_v).normalized()
 	var right_v: Vector3 = up_v.cross(fwd_v).normalized()
+	var beam_xf: Transform3D = Transform3D(Basis(right_v, up_v * len_v, fwd_v), (start_pos + _grapple_point) * 0.5)
 	_grapple_beam.visible = true
-	_grapple_beam.global_transform = Transform3D(Basis(right_v, up_v * len_v, fwd_v), (start_pos + _grapple_point) * 0.5)
+	_grapple_beam.global_transform = beam_xf
+	if _grapple_core_beam != null:
+		_grapple_core_beam.visible = true
+		_grapple_core_beam.global_transform = beam_xf
+	if _grapple_claw != null:
+		_grapple_claw.visible = true
+		var fly_t: float = clampf(_grapple_flight_age / 0.12, 0.0, 1.0)
+		var claw_pos: Vector3 = start_pos.lerp(_grapple_point, fly_t)
+		var spin: float = (1.0 - fly_t) * TAU * 1.5
+		var claw_basis: Basis = Basis(right_v, up_v, fwd_v).rotated(up_v, spin)
+		_grapple_claw.global_transform = Transform3D(claw_basis, claw_pos - up_v * 0.18)
 
 
 func is_grappling() -> bool:
@@ -202,12 +268,13 @@ func try_grapple() -> bool:
 	_slide_timer = 0.0
 	_grapple_point = target_pt
 	_grapple_timer = GRAPPLE_MAX_TIME
+	_grapple_flight_age = 0.0
 	_grapple_cooldown_timer = GRAPPLE_COOLDOWN
 	grapple_fired.emit(_grapple_point)
 	return true
 
 
-func launch_from_geyser(geyser_up: Vector3, launch_speed_val: float = 31.5) -> void:
+func launch_from_geyser(geyser_up: Vector3, launch_speed_val: float = 47.25) -> void:
 	if is_dead:
 		return
 	is_sliding = false
@@ -225,7 +292,7 @@ func launch_from_geyser(geyser_up: Vector3, launch_speed_val: float = 31.5) -> v
 	else:
 		h_vel *= 1.28
 	velocity = h_vel + up_n * maxf(launch_speed_val, velocity.dot(up_n))
-	add_camera_shake(0.18)
+	add_camera_shake(0.24)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -565,6 +632,10 @@ func reset_vitality() -> void:
 	_grapple_cooldown_timer = 0.0
 	if _grapple_beam != null:
 		_grapple_beam.visible = false
+	if _grapple_core_beam != null:
+		_grapple_core_beam.visible = false
+	if _grapple_claw != null:
+		_grapple_claw.visible = false
 	overcharge_timer = 0.0
 	_hurt_cooldown = 0.0
 	_regen_delay = 0.0

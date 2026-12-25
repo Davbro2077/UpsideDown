@@ -173,6 +173,7 @@ var _grenade_core_mesh: SphereMesh = null
 var _grenade_halo_mesh: SphereMesh = null
 var _grenade_core_mat: StandardMaterial3D = null
 var _grenade_halo_mat: StandardMaterial3D = null
+var _grenade_packed: PackedScene = null
 var _blast_sphere_mesh: SphereMesh = null
 var _blast_ring_mesh: CylinderMesh = null
 var _impact_concrete: Node = null
@@ -236,6 +237,10 @@ func _ready() -> void:
 	_impact_concrete = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_concrete.tscn", "ImpactConcrete")
 	_impact_metal = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_metal.tscn", "ImpactMetal")
 	_impact_wood = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_wood.tscn", "ImpactWood")
+
+	const GRENADE_GLB: String = "res://assets/models/blender/plasma_grenade.glb"
+	if ResourceLoader.exists(GRENADE_GLB):
+		_grenade_packed = load(GRENADE_GLB) as PackedScene
 
 	_player = get_node_or_null(player_path) as PlayerController
 	_camera = get_node_or_null(camera_path) as Camera3D
@@ -680,11 +685,19 @@ func _fire_grenade(blast_damage: float, spread_deg: float) -> void:
 
 	var g_root: Node3D = Node3D.new()
 	g_root.name = "PlasmaGrenade"
-	var core: MeshInstance3D = MeshInstance3D.new()
-	core.mesh = _grenade_core_mesh
-	core.material_override = _grenade_core_mat
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	g_root.add_child(core)
+	var built_model: bool = false
+	if _grenade_packed != null:
+		var gm: Node3D = _grenade_packed.instantiate() as Node3D
+		if gm != null:
+			_disable_shadows_recursive(gm)
+			g_root.add_child(gm)
+			built_model = true
+	if not built_model:
+		var core: MeshInstance3D = MeshInstance3D.new()
+		core.mesh = _grenade_core_mesh
+		core.material_override = _grenade_core_mat
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		g_root.add_child(core)
 
 	var halo: MeshInstance3D = MeshInstance3D.new()
 	halo.mesh = _grenade_halo_mesh
@@ -701,7 +714,15 @@ func _fire_grenade(blast_damage: float, spread_deg: float) -> void:
 		"vel": launch_vel,
 		"life": 3.2,
 		"damage": blast_damage,
+		"spin": 0.0,
 	})
+
+
+func _disable_shadows_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c: Node in node.get_children():
+		_disable_shadows_recursive(c)
 
 
 func _update_grenades(delta: float) -> void:
@@ -767,7 +788,17 @@ func _update_grenades(delta: float) -> void:
 			g["pos"] = next_pos
 			g["vel"] = vel
 			g["life"] = life
-			node.global_position = next_pos
+			var spin_val: float = float(g.get("spin", 0.0)) + delta * 11.0
+			g["spin"] = spin_val
+			if vel.length_squared() > 0.25:
+				var fwd_g: Vector3 = -vel.normalized()
+				var ref_a: Vector3 = radial_out if absf(fwd_g.dot(radial_out)) < 0.92 else Vector3.RIGHT
+				var right_g: Vector3 = ref_a.cross(fwd_g).normalized()
+				var up_g: Vector3 = fwd_g.cross(right_g).normalized()
+				var g_basis: Basis = Basis(right_g, up_g, fwd_g).rotated(fwd_g, spin_val)
+				node.global_transform = Transform3D(g_basis, next_pos)
+			else:
+				node.global_position = next_pos
 
 
 func _detonate_plasma_grenade(origin: Vector3, up_dir: Vector3, max_dmg: float) -> void:
