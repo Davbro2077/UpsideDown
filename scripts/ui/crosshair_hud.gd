@@ -34,11 +34,14 @@ var _score_label: Label = null
 var _zombie_label: Label = null
 var _weapon_label: Label = null
 var _fps_label: Label = null
+var _overcharge_panel: PanelContainer = null
 var _overcharge_label: Label = null
 var _hp_label: Label = null
 var _hp_lag_bar: ColorRect = null
 var _hp_fill_bar: ColorRect = null
 var _pause_overlay: ColorRect = null
+var _pause_main_card: PanelContainer = null
+var _pause_controls_card: PanelContainer = null
 var _gameover_overlay: ColorRect = null
 var _gameover_stats: Label = null
 
@@ -130,10 +133,14 @@ func set_overcharge(remaining: float) -> void:
 	if _overcharge_label == null:
 		return
 	if remaining > 0.01:
+		if _overcharge_panel != null:
+			_overcharge_panel.visible = true
 		_overcharge_label.visible = true
 		_overcharge_label.text = "ЭНЕРГОЗАРЯД: %.1f с" % remaining
 		_overcharge_glow = clampf(remaining / 2.0, 0.35, 1.0)
 	else:
+		if _overcharge_panel != null:
+			_overcharge_panel.visible = false
 		_overcharge_label.visible = false
 		_overcharge_glow = 0.0
 
@@ -145,6 +152,11 @@ func set_graphics_mode(label_text: String) -> void:
 func set_paused_overlay(visible_state: bool) -> void:
 	if _pause_overlay != null:
 		_pause_overlay.visible = visible_state
+	if visible_state:
+		if _pause_main_card != null:
+			_pause_main_card.visible = true
+		if _pause_controls_card != null:
+			_pause_controls_card.visible = false
 	if _crosshair_root != null:
 		_crosshair_root.visible = not visible_state and (_gameover_overlay == null or not _gameover_overlay.visible)
 
@@ -196,10 +208,10 @@ func _build_ui() -> void:
 	_line_right = _make_rect(Vector2(line_length, line_thickness))
 	_update_crosshair_rects()
 
-	# Top-left clickable "СТОП" (Pause) button with Esc icon.
+	# Top-left clickable "СТОП" (Pause) button with compact Esc icon.
 	var stop_btn: Button = _make_styled_button(
 		"⏸  СТОП",
-		Vector2(138.0, 36.0),
+		Vector2(134.0, 38.0),
 		14,
 		Color(0.08, 0.13, 0.20, 0.84),
 		Color(0.18, 0.26, 0.36, 0.96),
@@ -208,82 +220,84 @@ func _build_ui() -> void:
 	if ResourceLoader.exists("res://assets/ui/controls/escape_white.png"):
 		stop_btn.icon = load("res://assets/ui/controls/escape_white.png") as Texture2D
 		stop_btn.expand_icon = true
-	stop_btn.position = Vector2(18.0, 14.0)
+		stop_btn.add_theme_constant_override("icon_max_width", 22)
+		stop_btn.add_theme_constant_override("h_separation", 8)
+	stop_btn.position = Vector2(20.0, 18.0)
 	stop_btn.focus_mode = Control.FOCUS_NONE
 	stop_btn.pressed.connect(func() -> void: stop_pressed.emit())
 	add_child(stop_btn)
 
-	# Bottom-center compact control key-cap strip (Vector Keyboard Controls).
-	var hint_bar: PanelContainer = PanelContainer.new()
-	hint_bar.anchor_left = 0.5
-	hint_bar.anchor_right = 0.5
-	hint_bar.anchor_top = 1.0
-	hint_bar.anchor_bottom = 1.0
-	hint_bar.offset_left = -335.0
-	hint_bar.offset_right = 335.0
-	hint_bar.offset_top = -46.0
-	hint_bar.offset_bottom = -12.0
-	hint_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.04, 0.08, 0.13, 0.68), Color(1.0, 1.0, 1.0, 0.18), 10))
-	add_child(hint_bar)
+	# Top-right stats stack wrapped in a cohesive glass card.
+	var top_right_stack: VBoxContainer = VBoxContainer.new()
+	top_right_stack.anchor_left = 1.0
+	top_right_stack.anchor_right = 1.0
+	top_right_stack.anchor_top = 0.0
+	top_right_stack.anchor_bottom = 0.0
+	top_right_stack.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	top_right_stack.offset_left = -360.0
+	top_right_stack.offset_right = -20.0
+	top_right_stack.offset_top = 18.0
+	top_right_stack.add_theme_constant_override("separation", 8)
+	top_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top_right_stack)
 
-	var hbox: HBoxContainer = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 12)
-	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint_bar.add_child(hbox)
+	var stats_panel: PanelContainer = PanelContainer.new()
+	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.74), Color(0.32, 0.86, 0.90, 0.36), 12))
+	top_right_stack.add_child(stats_panel)
 
-	var key_chips: Array[Dictionary] = [
-		{"icons": ["w_white.png", "a_white.png", "s_white.png", "d_white.png"], "label": "Бег"},
-		{"icons": ["shift_white.png"], "label": "Спринт"},
-		{"icons": ["space_md_white.png"], "label": "Прыжок"},
-		{"icons": ["c_white.png"], "label": "Присед"},
-		{"icons": ["mouse_left.png"], "label": "Огонь"},
-		{"icons": ["mouse_right.png"], "label": "Прицел"},
-		{"icons": ["1_white.png", "6_white.png"], "label": "Оружие"},
-		{"icons": ["tab_white.png"], "label": "Курсор"},
-	]
-	for chip: Dictionary in key_chips:
-		var item: HBoxContainer = HBoxContainer.new()
-		item.add_theme_constant_override("separation", 3)
-		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		for icon_name: String in (chip["icons"] as Array):
-			var ipath: String = "res://assets/ui/controls/" + icon_name
-			if ResourceLoader.exists(ipath):
-				var tr: TextureRect = TextureRect.new()
-				tr.texture = load(ipath) as Texture2D
-				tr.custom_minimum_size = Vector2(20.0, 20.0)
-				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				item.add_child(tr)
-		var lbl: Label = Label.new()
-		lbl.text = chip["label"] as String
-		lbl.add_theme_font_size_override("font_size", 11)
-		lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.88))
-		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		item.add_child(lbl)
-		hbox.add_child(item)
+	var stats_margin: MarginContainer = MarginContainer.new()
+	stats_margin.add_theme_constant_override("margin_left", 14)
+	stats_margin.add_theme_constant_override("margin_right", 14)
+	stats_margin.add_theme_constant_override("margin_top", 10)
+	stats_margin.add_theme_constant_override("margin_bottom", 10)
+	stats_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_panel.add_child(stats_margin)
 
-	# Top-right stats stack.
-	_score_label = _make_hud_label("Счёт: 0  |  Мишеней: 0  |  Комбо: x1", 18, Color(1.0, 0.96, 0.82, 0.95), -400.0, 14.0, 42.0)
-	_zombie_label = _make_hud_label("Зомби: 0 / 14  |  Убито: 0", 16, Color(1.0, 0.68, 0.52, 0.95), -360.0, 42.0, 68.0)
-	_weapon_label = _make_hud_label("Бластер: 1 / 6", 15, Color(1.0, 1.0, 1.0, 0.85), -290.0, 68.0, 92.0)
-	_fps_label = _make_hud_label("FPS: 60 (16.7 мс) | Высокое GI", 13, Color(0.84, 0.96, 0.82, 0.78), -360.0, 92.0, 114.0)
+	var stats_vbox: VBoxContainer = VBoxContainer.new()
+	stats_vbox.add_theme_constant_override("separation", 4)
+	stats_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_margin.add_child(stats_vbox)
 
-	_overcharge_label = _make_hud_label("ЭНЕРГОЗАРЯД: 0.0 с", 16, Color(0.28, 0.96, 1.0, 0.95), -280.0, 116.0, 142.0)
+	_score_label = _make_stat_label("Счёт: 0  |  Мишеней: 0  |  Комбо: x1", 16, Color(1.0, 0.96, 0.82, 0.96))
+	stats_vbox.add_child(_score_label)
+	_zombie_label = _make_stat_label("Зомби: 0 / 14  |  Убито: 0", 15, Color(1.0, 0.68, 0.52, 0.96))
+	stats_vbox.add_child(_zombie_label)
+	_weapon_label = _make_stat_label("Бластер: 1 / 6", 14, Color(0.95, 0.97, 1.0, 0.90))
+	stats_vbox.add_child(_weapon_label)
+	_fps_label = _make_stat_label("FPS: 60 (16.7 мс) | Высокое GI", 12, Color(0.84, 0.96, 0.82, 0.82))
+	stats_vbox.add_child(_fps_label)
+
+	_overcharge_panel = PanelContainer.new()
+	_overcharge_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_overcharge_panel.visible = false
+	_overcharge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overcharge_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.04, 0.14, 0.20, 0.84), Color(0.28, 0.96, 1.0, 0.72), 10))
+	top_right_stack.add_child(_overcharge_panel)
+
+	var oc_margin: MarginContainer = MarginContainer.new()
+	oc_margin.add_theme_constant_override("margin_left", 12)
+	oc_margin.add_theme_constant_override("margin_right", 12)
+	oc_margin.add_theme_constant_override("margin_top", 6)
+	oc_margin.add_theme_constant_override("margin_bottom", 6)
+	oc_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overcharge_panel.add_child(oc_margin)
+
+	_overcharge_label = _make_stat_label("ЭНЕРГОЗАРЯД: 0.0 с", 14, Color(0.28, 0.96, 1.0, 0.98))
 	_overcharge_label.visible = false
+	oc_margin.add_child(_overcharge_label)
 
-	# Bottom-left health bar card.
+	# Bottom-left health bar card (isolated with clean bottom-center & bottom-right view).
 	var hp_panel: PanelContainer = PanelContainer.new()
 	hp_panel.anchor_left = 0.0
 	hp_panel.anchor_top = 1.0
 	hp_panel.anchor_right = 0.0
 	hp_panel.anchor_bottom = 1.0
-	hp_panel.offset_left = 18.0
-	hp_panel.offset_right = 312.0
-	hp_panel.offset_top = -80.0
-	hp_panel.offset_bottom = -18.0
+	hp_panel.offset_left = 20.0
+	hp_panel.offset_right = 316.0
+	hp_panel.offset_top = -84.0
+	hp_panel.offset_bottom = -20.0
 	hp_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.76), Color(0.32, 0.86, 0.90, 0.42), 12))
 	add_child(hp_panel)
@@ -349,10 +363,11 @@ func _build_pause_overlay() -> ColorRect:
 	card.anchor_bottom = 0.5
 	card.offset_left = -205.0
 	card.offset_right = 205.0
-	card.offset_top = -170.0
-	card.offset_bottom = 170.0
+	card.offset_top = -195.0
+	card.offset_bottom = 195.0
 	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.92), Color(0.32, 0.86, 0.90, 0.55), 18))
 	dim.add_child(card)
+	_pause_main_card = card
 
 	var margin: MarginContainer = MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 28)
@@ -362,7 +377,7 @@ func _build_pause_overlay() -> ColorRect:
 	card.add_child(margin)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 14)
+	vbox.add_theme_constant_override("separation", 12)
 	margin.add_child(vbox)
 
 	var title: Label = Label.new()
@@ -374,8 +389,8 @@ func _build_pause_overlay() -> ColorRect:
 
 	var resume_btn: Button = _make_styled_button(
 		"▶  ПРОДОЛЖИТЬ",
-		Vector2(300.0, 48.0),
-		18,
+		Vector2(300.0, 46.0),
+		17,
 		Color(0.14, 0.54, 0.42, 0.94),
 		Color(0.18, 0.68, 0.52, 1.0),
 		Color(0.42, 0.96, 0.80, 0.72)
@@ -383,10 +398,26 @@ func _build_pause_overlay() -> ColorRect:
 	resume_btn.pressed.connect(func() -> void: resume_pressed.emit())
 	vbox.add_child(resume_btn)
 
+	var controls_btn: Button = _make_styled_button(
+		"⚙  УПРАВЛЕНИЕ",
+		Vector2(300.0, 46.0),
+		17,
+		Color(0.16, 0.24, 0.34, 0.92),
+		Color(0.24, 0.34, 0.48, 1.0),
+		Color(0.98, 0.78, 0.38, 0.55)
+	)
+	controls_btn.pressed.connect(func() -> void:
+		if _pause_main_card != null:
+			_pause_main_card.visible = false
+		if _pause_controls_card != null:
+			_pause_controls_card.visible = true
+	)
+	vbox.add_child(controls_btn)
+
 	var restart_btn: Button = _make_styled_button(
 		"↻  НАЧАТЬ ЗАНОВО",
-		Vector2(300.0, 48.0),
-		18,
+		Vector2(300.0, 46.0),
+		17,
 		Color(0.14, 0.24, 0.36, 0.92),
 		Color(0.20, 0.34, 0.50, 1.0),
 		Color(0.40, 0.82, 0.94, 0.58)
@@ -396,14 +427,103 @@ func _build_pause_overlay() -> ColorRect:
 
 	var menu_btn: Button = _make_styled_button(
 		"⌂  В ГЛАВНОЕ МЕНЮ",
-		Vector2(300.0, 48.0),
-		18,
+		Vector2(300.0, 46.0),
+		17,
 		Color(0.28, 0.14, 0.16, 0.90),
 		Color(0.42, 0.19, 0.22, 0.98),
 		Color(0.96, 0.48, 0.40, 0.55)
 	)
 	menu_btn.pressed.connect(func() -> void: main_menu_pressed.emit())
 	vbox.add_child(menu_btn)
+
+	# Switchable centered controls reference card (replaces pause card cleanly without overlapping).
+	var ctrl_card: PanelContainer = PanelContainer.new()
+	ctrl_card.anchor_left = 0.5
+	ctrl_card.anchor_top = 0.5
+	ctrl_card.anchor_right = 0.5
+	ctrl_card.anchor_bottom = 0.5
+	ctrl_card.offset_left = -225.0
+	ctrl_card.offset_right = 225.0
+	ctrl_card.offset_top = -188.0
+	ctrl_card.offset_bottom = 188.0
+	ctrl_card.visible = false
+	ctrl_card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.94), Color(0.98, 0.78, 0.38, 0.50), 18))
+	dim.add_child(ctrl_card)
+	_pause_controls_card = ctrl_card
+
+	var ctrl_margin: MarginContainer = MarginContainer.new()
+	ctrl_margin.add_theme_constant_override("margin_left", 24)
+	ctrl_margin.add_theme_constant_override("margin_right", 24)
+	ctrl_margin.add_theme_constant_override("margin_top", 22)
+	ctrl_margin.add_theme_constant_override("margin_bottom", 22)
+	ctrl_card.add_child(ctrl_margin)
+
+	var ctrl_vbox: VBoxContainer = VBoxContainer.new()
+	ctrl_vbox.add_theme_constant_override("separation", 14)
+	ctrl_margin.add_child(ctrl_vbox)
+
+	var ctrl_title: Label = Label.new()
+	ctrl_title.text = "⚙  УПРАВЛЕНИЕ"
+	ctrl_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ctrl_title.add_theme_font_size_override("font_size", 22)
+	ctrl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62))
+	ctrl_vbox.add_child(ctrl_title)
+
+	var ctrl_grid: GridContainer = GridContainer.new()
+	ctrl_grid.columns = 2
+	ctrl_grid.add_theme_constant_override("h_separation", 18)
+	ctrl_grid.add_theme_constant_override("v_separation", 10)
+	ctrl_vbox.add_child(ctrl_grid)
+
+	var key_rows: Array[Dictionary] = [
+		{"icons": ["w_white.png", "a_white.png", "s_white.png", "d_white.png"], "label": "Бег"},
+		{"icons": ["shift_white.png"], "label": "Спринт"},
+		{"icons": ["space_md_white.png"], "label": "Прыжок"},
+		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
+		{"icons": ["mouse_left.png"], "label": "Огонь"},
+		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
+		{"icons": ["1_white.png", "6_white.png"], "label": "Бластер 1–6"},
+		{"icons": ["tab_white.png"], "label": "Курсор"},
+		{"icons": ["r_white.png"], "label": "Новый раунд"},
+		{"icons": ["f3_white.png"], "label": "Графика / GI"},
+		{"icons": ["escape_white.png"], "label": "Пауза / Стоп"},
+	]
+	for kr: Dictionary in key_rows:
+		var row: HBoxContainer = HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 4)
+		for icon_name: String in (kr["icons"] as Array):
+			var ipath: String = "res://assets/ui/controls/" + icon_name
+			if ResourceLoader.exists(ipath):
+				var tr: TextureRect = TextureRect.new()
+				tr.texture = load(ipath) as Texture2D
+				tr.custom_minimum_size = Vector2(20.0, 20.0)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				row.add_child(tr)
+		var lbl: Label = Label.new()
+		lbl.text = kr["label"] as String
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0, 0.94))
+		row.add_child(lbl)
+		ctrl_grid.add_child(row)
+
+	var back_btn: Button = _make_styled_button(
+		"←  НАЗАД",
+		Vector2(260.0, 44.0),
+		16,
+		Color(0.14, 0.24, 0.36, 0.92),
+		Color(0.20, 0.34, 0.50, 1.0),
+		Color(0.40, 0.82, 0.94, 0.58)
+	)
+	back_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back_btn.pressed.connect(func() -> void:
+		if _pause_controls_card != null:
+			_pause_controls_card.visible = false
+		if _pause_main_card != null:
+			_pause_main_card.visible = true
+	)
+	ctrl_vbox.add_child(back_btn)
 
 	return dim
 
@@ -490,25 +610,16 @@ func _update_hp_bars() -> void:
 			_hp_fill_bar.color = Color(0.96 * blink, 0.20, 0.18, 0.98)
 
 
-func _make_hud_label(text_val: String, font_sz: int, color_val: Color, off_left: float, off_top: float, off_bot: float) -> Label:
+func _make_stat_label(text_val: String, font_sz: int, color_val: Color) -> Label:
 	var lbl: Label = Label.new()
 	lbl.text = text_val
-	lbl.anchor_left = 1.0
-	lbl.anchor_right = 1.0
-	lbl.anchor_top = 0.0
-	lbl.anchor_bottom = 0.0
-	lbl.offset_left = off_left
-	lbl.offset_right = -18.0
-	lbl.offset_top = off_top
-	lbl.offset_bottom = off_bot
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lbl.add_theme_font_size_override("font_size", font_sz)
 	lbl.add_theme_color_override("font_color", color_val)
-	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.65))
 	lbl.add_theme_constant_override("shadow_offset_x", 1)
 	lbl.add_theme_constant_override("shadow_offset_y", 1)
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(lbl)
 	return lbl
 
 

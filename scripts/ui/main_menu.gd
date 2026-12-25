@@ -106,8 +106,8 @@ func _build_ui() -> void:
 	card.anchor_top = 0.5
 	card.anchor_right = 0.0
 	card.anchor_bottom = 0.5
-	card.offset_left = 54.0
-	card.offset_right = 468.0
+	card.offset_left = 48.0
+	card.offset_right = 448.0
 	card.offset_top = -225.0
 	card.offset_bottom = 225.0
 	card.add_theme_stylebox_override("panel", _make_glass_panel_style(Color(0.05, 0.09, 0.14, 0.80), Color(0.32, 0.86, 0.90, 0.45)))
@@ -200,26 +200,26 @@ func _build_settings_panel() -> PanelContainer:
 	panel.anchor_top = 0.5
 	panel.anchor_right = 1.0
 	panel.anchor_bottom = 0.5
-	panel.offset_left = -450.0
-	panel.offset_right = -52.0
-	panel.offset_top = -238.0
-	panel.offset_bottom = 238.0
+	panel.offset_left = -468.0
+	panel.offset_right = -48.0
+	panel.offset_top = -255.0
+	panel.offset_bottom = 255.0
 	panel.add_theme_stylebox_override("panel", _make_glass_panel_style(Color(0.05, 0.09, 0.14, 0.84), Color(0.98, 0.78, 0.38, 0.42)))
 
 	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 22)
-	margin.add_theme_constant_override("margin_bottom", 22)
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
 	panel.add_child(margin)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 11)
+	vbox.add_theme_constant_override("separation", 8)
 	margin.add_child(vbox)
 
 	var hdr: Label = Label.new()
 	hdr.text = "НАСТРОЙКИ И УПРАВЛЕНИЕ"
-	hdr.add_theme_font_size_override("font_size", 20)
+	hdr.add_theme_font_size_override("font_size", 19)
 	hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62))
 	vbox.add_child(hdr)
 
@@ -286,8 +286,8 @@ func _build_settings_panel() -> PanelContainer:
 
 	var ctrl_grid: GridContainer = GridContainer.new()
 	ctrl_grid.columns = 2
-	ctrl_grid.add_theme_constant_override("h_separation", 18)
-	ctrl_grid.add_theme_constant_override("v_separation", 8)
+	ctrl_grid.add_theme_constant_override("h_separation", 14)
+	ctrl_grid.add_theme_constant_override("v_separation", 6)
 	vbox.add_child(ctrl_grid)
 
 	var menu_keys: Array[Dictionary] = [
@@ -298,25 +298,27 @@ func _build_settings_panel() -> PanelContainer:
 		{"icons": ["mouse_left.png"], "label": "Огонь"},
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
 		{"icons": ["1_white.png", "6_white.png"], "label": "Бластер 1–6"},
+		{"icons": ["tab_white.png"], "label": "Курсор"},
 		{"icons": ["r_white.png"], "label": "Новый раунд"},
 		{"icons": ["f3_white.png"], "label": "Графика / GI"},
 		{"icons": ["escape_white.png"], "label": "Пауза / Стоп"},
 	]
 	for mk: Dictionary in menu_keys:
 		var row: HBoxContainer = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 4)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 3)
 		for icon_name: String in (mk["icons"] as Array):
 			var ipath: String = "res://assets/ui/controls/" + icon_name
 			if ResourceLoader.exists(ipath):
 				var tr: TextureRect = TextureRect.new()
 				tr.texture = load(ipath) as Texture2D
-				tr.custom_minimum_size = Vector2(22.0, 22.0)
+				tr.custom_minimum_size = Vector2(18.0, 18.0)
 				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				row.add_child(tr)
 		var lbl: Label = Label.new()
 		lbl.text = mk["label"] as String
-		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.98, 0.92))
 		row.add_child(lbl)
 		ctrl_grid.add_child(row)
