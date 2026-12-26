@@ -183,43 +183,13 @@ func _build_hero_glb() -> bool:
 	return true
 
 
-func _configure_hero_meshes(node: Node, toon_sh: Shader) -> void:
+func _configure_hero_meshes(node: Node, _toon_sh: Shader) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
-		var nm: String = mi.name.to_lower()
-		var is_upper: bool = nm.contains("upper") or nm.contains("shadow")
-		if is_upper:
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-		else:
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			if toon_sh != null and mi.mesh != null:
-				for s: int in range(mi.mesh.get_surface_count()):
-					var src_mat: Material = mi.get_active_material(s)
-					if src_mat == null:
-						continue
-					var key: String = "hero|%s" % src_mat.resource_name
-					var tm: Material = ToonMaterialHelper.create_toon_material(
-						toon_sh,
-						src_mat,
-						_toon_mat_cache,
-						key,
-						Color.WHITE,
-						Color(0.20, 0.28, 0.42, 1.0),
-						Color(0.32, 0.72, 0.88, 1.0),
-						0.12,
-						3.0,
-						null,
-						0.32,
-						false,
-						0.0,
-						0.06
-					)
-					if tm == src_mat:
-						tm = ToonMaterialHelper.clamp_viewmodel_accent_material(src_mat, _toon_mat_cache, key, 0.20)
-					if tm != src_mat:
-						mi.set_surface_override_material(s, tm)
+		# Shadow-only in 1st person: hides torso/waist/legs from camera while keeping full animated ground shadow.
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	for c: Node in node.get_children():
-		_configure_hero_meshes(c, toon_sh)
+		_configure_hero_meshes(c, _toon_sh)
 
 
 func _compute_aabb(root: Node3D) -> AABB:
@@ -271,7 +241,7 @@ func _build_body() -> void:
 	accent_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	accent_mat.albedo_color = Color(0.20, 0.85, 0.92)
 
-	var shadow_mode_on: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var shadow_mode_on: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	var shadow_mode_only: GeometryInstance3D.ShadowCastingSetting = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 
 	_hip_root = Node3D.new()

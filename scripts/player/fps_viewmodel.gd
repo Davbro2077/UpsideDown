@@ -230,7 +230,8 @@ func _process(delta: float) -> void:
 	var vent_rot: Vector3 = Vector3(0.18, 0.24, -0.38) * vent_arc
 	var vent_pos: Vector3 = Vector3(-0.028, 0.022, 0.025) * vent_arc
 	var slide_b: float = _player.slide_blend if _player != null else 0.0
-	var slide_rot: Vector3 = Vector3(0.04, 0.08, -0.22) * slide_b * (1.0 - ads_blend)
+	var slide_pos: Vector3 = Vector3(-0.025, -0.022, 0.02) * slide_b * (1.0 - ads_blend)
+	var slide_rot: Vector3 = Vector3(0.06, 0.12, -0.27) * slide_b * (1.0 - ads_blend)
 	var charge_vib: Vector3 = Vector3.ZERO
 	if _charge_ratio > 0.02:
 		var amp: float = 0.0024 * _charge_ratio
@@ -242,7 +243,7 @@ func _process(delta: float) -> void:
 	var crouch_rot: Vector3 = Vector3(0.0, 0.0, -0.075) * _crouch_blend * (1.0 - ads_blend)
 	var air_pitch: float = clampf(-vertical_vel * 0.006, -0.08, 0.08) * (0.0 if grounded else motion_scale)
 
-	var normal_rig_pos: Vector3 = target_base + sprint_pos + crouch_pos + vent_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
+	var normal_rig_pos: Vector3 = target_base + sprint_pos + crouch_pos + slide_pos + vent_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
 	var normal_rig_rot: Vector3 = sprint_rot + crouch_rot + slide_rot + vent_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
 
 	# One-handed raised right-hand carry while left arm fires the grapple hook.
