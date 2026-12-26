@@ -1,46 +1,31 @@
-# CONTEXT.md — UpsideDown
+# CONTEXT — UpsideDown
 
-> Состояние проекта после завершения **всех 23 этапов** (включая сплошной ковёр травы **Binbun Godot Grass Shader** с чистыми зонами засушливой земли, созданный через живой **Blender 5.3.1 MCP**).
+- **Проект:** `d:\Work\Projects\UpsideDown` (`https://github.com/Davbro2077/UpsideDown`, ветка `main`)
+- **Движок:** Godot 4.8 (`Forward Plus`, Vulkan 1.4.357, `Jolt Physics`, `GTX 1660 SUPER`)
+- **Актуальный завершённый этап:** **Шаг 24 — Полная переработка UI в едином Sci-Fi стиле** (выполнено и отправлено в `origin/main`)
 
-## 1. Общие сведения
-- **Проект:** `UpsideDown` — шутер выживания от 1-го лица внутри полой сферы с инвертированной гравитацией.
-- **Путь:** `d:\Work\Projects\UpsideDown`
-- **GitHub:** https://github.com/Davbro2077/UpsideDown (`main`)
-- **Движок:** Godot 4.8 (`Forward Plus`), CLI: `D:\Work\Godot\Godot_v4.8-stable_win64_console.exe`
-- **Точка входа (`run/main_scene`):** `res://scenes/ui/main_menu.tscn`
+## Что сделано в Шаге 24
+1. **Шрифты и готовые UI-ассеты:**
+   - `assets/ui/fonts/RussoOne-Regular.ttf` и `Exo2-Variable.ttf` (SIL OFL, полная кириллица + `OFL_*.txt`).
+   - Kenney `UI Pack: Sci-Fi` (CC0) в `assets/ui/scifi/`.
+   - `assets/ui/controls/q_white.png` (`56×56`, в стиле RhosGFX; удалён fallback `__badge:Q__`).
+2. **Blender 5.3.1 MCP (`assets/ui/weapons/`):**
+   - `blaster_icon_0..5.png` (6 бластеров 1:1 к viewmodel), `grapple_claw_icon.png`, `hollow_planet_emblem.png` (гладкий Boolean-срез сферы с солнцем и орбитальными кольцами).
+3. **Aseprite 1.3.17 MCP (`image-generator` → `assets/concepts/` → `aseprite_source/` → `assets/ui/icons/`):**
+   - `icon_hp_shield.png`, `icon_zombie_skull.png`, `icon_score_star.png`, `icon_overcharge_bolt.png` (`64×64` RGBA, чистая альфа, `.gdignore` в `assets/concepts/` и `aseprite_source/`).
+4. **Шейдеры, тема и экраны:**
+   - `shaders/ui_scifi_panel.gdshader` (`fwidth(UV)` для идеальных 45° скошенных углов на любом разрешении).
+   - `scripts/ui/ui_theme_helper.gd` (`UIThemeHelper`: `Theme`, `HSlider`, 9-patch кнопки, пропорциональные иконки клавиш).
+   - `scripts/ui/spherical_radar.gd` (`136×136`, sweep-луч, безель, деления, индикация пол/потолок/громилы/гейзеры/энергопаки).
+   - `scripts/ui/crosshair_hud.gd` (4 изолированных угла, 3D-иконка оружия и слоты `1..6`, сегментированный HP, энергозаряд, модуль крюка `Q`, прицел по архетипам оружия, модальные экраны паузы/управления/смерти; низ-центр пуст).
+   - `scripts/ui/main_menu.gd` (бренд-карточка с эмблемой полой планеты + правая панель настроек и управления).
+   - `scripts/player/weapon_shooter.gd` (`RussoOne-Regular.ttf` для 3D-цифр урона).
+   - `project.godot`: `[display]` `1280×720`, `canvas_items`, `expand`.
 
-## 2. Выполненные этапы (23 / 23)
-- **Шаги 1–4:** Полая сфера, инвертированная гравитация, FPS viewmodel с 6 бластерами, мишени, звук и HUD.
-- **Природа и рельеф:** Quaternius Stylized Nature MegaKit, многослойные холмы и тропы (`72 м`), ветровые шейдеры, орбитальное солнце, тени 4096.
-- **Шаг 5:** Рост игрока `2.35 м`, присед `1.50 м`, видимое тело `PlayerBody`, тень `SHADOWS_ONLY`, sci-fi руки.
-- **Шаг 6:** Прицельная стрельба (ADS) на ПКМ, 3D-коллиматоры на всех 6 бластерах, разброс и скрытие перекрестия в ADS.
-- **Шаг 7:** Укрытия (Kenney Survival/Space/Blaster), разрушаемые ящики, взрывные бочки с цепной реакцией и энергопаки.
-- **Шаг 8:** Сферические озёра (макс. глубина `1.18 м`), `WaterSphere` + `ghibli_water.gdshader`, всплески, звуки воды, береговой декор.
-- **Шаг 9:** `SSIL`, `MSAA 2x`, `MeadowBounceLight`, лучи солнца (`SunGodRays`), облака Ghibli (`SkyClouds`), виньетка и профиль графики `F3`.
-- **Шаг 10:** `GameSettings`, живое 3D главное меню (`main_menu.tscn`), настройки, кнопка **«⏸ СТОП»**, пауза (`Esc`/`P`), курсор (`Tab`), полоса здоровья, виньетка урона, экран поражения.
-- **Шаг 11:** Зомби-НПС (`Kenney Graveyard Kit`: `character-zombie.glb`, `character-skeleton.glb`) с 3 архетипами, сферическим преследованием, бесконечным спавном со строгим лимитом, хэдшотами `×2` и ближним боем.
-- **Шаг 12:** Оптимизация — `init_ms` `2600.7 → 2012.2 мс`, `MultiMesh` для кустов, `GodRays` `16 → 1` draw call, пулы ресурсов, Distance-LOD в 4 шейдерах, time-slicing ИИ (`10 Hz`), трава на `F3`, `DC` в HUD.
-- **Шаг 13:** Точная посадка на реальные треугольники икосферы (`get_exact_surface_hit`, `compute_grounded_transform`), реестр препятствий (`is_space_free`), точные `1:1` коллизии, 3 биома-рощи без наложений и висения, постаменты стационарных мишеней и парящие дроны без палки, броня Громилы, уникальные походки/трекинг головы/hit-flinch/падение зомби и спринт/присед/хватка левой руки в `FPSViewmodel`.
-- **Шаг 14:** Исправление критического зависания (`3–4 → 145 FPS` headless, `4–6 → 180 FPS` на GTX 1660 SUPER, `0` ошибок). Включён `Jolt Physics`, тени `2048`/`quality = 2`, однопроходный `sample_surface_fast()`, составные `ConvexPolygonShape3D` вместо вогнутых `ConcavePolygonShape3D`, плиты троп в `MultiMesh`, `SphereTarget` на `AnimatableBody3D`, фикс `!is_inside_tree()` / `!v.is_finite()`.
-- **Шаг 15:** Возврат облаков (`ecb594d`) с тенями на земле (`SHADOW_CASTING_SETTING_ON`, переключатель `F3`), запекание `27` ассетов / `220` точных convex-коллайдеров в Blender 5.3.1 (`baked_colliders.json`), генерация и подключение карт нормалей (`rock_stylized_normal.png`, `prop_surface_normal.png` + `Bark_*_Normal.png`), 5 авторских `.glb` моделей (`scifi_fps_arms.glb`, `energy_cell.glb`, `hover_drone_pod.glb`, `target_pedestal.glb`, `brute_armor.glb`).
-- **Шаг 16:** Интеграция 4 паков с itch.io — `Post-Apocalyptic World` (10 нормализованных `.glb` через Blender, `37` ассетов в `baked_colliders.json`, 4 лагеря выживших), `Vector Keyboard Controls` (21 UI-иконка в `CrosshairHUD` и `MainMenu`, подсказки перенесены вниз экрана), `Godot Ultimate Toon Shader` (`ToonMaterialHelper` на зомби, руках/оружии и пропах), `Combat Effects Sample` (`loot_rare`, `heal`, `slash_hit` VFX). GPU GTX 1660 SUPER: **`120 FPS (8.33 мс)`**, `0` ошибок.
-- **Шаг 17:** Визуальная полировка — гладкий индексированный `HollowSphere` / `WaterSphere` (`subdivisions = 6`, `81 920` треуг., 1-pass сглаживание нормалей), ковёр травы (`72 000` / `32 000` 5-лепестковых пучков, `Normal Transfer`, совпадение корней с 3D-шумом земли, фикс заглубления `+dir * 0.045`), косые тени в полой сфере (`SunLight` на наклонной орбите `22.5 м` при визуальном солнце по центру + контактные тени зомби), `MSAA 4×` + `alpha_to_coverage` + `FXAA` + `debanding` + анизотропия `16×` + тени `4096`. GPU GTX 1660 SUPER: **`72–76 FPS (13.15–13.88 мс)`**, `0` ошибок.
-- **Шаг 18:** Фикс свечения рук (`HoloCyan` `3.2 → 0.18`, фикс тройного накопления `rim`/`shadow_tint` и подсказки текстур в `stylized.gdshader`), сглаженный террайн без микро-ямок (1-октавные шумы, `detail_amplitude = 0.0`, 2 прохода радиального Лапласова сглаживания вершин, удалён `micro-bump`), экранный контурный шейдер `godot_shaders_outline.gdshader` (`StylizedPostFX`, `F3`), cel-banded `light()` в `sphere_ground.gdshader` и процедурный халфтон-паттерн на зомби/пропах. GPU GTX 1660 SUPER: **`126.9 FPS (7.88 мс)`** в `main.tscn`, **`181.1 FPS (5.52 мс)`** в `main_menu.tscn`, `0` ошибок.
-- **Шаг 19:** Полировка UI — удалена нижняя панель подсказок управления из геймплея; исправлена иконка `Esc` (`22 px`) на `⏸ СТОП`; правая верхняя статистика собрана в стеклянную карточку с отдельным слотом энергозаряда; в паузе добавлено переключаемое окно `⚙ УПРАВЛЕНИЕ` (`Tab — Курсор`); в `MainMenu` выровнены обе карточки (`400` и `420×510 px`) без наложений. Проверено `--headless` и GPU-скриншотами `1152×648`.
-- **Шаг 20 (Пакет A / P0):** 6 уникальных бластеров (Карабин, Плазменный ПП, Дробовик-импульс, Гранатомёт сферы с инвертированной дугой и rocket-jump, DMR `×2.8`, заряжаемый пробивающий Рельсотрон), активное охлаждение `R` с золотой зоной (`Ctrl + R` — рестарт), двойной крит-хитмаркер, 3D-цифры урона, уникальные звуки, тряска камеры, безопасный микро-hitstop и сферический подкат `Shift + C`. GPU GTX 1660 SUPER: **`65.3 FPS (15.32 мс)`**, `0` ошибок.
-- **Шаг 21 (Binbun Grass + Muzzlux VFX + Пакет B / P1):** интегрированы `2×2` атлас силуэтов `Binbun Grass` (CC0) в сферический ковёр травы и процедурные попадания `MuzzluxImpact3D` (`concrete` / `metal` / `wood`, MIT, адаптированы под гравитацию полой сферы) + 3D-звезда вспышки; добавлены 8 Грави-гейзеров, `Gravity Slam` (`C / Ctrl` в воздухе), Крюк-кошка (`Q`) с 3D-тросом и `grapple-slingshot`, сферический голо-радар в правом нижнем углу и 3D-рычание зомби (`AudioStreamPlayer3D`). GPU GTX 1660 SUPER: **`122.0 FPS (8.20 мс, DC 457)`** в `main.tscn`, **`179.8 FPS (5.56 мс)`** в `main_menu.tscn`, `0` ошибок.
-- **Шаг 22 (Грави-рампы ×1.5, 8 моделей Blender 5.3 и CC0-персонаж Quaternius):** сила запуска рамп увеличена в 1.5 раза (`47.25 м/с`, зомби `31.5 м/с`, лимит `55.0 м/с`, столб `10.5 м`); в Blender 5.3.1 собраны `grapple_claw.glb`, `grapple_wrist_launcher.glb` (со складным `DockedClaw`), `gravity_geyser_pad.glb`, `gravity_geyser_ring.glb`, `plasma_grenade.glb`, `holo_sight_small.glb`, `holo_sight_large.glb`, `explosive_collar.glb` + витрина `blender_source/upsidedown_step22_showcase.blend`; интегрирован CC0-персонаж `scifi_hero.glb` (Quaternius *Universal Base Characters* + *Universal Animation Library*, 65 костей, 10 анимаций, закрытый пояс `HeroLowerBody` + сплошная тень `HeroUpperShadow`). GPU GTX 1660 SUPER: **`111.4–129.7 FPS (7.71–8.98 мс)`**, `0` ошибок.
-- **Шаг 23 (текущий — Трава Binbun Godot Grass Shader + засушливая земля без травы, Blender MCP):** через живой Blender 5.3.1 MCP собраны `binbun_grass_quad.glb` (`4` треуг.) и бесшовная текстура сухой глины `arid_earth_detail.png`; в `HollowSphere` введена единая маска `arid` (`COLOR.r`); синхронизированы 3-цветная палитра, шум и `void light()` в `sphere_ground.gdshader` и `grass_wind.gdshader` (сферический billboard + гладкий вырез `grass_basic_atlas.png` без сеточки и `root_fill`); в `godot_shaders_outline.gdshader` подавлена обводка травы по `ROUGHNESS = 0.845`; `140 000` (`68 000` в меню) карточек покрывают всю плодородную землю (`bad_arid = 0`, `bad_water = 0`), старые 3D-пучки отключены (`grass_3d_count = 0`). GPU GTX 1660 SUPER: **`163.3 FPS (6.12 мс, DC 475)`** в `main.tscn`, **`181.3 FPS (5.52 мс, DC 163)`** в `main_menu.tscn`, `0` ошибок.
+## Проверки
+- `--headless --import` и `_tmp_verify_ui_headless.gd`: `16/16` ресурсов OK, `0` ошибок.
+- GPU-проверка 4 скриншотов на `GTX 1660 SUPER` (`1280×720`): `OVERLAPS=0 OUT_OF_BOUNDS=0` в `main_menu.tscn` и `main.tscn`, визуально проверены прозрачность иконок, углы панелей и кириллица.
+- Все временные файлы `_tmp_*` удалены.
 
-## 3. Управление
-- `WASD` — передвижение | `Shift` — спринт | `Space` — прыжок | `C / Ctrl` — присесть / Грави-удар в воздухе
-- `Shift + C` — подкат | `Q` — крюк-кошка (в полёте `Space` — slingshot-прыжок)
-- `ЛКМ` — огонь / заряд рельсотрона | `ПКМ` — прицеливание (ADS) | `1–6` — смена бластера
-- `Esc / P` или кнопка **«⏸ СТОП»** — пауза | `Tab` — показать/скрыть курсор без паузы
-- `R` — активное охлаждение (золотая зона) | `Ctrl + R` — перезапуск раунда | `F3` — графика (`Высокое GI` ↔ `Производительность`)
-
-## 4. Следующие возможные направления (см. `game_design_roadmap.md`)
-- **Пакет A (P0):** Уникальные роли 6 бластеров (дробовик, гранатомёт обратной гравитации, рельсотрон, DMR), перегрев с активным сбросом, сочный фидбек хэдшотов, подкат.
-- **Пакет B (P1):** Грави-гейзеры через центр сферы, крюк-кошка, 4 биома-ориентира, голографический радар на запястье и 3D-звук.
-- **Пакет C (P2):** Кредитный ИИ-Директор волн (по принципам *Left 4 Dead* / *Risk of Rain 2*), цикл солнца (День / Багровое затмение) и новые типы врагов + босс.
-- **Пакет D (P3):** Roguelite-капсулы улучшений, события на сфере и таблица рекордов.
+## Что можно делать дальше
+- Ожидание одобрения пользователя на следующий шаг (например, правки по балансу/геймплею, звуки UI hover, волны/босс, либо оптимизация draw calls / FPS).

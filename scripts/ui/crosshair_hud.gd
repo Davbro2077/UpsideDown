@@ -11,6 +11,10 @@ signal main_menu_pressed
 @export var line_length: float = 8.0
 @export var line_thickness: float = 2.0
 
+const OVERCHARGE_MAX_SEC: float = 8.0
+const HP_BAR_WIDTH: float = 236.0
+const GRAPPLE_MAX_COOLDOWN: float = 3.5
+
 var _current_gap: float = 5.0
 var _target_gap: float = 5.0
 var _ads_blend: float = 0.0
@@ -28,36 +32,105 @@ var _heat_perfect: bool = false
 var _charge_ratio: float = 0.0
 var _pulse_time: float = 0.0
 var _fps_timer: float = 0.0
+var _weapon_index: int = 0
+var _weapon_total: int = 6
 
+var _ui_root: Control = null
 var _vignette_mat: ShaderMaterial = null
 var _crosshair_root: Control = null
+var _crosshair_accent: Control = null
+var _dot_bg: ColorRect = null
 var _dot: ColorRect = null
+var _line_bgs: Array[ColorRect] = []
 var _line_top: ColorRect = null
 var _line_bottom: ColorRect = null
 var _line_left: ColorRect = null
 var _line_right: ColorRect = null
 var _crit_marks: Array[ColorRect] = []
+
 var _heat_root: Control = null
 var _heat_fill: ColorRect = null
 var _charge_fill: ColorRect = null
 var _heat_hint_label: Label = null
-var _score_label: Label = null
-var _zombie_label: Label = null
-var _weapon_label: Label = null
+
+var _stop_btn: Button = null
+var _stats_panel: PanelContainer = null
+var _stats_card_mat: ShaderMaterial = null
+var _score_val_label: Label = null
+var _targets_val_label: Label = null
+var _combo_pill: PanelContainer = null
+var _combo_label: Label = null
+var _zombie_val_label: Label = null
+var _kills_val_label: Label = null
+var _weapon_icon_rect: TextureRect = null
+var _weapon_name_label: Label = null
+var _weapon_slot_pills: Array[PanelContainer] = []
+var _weapon_slot_labels: Array[Label] = []
 var _fps_label: Label = null
+
 var _overcharge_panel: PanelContainer = null
+var _overcharge_mat: ShaderMaterial = null
 var _overcharge_label: Label = null
-var _hp_label: Label = null
+var _overcharge_fill: ColorRect = null
+
+var _hp_panel: PanelContainer = null
+var _hp_card_mat: ShaderMaterial = null
+var _hp_val_label: Label = null
 var _hp_lag_bar: ColorRect = null
 var _hp_fill_bar: ColorRect = null
+
 var _radar: SphericalRadar = null
+var _grapple_panel: PanelContainer = null
+var _grapple_mat: ShaderMaterial = null
 var _grapple_label: Label = null
+var _grapple_cd_fill: ColorRect = null
 var _player_ref: PlayerController = null
+
 var _pause_overlay: ColorRect = null
 var _pause_main_card: PanelContainer = null
 var _pause_controls_card: PanelContainer = null
 var _gameover_overlay: ColorRect = null
 var _gameover_stats: Label = null
+
+
+class _CrosshairAccent extends Control:
+	var hud: CrosshairHUD = null
+
+	func _draw() -> void:
+		if hud == null:
+			return
+		var alpha: float = lerpf(0.72, 0.0, clampf(hud._ads_blend * 1.4, 0.0, 1.0))
+		if alpha <= 0.02:
+			return
+		var w_idx: int = hud._weapon_index
+		var col: Color = Color(0.88, 0.96, 1.0, alpha * 0.85)
+		var g: float = hud._current_gap
+		if w_idx == 2:
+			# Shotgun pellet ring arcs
+			var rad: float = maxf(g + 8.0, 15.0)
+			for q: int in range(4):
+				var a0: float = float(q) * PI * 0.5 + 0.36
+				var a1: float = float(q + 1) * PI * 0.5 - 0.36
+				draw_arc(Vector2.ZERO, rad, a0, a1, 10, Color(0.0, 0.0, 0.0, alpha * 0.45), 2.8, true)
+				draw_arc(Vector2.ZERO, rad, a0, a1, 10, Color(1.0, 0.72, 0.28, alpha * 0.85), 1.4, true)
+		elif w_idx == 3:
+			# Grenade ballistic elevation ticks
+			for i: int in range(1, 4):
+				var y_off: float = 12.0 + float(i) * 8.0
+				var half_w: float = 11.0 - float(i) * 2.0
+				draw_line(Vector2(-half_w, y_off), Vector2(half_w, y_off), Color(0.0, 0.0, 0.0, alpha * 0.45), 2.6)
+				draw_line(Vector2(-half_w, y_off), Vector2(half_w, y_off), Color(0.32, 1.0, 0.72, alpha * 0.85), 1.2)
+		elif w_idx == 4 or w_idx == 5:
+			# DMR / Railgun precision rangefinder brackets
+			var b_col: Color = Color(0.55, 1.0, 0.45, alpha * 0.78) if w_idx == 4 else Color(0.88, 0.48, 1.0, alpha * 0.84)
+			var bx: float = 18.0 + g * 0.5
+			draw_polyline(PackedVector2Array([Vector2(-bx + 4.0, -9.0), Vector2(-bx, -9.0), Vector2(-bx, 9.0), Vector2(-bx + 4.0, 9.0)]), b_col, 1.3, true)
+			draw_polyline(PackedVector2Array([Vector2(bx - 4.0, -9.0), Vector2(bx, -9.0), Vector2(bx, 9.0), Vector2(bx - 4.0, 9.0)]), b_col, 1.3, true)
+		else:
+			# Subtle sci-fi corner ticks for Carbine / SMG
+			var r_dot: float = maxf(g + 12.0, 18.0)
+			draw_circle(Vector2(-r_dot, 0.0), 1.2, col)
+			draw_circle(Vector2(r_dot, 0.0), 1.2, col)
 
 
 func _ready() -> void:
@@ -75,6 +148,8 @@ func _process(delta: float) -> void:
 	if _hitmarker_timer > 0.0:
 		_hitmarker_timer = maxf(_hitmarker_timer - delta, 0.0)
 	_apply_crosshair_visuals()
+	if _crosshair_accent != null:
+		_crosshair_accent.queue_redraw()
 	_update_heat_bar()
 
 	if _damage_flash > 0.0:
@@ -89,22 +164,14 @@ func _process(delta: float) -> void:
 		_vignette_mat.set_shader_parameter("overcharge_glow", _overcharge_glow)
 		_vignette_mat.set_shader_parameter("damage_flash", maxf(_damage_flash, critical_pulse))
 
-	# Smooth trailing HP bar animation.
+	# Smooth trailing HP bar animation & dynamic card rim color.
 	_hp_lag_ratio = lerpf(_hp_lag_ratio, _hp_ratio, clampf(delta * 3.8, 0.0, 1.0))
 	_update_hp_bars()
+	_update_grapple_badge()
 
-	if _grapple_label != null and _player_ref != null and is_instance_valid(_player_ref):
-		if _player_ref.is_grappling():
-			_grapple_label.text = "[Q] ТРОС АКТИВЕН"
-			_grapple_label.add_theme_color_override("font_color", Color(0.32, 1.0, 0.88, 0.98))
-		else:
-			var rem: float = _player_ref.get_grapple_cooldown_remaining()
-			if rem > 0.05:
-				_grapple_label.text = "[Q] КРЮК: %.1f с" % rem
-				_grapple_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.94, 0.72))
-			else:
-				_grapple_label.text = "[Q] КРЮК: ГОТОВ"
-				_grapple_label.add_theme_color_override("font_color", Color(0.36, 0.94, 1.0, 0.96))
+	if _overcharge_mat != null and _overcharge_panel != null and _overcharge_panel.visible:
+		var glow_p: float = 0.72 + 0.28 * sin(_pulse_time * 8.0)
+		_overcharge_mat.set_shader_parameter("accent_color", Color(0.35, 0.96, 1.0, glow_p))
 
 	if _fps_label != null:
 		_fps_timer -= delta
@@ -113,7 +180,7 @@ func _process(delta: float) -> void:
 			var fps: int = Engine.get_frames_per_second()
 			var ms: float = 1000.0 / maxf(float(fps), 1.0)
 			var dc: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-			_fps_label.text = "FPS: %d (%.1f мс) | DC: %d | %s" % [fps, ms, dc, _gfx_mode_label]
+			_fps_label.text = "%d FPS  •  %.1f мс  •  DC %d  •  %s" % [fps, ms, dc, _gfx_mode_label]
 
 
 func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
@@ -146,27 +213,44 @@ func flash_damage() -> void:
 
 func set_health(current: float, maximum: float) -> void:
 	_hp_ratio = clampf(current / maxf(maximum, 1.0), 0.0, 1.0)
-	if _hp_label != null:
-		_hp_label.text = "ЗДОРОВЬЕ: %d / %d" % [int(ceilf(maxf(current, 0.0))), int(roundf(maximum))]
+	if _hp_val_label != null:
+		_hp_val_label.text = "%d / %d" % [int(ceilf(maxf(current, 0.0))), int(roundf(maximum))]
 	_update_hp_bars()
 
 
 func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
-	if _score_label != null:
-		_score_label.text = "Счёт: %d  |  Мишеней: %d  |  Комбо: x%d" % [score, destroyed_count, combo]
+	if _score_val_label != null:
+		_score_val_label.text = "%d" % score
+	if _targets_val_label != null:
+		_targets_val_label.text = "МИШЕНИ: %d" % destroyed_count
+	if _combo_label != null:
+		_combo_label.text = "×%d" % combo
+	if _combo_pill != null:
+		var active_combo: bool = combo > 1
+		var sb: StyleBoxFlat = _combo_pill.get_theme_stylebox("panel") as StyleBoxFlat
+		if sb != null:
+			sb.bg_color = Color(0.95, 0.68, 0.12, 0.28) if active_combo else Color(0.10, 0.18, 0.28, 0.65)
+			sb.border_color = Color(1.0, 0.84, 0.28, 0.92) if active_combo else Color(0.32, 0.72, 0.86, 0.35)
+		if _combo_label != null:
+			_combo_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.34, 1.0) if active_combo else Color(0.75, 0.88, 0.96, 0.82))
 
 
 func set_zombie_stats(active: int, max_cap: int, killed: int) -> void:
-	if _zombie_label != null:
-		_zombie_label.text = "Зомби: %d / %d  |  Убито: %d" % [active, max_cap, killed]
+	if _zombie_val_label != null:
+		_zombie_val_label.text = "ОРДА: %d / %d" % [active, max_cap]
+	if _kills_val_label != null:
+		_kills_val_label.text = "УБИТО: %d" % killed
 
 
 func set_weapon_index(index: int, total: int, weapon_name: String = "") -> void:
-	if _weapon_label != null:
-		if weapon_name != "":
-			_weapon_label.text = "Бластер %d/%d • %s" % [index + 1, total, weapon_name]
-		else:
-			_weapon_label.text = "Бластер: %d / %d" % [index + 1, total]
+	_weapon_index = clampi(index, 0, maxi(total - 1, 0))
+	_weapon_total = maxi(total, 1)
+	if _weapon_name_label != null:
+		var display_name: String = weapon_name if weapon_name != "" else WeaponShooter.get_weapon_name(_weapon_index)
+		_weapon_name_label.text = display_name.to_upper()
+	if _weapon_icon_rect != null:
+		_weapon_icon_rect.texture = UIThemeHelper.load_weapon_icon(_weapon_index)
+	_refresh_weapon_slots()
 
 
 func set_overcharge(remaining: float) -> void:
@@ -176,7 +260,9 @@ func set_overcharge(remaining: float) -> void:
 		if _overcharge_panel != null:
 			_overcharge_panel.visible = true
 		_overcharge_label.visible = true
-		_overcharge_label.text = "ЭНЕРГОЗАРЯД: %.1f с" % remaining
+		_overcharge_label.text = "ЭНЕРГОЗАРЯД: %.1f С" % remaining
+		if _overcharge_fill != null:
+			_overcharge_fill.size.x = 270.0 * clampf(remaining / OVERCHARGE_MAX_SEC, 0.0, 1.0)
 		_overcharge_glow = clampf(remaining / 2.0, 0.35, 1.0)
 	else:
 		if _overcharge_panel != null:
@@ -219,7 +305,7 @@ func show_game_over(final_score: int, zombies_killed: int) -> void:
 	if _pause_overlay != null:
 		_pause_overlay.visible = false
 	if _gameover_stats != null:
-		_gameover_stats.text = "Счёт: %d   •   Убито зомби: %d" % [final_score, zombies_killed]
+		_gameover_stats.text = "СЧЁТ: %d   •   УБИТО ЗОМБИ: %d" % [final_score, zombies_killed]
 	if _gameover_overlay != null:
 		_gameover_overlay.visible = true
 	if _crosshair_root != null:
@@ -233,7 +319,34 @@ func hide_game_over() -> void:
 		_crosshair_root.visible = true
 
 
+func get_hud_bounds_report() -> Dictionary:
+	var blocks: Dictionary = {}
+	if _stop_btn != null:
+		blocks["stop_btn"] = _stop_btn.get_global_rect()
+	if _stats_panel != null:
+		blocks["stats_panel"] = _stats_panel.get_global_rect()
+	if _hp_panel != null:
+		blocks["hp_panel"] = _hp_panel.get_global_rect()
+	if _radar != null:
+		blocks["radar"] = _radar.get_global_rect()
+	if _grapple_panel != null:
+		blocks["grapple_panel"] = _grapple_panel.get_global_rect()
+	if _overcharge_panel != null and _overcharge_panel.visible:
+		blocks["overcharge_panel"] = _overcharge_panel.get_global_rect()
+	return blocks
+
+
 func _build_ui() -> void:
+	var disp_font: Font = UIThemeHelper.get_display_font()
+	var bold_font: Font = UIThemeHelper.get_bold_font()
+
+	_ui_root = Control.new()
+	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.theme = UIThemeHelper.build_theme()
+	add_child(_ui_root)
+
+	# Fullscreen vignette / damage / overcharge shader overlay
 	var vig_rect: ColorRect = ColorRect.new()
 	vig_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	vig_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -242,15 +355,493 @@ func _build_ui() -> void:
 		_vignette_mat = ShaderMaterial.new()
 		_vignette_mat.shader = vig_shader
 		vig_rect.material = _vignette_mat
-	add_child(vig_rect)
+	_ui_root.add_child(vig_rect)
 
+	# Center precision crosshair + weapon-specific reticle overlay
+	_build_crosshair(disp_font)
+
+	# Top-Left: Sleek sci-fi Stop/Pause button with proportional Esc icon
+	_stop_btn = UIThemeHelper.make_scifi_button(
+		"СТОП",
+		Vector2(148.0, 42.0),
+		16,
+		Color(0.05, 0.11, 0.18, 0.88),
+		Color(0.10, 0.22, 0.34, 0.96),
+		Color(0.32, 0.86, 0.96, 0.65),
+		Color(1.0, 0.78, 0.32, 0.98)
+	)
+	if ResourceLoader.exists("res://assets/ui/controls/escape_white.png"):
+		_stop_btn.icon = load("res://assets/ui/controls/escape_white.png") as Texture2D
+		_stop_btn.expand_icon = true
+		_stop_btn.add_theme_constant_override("icon_max_width", 32)
+		_stop_btn.add_theme_constant_override("h_separation", 10)
+	_stop_btn.position = Vector2(20.0, 18.0)
+	_stop_btn.focus_mode = Control.FOCUS_NONE
+	_stop_btn.pressed.connect(func() -> void: stop_pressed.emit())
+	_ui_root.add_child(_stop_btn)
+
+	# Top-Right: Tactical Telemetry & Arsenal Card + Overcharge Banner
+	var top_right_stack: VBoxContainer = VBoxContainer.new()
+	top_right_stack.anchor_left = 1.0
+	top_right_stack.anchor_right = 1.0
+	top_right_stack.anchor_top = 0.0
+	top_right_stack.anchor_bottom = 0.0
+	top_right_stack.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	top_right_stack.offset_left = -364.0
+	top_right_stack.offset_right = -20.0
+	top_right_stack.offset_top = 18.0
+	top_right_stack.add_theme_constant_override("separation", 8)
+	top_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(top_right_stack)
+
+	var stats_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.09, 0.16, 0.84),
+		Color(0.02, 0.05, 0.10, 0.90),
+		Color(0.28, 0.86, 0.96, 0.50),
+		Color(0.32, 0.96, 1.0, 0.94),
+		15.0,
+		15,
+		16,
+		10,
+		10
+	)
+	_stats_panel = stats_card["panel"] as PanelContainer
+	_stats_card_mat = stats_card["mat"] as ShaderMaterial
+	_stats_panel.custom_minimum_size = Vector2(344.0, 0.0)
+	_stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	top_right_stack.add_child(_stats_panel)
+
+	var stats_vbox: VBoxContainer = VBoxContainer.new()
+	stats_vbox.add_theme_constant_override("separation", 6)
+	stats_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(stats_card["margin"] as MarginContainer).add_child(stats_vbox)
+
+	# Row 1: Score star + Score value + Targets + Combo pill
+	var r1: HBoxContainer = HBoxContainer.new()
+	r1.add_theme_constant_override("separation", 8)
+	r1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r1.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_score_star.png", Vector2(22.0, 22.0)))
+
+	_score_val_label = Label.new()
+	_score_val_label.text = "0"
+	if disp_font != null:
+		_score_val_label.add_theme_font_override("font", disp_font)
+	_score_val_label.add_theme_font_size_override("font_size", 22)
+	_score_val_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42, 1.0))
+	_score_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r1.add_child(_score_val_label)
+
+	var r1_spacer: Control = Control.new()
+	r1_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r1_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r1.add_child(r1_spacer)
+
+	_targets_val_label = Label.new()
+	_targets_val_label.text = "МИШЕНИ: 0"
+	if bold_font != null:
+		_targets_val_label.add_theme_font_override("font", bold_font)
+	_targets_val_label.add_theme_font_size_override("font_size", 12)
+	_targets_val_label.add_theme_color_override("font_color", Color(0.84, 0.93, 1.0, 0.88))
+	_targets_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r1.add_child(_targets_val_label)
+
+	_combo_pill = PanelContainer.new()
+	var combo_sb: StyleBoxFlat = StyleBoxFlat.new()
+	combo_sb.bg_color = Color(0.10, 0.18, 0.28, 0.65)
+	combo_sb.border_color = Color(0.32, 0.72, 0.86, 0.35)
+	combo_sb.set_border_width_all(1)
+	combo_sb.set_corner_radius_all(4)
+	combo_sb.content_margin_left = 7.0
+	combo_sb.content_margin_right = 7.0
+	combo_sb.content_margin_top = 1.0
+	combo_sb.content_margin_bottom = 1.0
+	_combo_pill.add_theme_stylebox_override("panel", combo_sb)
+	_combo_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combo_label = Label.new()
+	_combo_label.text = "×1"
+	if disp_font != null:
+		_combo_label.add_theme_font_override("font", disp_font)
+	_combo_label.add_theme_font_size_override("font_size", 13)
+	_combo_label.add_theme_color_override("font_color", Color(0.75, 0.88, 0.96, 0.82))
+	_combo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combo_pill.add_child(_combo_label)
+	r1.add_child(_combo_pill)
+	stats_vbox.add_child(r1)
+
+	# Row 2: Zombie skull + Active Horde + Kills
+	var r2: HBoxContainer = HBoxContainer.new()
+	r2.add_theme_constant_override("separation", 8)
+	r2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r2.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_zombie_skull.png", Vector2(20.0, 20.0)))
+
+	_zombie_val_label = Label.new()
+	_zombie_val_label.text = "ОРДА: 0 / 14"
+	if bold_font != null:
+		_zombie_val_label.add_theme_font_override("font", bold_font)
+	_zombie_val_label.add_theme_font_size_override("font_size", 13)
+	_zombie_val_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.50, 0.98))
+	_zombie_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r2.add_child(_zombie_val_label)
+
+	var r2_spacer: Control = Control.new()
+	r2_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r2_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r2.add_child(r2_spacer)
+
+	_kills_val_label = Label.new()
+	_kills_val_label.text = "УБИТО: 0"
+	if bold_font != null:
+		_kills_val_label.add_theme_font_override("font", bold_font)
+	_kills_val_label.add_theme_font_size_override("font_size", 13)
+	_kills_val_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.68, 0.92))
+	_kills_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r2.add_child(_kills_val_label)
+	stats_vbox.add_child(r2)
+
+	var sep: HSeparator = HSeparator.new()
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_vbox.add_child(sep)
+
+	# Row 3: Active Weapon 3D Silhouette Showcase + 6 Slot Selector Pills
+	var r3: HBoxContainer = HBoxContainer.new()
+	r3.add_theme_constant_override("separation", 10)
+	r3.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var w_frame: PanelContainer = PanelContainer.new()
+	var w_sb: StyleBoxFlat = StyleBoxFlat.new()
+	w_sb.bg_color = Color(0.02, 0.06, 0.11, 0.72)
+	w_sb.border_color = Color(0.28, 0.84, 0.96, 0.28)
+	w_sb.set_border_width_all(1)
+	w_sb.set_corner_radius_all(6)
+	w_sb.content_margin_left = 4.0
+	w_sb.content_margin_right = 4.0
+	w_sb.content_margin_top = 2.0
+	w_sb.content_margin_bottom = 2.0
+	w_frame.add_theme_stylebox_override("panel", w_sb)
+	w_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_weapon_icon_rect = UIThemeHelper.make_icon_rect("res://assets/ui/weapons/blaster_icon_0.png", Vector2(96.0, 48.0))
+	w_frame.add_child(_weapon_icon_rect)
+	r3.add_child(w_frame)
+
+	var w_info: VBoxContainer = VBoxContainer.new()
+	w_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	w_info.alignment = BoxContainer.ALIGNMENT_CENTER
+	w_info.add_theme_constant_override("separation", 6)
+	w_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_weapon_name_label = Label.new()
+	_weapon_name_label.text = "КАРАБИН"
+	_weapon_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if disp_font != null:
+		_weapon_name_label.add_theme_font_override("font", disp_font)
+	_weapon_name_label.add_theme_font_size_override("font_size", 16)
+	_weapon_name_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.98))
+	_weapon_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	w_info.add_child(_weapon_name_label)
+
+	var slots_row: HBoxContainer = HBoxContainer.new()
+	slots_row.alignment = BoxContainer.ALIGNMENT_END
+	slots_row.add_theme_constant_override("separation", 4)
+	slots_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_slot_pills.clear()
+	_weapon_slot_labels.clear()
+	for i: int in range(6):
+		var pill: PanelContainer = PanelContainer.new()
+		pill.custom_minimum_size = Vector2(24.0, 19.0)
+		var psb: StyleBoxFlat = StyleBoxFlat.new()
+		psb.bg_color = Color(0.08, 0.14, 0.22, 0.72)
+		psb.border_color = Color(0.32, 0.62, 0.78, 0.30)
+		psb.set_border_width_all(1)
+		psb.set_corner_radius_all(3)
+		pill.add_theme_stylebox_override("panel", psb)
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+		var plbl: Label = Label.new()
+		plbl.text = str(i + 1)
+		plbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		plbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if disp_font != null:
+			plbl.add_theme_font_override("font", disp_font)
+		plbl.add_theme_font_size_override("font_size", 11)
+		plbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill.add_child(plbl)
+
+		slots_row.add_child(pill)
+		_weapon_slot_pills.append(pill)
+		_weapon_slot_labels.append(plbl)
+	w_info.add_child(slots_row)
+	r3.add_child(w_info)
+	stats_vbox.add_child(r3)
+	_refresh_weapon_slots()
+
+	# Row 4: Compact telemetry footer
+	_fps_label = Label.new()
+	_fps_label.text = "60 FPS  •  16.7 мс  •  DC 0  •  Высокое GI"
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_label.add_theme_font_size_override("font_size", 11)
+	_fps_label.add_theme_color_override("font_color", Color(0.72, 0.92, 0.86, 0.76))
+	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_vbox.add_child(_fps_label)
+
+	# Separate Overcharge Banner (only visible when active)
+	var oc_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.03, 0.16, 0.24, 0.90),
+		Color(0.02, 0.10, 0.18, 0.94),
+		Color(0.32, 0.96, 1.0, 0.86),
+		Color(1.0, 0.88, 0.30, 0.98),
+		11.0,
+		12,
+		14,
+		6,
+		7
+	)
+	_overcharge_panel = oc_card["panel"] as PanelContainer
+	_overcharge_mat = oc_card["mat"] as ShaderMaterial
+	_overcharge_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_overcharge_panel.visible = false
+	top_right_stack.add_child(_overcharge_panel)
+
+	var oc_vbox: VBoxContainer = VBoxContainer.new()
+	oc_vbox.add_theme_constant_override("separation", 4)
+	oc_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(oc_card["margin"] as MarginContainer).add_child(oc_vbox)
+
+	var oc_row: HBoxContainer = HBoxContainer.new()
+	oc_row.add_theme_constant_override("separation", 8)
+	oc_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_overcharge_bolt.png", Vector2(22.0, 22.0)))
+
+	_overcharge_label = Label.new()
+	_overcharge_label.text = "ЭНЕРГОЗАРЯД: 0.0 С"
+	if disp_font != null:
+		_overcharge_label.add_theme_font_override("font", disp_font)
+	_overcharge_label.add_theme_font_size_override("font_size", 14)
+	_overcharge_label.add_theme_color_override("font_color", Color(0.45, 0.98, 1.0, 1.0))
+	_overcharge_label.visible = false
+	_overcharge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_row.add_child(_overcharge_label)
+	oc_vbox.add_child(oc_row)
+
+	var oc_track: ColorRect = ColorRect.new()
+	oc_track.custom_minimum_size = Vector2(270.0, 4.0)
+	oc_track.color = Color(0.06, 0.14, 0.22, 0.85)
+	oc_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_vbox.add_child(oc_track)
+
+	_overcharge_fill = ColorRect.new()
+	_overcharge_fill.size = Vector2(270.0, 4.0)
+	_overcharge_fill.color = Color(0.32, 0.96, 1.0, 0.98)
+	_overcharge_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_track.add_child(_overcharge_fill)
+
+	# Bottom-Left: Armored Vitality Module (isolated corner; bottom-center stays 100% empty!)
+	var hp_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.09, 0.16, 0.84),
+		Color(0.02, 0.05, 0.10, 0.90),
+		Color(0.26, 0.88, 0.62, 0.56),
+		Color(0.28, 0.96, 0.68, 0.95),
+		14.0,
+		14,
+		16,
+		10,
+		12
+	)
+	_hp_panel = hp_card["panel"] as PanelContainer
+	_hp_card_mat = hp_card["mat"] as ShaderMaterial
+	_hp_panel.anchor_left = 0.0
+	_hp_panel.anchor_top = 1.0
+	_hp_panel.anchor_right = 0.0
+	_hp_panel.anchor_bottom = 1.0
+	_hp_panel.offset_left = 20.0
+	_hp_panel.offset_right = 344.0
+	_hp_panel.offset_top = -96.0
+	_hp_panel.offset_bottom = -20.0
+	_ui_root.add_child(_hp_panel)
+
+	var hp_hbox: HBoxContainer = HBoxContainer.new()
+	hp_hbox.add_theme_constant_override("separation", 12)
+	hp_hbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+	hp_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(hp_card["margin"] as MarginContainer).add_child(hp_hbox)
+
+	var shield_icon: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_hp_shield.png", Vector2(44.0, 44.0))
+	shield_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hp_hbox.add_child(shield_icon)
+
+	var hp_col: VBoxContainer = VBoxContainer.new()
+	hp_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hp_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	hp_col.add_theme_constant_override("separation", 6)
+	hp_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_hbox.add_child(hp_col)
+
+	var hp_hdr: HBoxContainer = HBoxContainer.new()
+	hp_hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hp_title: Label = Label.new()
+	hp_title.text = "ЗДОРОВЬЕ"
+	if bold_font != null:
+		hp_title.add_theme_font_override("font", bold_font)
+	hp_title.add_theme_font_size_override("font_size", 12)
+	hp_title.add_theme_color_override("font_color", Color(0.76, 0.94, 0.88, 0.86))
+	hp_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_hdr.add_child(hp_title)
+
+	var hp_sp: Control = Control.new()
+	hp_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hp_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_hdr.add_child(hp_sp)
+
+	_hp_val_label = Label.new()
+	_hp_val_label.text = "100 / 100"
+	if disp_font != null:
+		_hp_val_label.add_theme_font_override("font", disp_font)
+	_hp_val_label.add_theme_font_size_override("font_size", 19)
+	_hp_val_label.add_theme_color_override("font_color", Color(0.96, 1.0, 0.98, 1.0))
+	_hp_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_hdr.add_child(_hp_val_label)
+	hp_col.add_child(hp_hdr)
+
+	var track: ColorRect = ColorRect.new()
+	track.custom_minimum_size = Vector2(HP_BAR_WIDTH, 14.0)
+	track.color = Color(0.08, 0.13, 0.18, 0.95)
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_col.add_child(track)
+
+	_hp_lag_bar = ColorRect.new()
+	_hp_lag_bar.size = Vector2(HP_BAR_WIDTH, 14.0)
+	_hp_lag_bar.color = Color(1.0, 0.86, 0.44, 0.88)
+	_hp_lag_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(_hp_lag_bar)
+
+	_hp_fill_bar = ColorRect.new()
+	_hp_fill_bar.size = Vector2(HP_BAR_WIDTH, 14.0)
+	_hp_fill_bar.color = Color(0.22, 0.88, 0.48, 0.98)
+	_hp_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(_hp_fill_bar)
+
+	# 10% armor segment dividers overlaid cleanly over HP bar
+	for seg: int in range(1, 10):
+		var tick: ColorRect = ColorRect.new()
+		tick.position = Vector2(HP_BAR_WIDTH * float(seg) * 0.1 - 0.5, 0.0)
+		tick.size = Vector2(1.5, 14.0)
+		tick.color = Color(0.02, 0.06, 0.10, 0.62)
+		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		track.add_child(tick)
+
+	# Bottom-Right: Holographic Spherical Radar + Styled Grapple Claw Module
+	_radar = SphericalRadar.new()
+	_radar.name = "SphericalRadar"
+	_radar.anchor_left = 1.0
+	_radar.anchor_top = 1.0
+	_radar.anchor_right = 1.0
+	_radar.anchor_bottom = 1.0
+	_radar.offset_left = -168.0
+	_radar.offset_right = -32.0
+	_radar.offset_top = -198.0
+	_radar.offset_bottom = -62.0
+	_ui_root.add_child(_radar)
+
+	var gr_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.10, 0.17, 0.86),
+		Color(0.02, 0.06, 0.11, 0.92),
+		Color(0.32, 0.90, 1.0, 0.62),
+		Color(0.36, 0.96, 1.0, 0.96),
+		10.0,
+		10,
+		12,
+		5,
+		7
+	)
+	_grapple_panel = gr_card["panel"] as PanelContainer
+	_grapple_mat = gr_card["mat"] as ShaderMaterial
+	_grapple_panel.anchor_left = 1.0
+	_grapple_panel.anchor_top = 1.0
+	_grapple_panel.anchor_right = 1.0
+	_grapple_panel.anchor_bottom = 1.0
+	_grapple_panel.offset_left = -188.0
+	_grapple_panel.offset_right = -20.0
+	_grapple_panel.offset_top = -54.0
+	_grapple_panel.offset_bottom = -16.0
+	_ui_root.add_child(_grapple_panel)
+
+	var gr_vbox: VBoxContainer = VBoxContainer.new()
+	gr_vbox.add_theme_constant_override("separation", 3)
+	gr_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(gr_card["margin"] as MarginContainer).add_child(gr_vbox)
+
+	var gr_row: HBoxContainer = HBoxContainer.new()
+	gr_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	gr_row.add_theme_constant_override("separation", 6)
+	gr_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gr_row.add_child(UIThemeHelper.make_keycap_icon("q_white.png", 17.0))
+	gr_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/weapons/grapple_claw_icon.png", Vector2(20.0, 20.0)))
+
+	_grapple_label = Label.new()
+	_grapple_label.text = "КРЮК ГОТОВ"
+	if disp_font != null:
+		_grapple_label.add_theme_font_override("font", disp_font)
+	_grapple_label.add_theme_font_size_override("font_size", 11)
+	_grapple_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.98))
+	_grapple_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gr_row.add_child(_grapple_label)
+	gr_vbox.add_child(gr_row)
+
+	var gr_track: ColorRect = ColorRect.new()
+	gr_track.custom_minimum_size = Vector2(142.0, 3.0)
+	gr_track.color = Color(0.08, 0.14, 0.22, 0.90)
+	gr_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gr_vbox.add_child(gr_track)
+
+	_grapple_cd_fill = ColorRect.new()
+	_grapple_cd_fill.size = Vector2(142.0, 3.0)
+	_grapple_cd_fill.color = Color(0.32, 0.96, 1.0, 0.95)
+	_grapple_cd_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gr_track.add_child(_grapple_cd_fill)
+
+	# Pause ("ИГРА ОСТАНОВЛЕНА") & Game Over ("ВЫ ПОГИБЛИ") overlays
+	_pause_overlay = _build_pause_overlay()
+	_pause_overlay.visible = false
+	_ui_root.add_child(_pause_overlay)
+
+	_gameover_overlay = _build_gameover_overlay()
+	_gameover_overlay.visible = false
+	_ui_root.add_child(_gameover_overlay)
+
+
+func _build_crosshair(disp_font: Font) -> void:
 	_crosshair_root = Control.new()
 	_crosshair_root.set_anchors_preset(Control.PRESET_CENTER)
 	_crosshair_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_crosshair_root)
+	_ui_root.add_child(_crosshair_root)
+
+	var acc: _CrosshairAccent = _CrosshairAccent.new()
+	acc.hud = self
+	acc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_root.add_child(acc)
+	_crosshair_accent = acc
+
+	# Dark contrast outlines behind crosshair dot & ticks (readable against the bright sun)
+	_dot_bg = ColorRect.new()
+	_dot_bg.color = Color(0.0, 0.0, 0.0, 0.55)
+	_dot_bg.size = Vector2(4.0, 4.0)
+	_dot_bg.position = Vector2(-2.0, -2.0)
+	_dot_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_root.add_child(_dot_bg)
+
+	_line_bgs.clear()
+	for sz: Vector2 in [
+		Vector2(line_thickness + 2.0, line_length + 2.0),
+		Vector2(line_thickness + 2.0, line_length + 2.0),
+		Vector2(line_length + 2.0, line_thickness + 2.0),
+		Vector2(line_length + 2.0, line_thickness + 2.0),
+	]:
+		var bg_r: ColorRect = _make_rect(sz)
+		bg_r.color = Color(0.0, 0.0, 0.0, 0.55)
+		_line_bgs.append(bg_r)
 
 	_dot = ColorRect.new()
-	_dot.color = Color(1.0, 1.0, 1.0, 0.92)
+	_dot.color = Color(1.0, 1.0, 1.0, 0.94)
 	_dot.size = Vector2(2.0, 2.0)
 	_dot.position = Vector2(-1.0, -1.0)
 	_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -266,298 +857,153 @@ func _build_ui() -> void:
 	var crit_angles: Array[float] = [deg_to_rad(45.0), deg_to_rad(135.0), deg_to_rad(225.0), deg_to_rad(315.0)]
 	for ang: float in crit_angles:
 		var mark: ColorRect = ColorRect.new()
-		mark.size = Vector2(10.0, 2.5)
-		mark.pivot_offset = Vector2(0.0, 1.25)
+		mark.size = Vector2(11.0, 2.6)
+		mark.pivot_offset = Vector2(0.0, 1.3)
 		var dir_v: Vector2 = Vector2(cos(ang), sin(ang))
-		mark.position = dir_v * 6.5 - Vector2(0.0, 1.25)
+		mark.position = dir_v * 6.5 - Vector2(0.0, 1.3)
 		mark.rotation = ang
 		mark.color = Color(1.0, 0.85, 0.2, 0.0)
 		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_crosshair_root.add_child(mark)
 		_crit_marks.append(mark)
 
-	# Compact under-reticle heat & railgun charge indicator (auto-hides when cool/idle).
+	# Framed under-reticle heat & railgun charge indicator (auto-hides when cool/idle).
 	_heat_root = Control.new()
-	_heat_root.position = Vector2(-42.0, 28.0)
-	_heat_root.size = Vector2(84.0, 22.0)
+	_heat_root.position = Vector2(-50.0, 30.0)
+	_heat_root.size = Vector2(100.0, 28.0)
 	_heat_root.visible = false
 	_heat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair_root.add_child(_heat_root)
 
 	var charge_bg: ColorRect = ColorRect.new()
-	charge_bg.position = Vector2(0.0, -4.0)
-	charge_bg.size = Vector2(84.0, 3.0)
-	charge_bg.color = Color(0.06, 0.08, 0.14, 0.55)
+	charge_bg.position = Vector2(0.0, -5.0)
+	charge_bg.size = Vector2(100.0, 3.5)
+	charge_bg.color = Color(0.04, 0.08, 0.14, 0.65)
 	charge_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_heat_root.add_child(charge_bg)
 
 	_charge_fill = ColorRect.new()
-	_charge_fill.position = Vector2(0.0, -4.0)
-	_charge_fill.size = Vector2(0.0, 3.0)
-	_charge_fill.color = Color(0.88, 0.45, 1.0, 0.96)
+	_charge_fill.position = Vector2(0.0, -5.0)
+	_charge_fill.size = Vector2(0.0, 3.5)
+	_charge_fill.color = Color(0.88, 0.45, 1.0, 0.98)
 	_charge_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_heat_root.add_child(_charge_fill)
 
+	var heat_frame: ColorRect = ColorRect.new()
+	heat_frame.position = Vector2(-1.0, -1.0)
+	heat_frame.size = Vector2(102.0, 9.0)
+	heat_frame.color = Color(0.32, 0.88, 0.98, 0.48)
+	heat_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_heat_root.add_child(heat_frame)
+
 	var heat_bg: ColorRect = ColorRect.new()
-	heat_bg.size = Vector2(84.0, 6.0)
-	heat_bg.color = Color(0.05, 0.08, 0.12, 0.72)
+	heat_bg.size = Vector2(100.0, 7.0)
+	heat_bg.color = Color(0.04, 0.08, 0.13, 0.86)
 	heat_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_heat_root.add_child(heat_bg)
 
-	# Golden active-vent zone (60% .. 88%).
+	# Golden active-vent zone (60% .. 88%) with crisp bracket ticks.
 	var sweet_spot: ColorRect = ColorRect.new()
-	sweet_spot.position = Vector2(84.0 * 0.60, 0.0)
-	sweet_spot.size = Vector2(84.0 * 0.28, 6.0)
-	sweet_spot.color = Color(1.0, 0.84, 0.24, 0.34)
+	sweet_spot.position = Vector2(100.0 * 0.60, 0.0)
+	sweet_spot.size = Vector2(100.0 * 0.28, 7.0)
+	sweet_spot.color = Color(1.0, 0.84, 0.24, 0.42)
 	sweet_spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	heat_bg.add_child(sweet_spot)
 
+	for bx: float in [60.0, 88.0]:
+		var bt: ColorRect = ColorRect.new()
+		bt.position = Vector2(bx - 0.5, -2.0)
+		bt.size = Vector2(1.5, 11.0)
+		bt.color = Color(1.0, 0.88, 0.28, 0.92)
+		bt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		heat_bg.add_child(bt)
+
 	_heat_fill = ColorRect.new()
-	_heat_fill.size = Vector2(0.0, 6.0)
-	_heat_fill.color = Color(0.28, 0.92, 0.96, 0.95)
+	_heat_fill.size = Vector2(0.0, 7.0)
+	_heat_fill.color = Color(0.28, 0.92, 0.96, 0.96)
 	_heat_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	heat_bg.add_child(_heat_fill)
 
 	_heat_hint_label = Label.new()
-	_heat_hint_label.position = Vector2(-18.0, 7.0)
-	_heat_hint_label.size = Vector2(120.0, 16.0)
+	_heat_hint_label.position = Vector2(-20.0, 9.0)
+	_heat_hint_label.size = Vector2(140.0, 18.0)
 	_heat_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		_heat_hint_label.add_theme_font_override("font", disp_font)
 	_heat_hint_label.add_theme_font_size_override("font_size", 10)
-	_heat_hint_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.82))
+	_heat_hint_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
 	_heat_hint_label.add_theme_constant_override("shadow_offset_x", 1)
 	_heat_hint_label.add_theme_constant_override("shadow_offset_y", 1)
 	_heat_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_heat_root.add_child(_heat_hint_label)
 
-	# Top-left clickable "СТОП" (Pause) button with compact Esc icon.
-	var stop_btn: Button = _make_styled_button(
-		"⏸  СТОП",
-		Vector2(134.0, 38.0),
-		14,
-		Color(0.08, 0.13, 0.20, 0.84),
-		Color(0.18, 0.26, 0.36, 0.96),
-		Color(0.98, 0.72, 0.34, 0.76)
-	)
-	if ResourceLoader.exists("res://assets/ui/controls/escape_white.png"):
-		stop_btn.icon = load("res://assets/ui/controls/escape_white.png") as Texture2D
-		stop_btn.expand_icon = true
-		stop_btn.add_theme_constant_override("icon_max_width", 22)
-		stop_btn.add_theme_constant_override("h_separation", 8)
-	stop_btn.position = Vector2(20.0, 18.0)
-	stop_btn.focus_mode = Control.FOCUS_NONE
-	stop_btn.pressed.connect(func() -> void: stop_pressed.emit())
-	add_child(stop_btn)
-
-	# Top-right stats stack wrapped in a cohesive glass card.
-	var top_right_stack: VBoxContainer = VBoxContainer.new()
-	top_right_stack.anchor_left = 1.0
-	top_right_stack.anchor_right = 1.0
-	top_right_stack.anchor_top = 0.0
-	top_right_stack.anchor_bottom = 0.0
-	top_right_stack.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	top_right_stack.offset_left = -360.0
-	top_right_stack.offset_right = -20.0
-	top_right_stack.offset_top = 18.0
-	top_right_stack.add_theme_constant_override("separation", 8)
-	top_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(top_right_stack)
-
-	var stats_panel: PanelContainer = PanelContainer.new()
-	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stats_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.74), Color(0.32, 0.86, 0.90, 0.36), 12))
-	top_right_stack.add_child(stats_panel)
-
-	var stats_margin: MarginContainer = MarginContainer.new()
-	stats_margin.add_theme_constant_override("margin_left", 14)
-	stats_margin.add_theme_constant_override("margin_right", 14)
-	stats_margin.add_theme_constant_override("margin_top", 10)
-	stats_margin.add_theme_constant_override("margin_bottom", 10)
-	stats_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stats_panel.add_child(stats_margin)
-
-	var stats_vbox: VBoxContainer = VBoxContainer.new()
-	stats_vbox.add_theme_constant_override("separation", 4)
-	stats_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stats_margin.add_child(stats_vbox)
-
-	_score_label = _make_stat_label("Счёт: 0  |  Мишеней: 0  |  Комбо: x1", 16, Color(1.0, 0.96, 0.82, 0.96))
-	stats_vbox.add_child(_score_label)
-	_zombie_label = _make_stat_label("Зомби: 0 / 14  |  Убито: 0", 15, Color(1.0, 0.68, 0.52, 0.96))
-	stats_vbox.add_child(_zombie_label)
-	_weapon_label = _make_stat_label("Бластер: 1 / 6", 14, Color(0.95, 0.97, 1.0, 0.90))
-	stats_vbox.add_child(_weapon_label)
-	_fps_label = _make_stat_label("FPS: 60 (16.7 мс) | Высокое GI", 12, Color(0.84, 0.96, 0.82, 0.82))
-	stats_vbox.add_child(_fps_label)
-
-	_overcharge_panel = PanelContainer.new()
-	_overcharge_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_overcharge_panel.visible = false
-	_overcharge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overcharge_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.04, 0.14, 0.20, 0.84), Color(0.28, 0.96, 1.0, 0.72), 10))
-	top_right_stack.add_child(_overcharge_panel)
-
-	var oc_margin: MarginContainer = MarginContainer.new()
-	oc_margin.add_theme_constant_override("margin_left", 12)
-	oc_margin.add_theme_constant_override("margin_right", 12)
-	oc_margin.add_theme_constant_override("margin_top", 6)
-	oc_margin.add_theme_constant_override("margin_bottom", 6)
-	oc_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overcharge_panel.add_child(oc_margin)
-
-	_overcharge_label = _make_stat_label("ЭНЕРГОЗАРЯД: 0.0 с", 14, Color(0.28, 0.96, 1.0, 0.98))
-	_overcharge_label.visible = false
-	oc_margin.add_child(_overcharge_label)
-
-	# Bottom-left health bar card (isolated with clean bottom-center & bottom-right view).
-	var hp_panel: PanelContainer = PanelContainer.new()
-	hp_panel.anchor_left = 0.0
-	hp_panel.anchor_top = 1.0
-	hp_panel.anchor_right = 0.0
-	hp_panel.anchor_bottom = 1.0
-	hp_panel.offset_left = 20.0
-	hp_panel.offset_right = 316.0
-	hp_panel.offset_top = -84.0
-	hp_panel.offset_bottom = -20.0
-	hp_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.76), Color(0.32, 0.86, 0.90, 0.42), 12))
-	add_child(hp_panel)
-
-	var hp_margin: MarginContainer = MarginContainer.new()
-	hp_margin.add_theme_constant_override("margin_left", 14)
-	hp_margin.add_theme_constant_override("margin_right", 14)
-	hp_margin.add_theme_constant_override("margin_top", 8)
-	hp_margin.add_theme_constant_override("margin_bottom", 10)
-	hp_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_panel.add_child(hp_margin)
-
-	var hp_vbox: VBoxContainer = VBoxContainer.new()
-	hp_vbox.add_theme_constant_override("separation", 6)
-	hp_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_margin.add_child(hp_vbox)
-
-	_hp_label = Label.new()
-	_hp_label.text = "ЗДОРОВЬЕ: 100 / 100"
-	_hp_label.add_theme_font_size_override("font_size", 14)
-	_hp_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
-	_hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_vbox.add_child(_hp_label)
-
-	var track: ColorRect = ColorRect.new()
-	track.custom_minimum_size = Vector2(262.0, 14.0)
-	track.color = Color(0.12, 0.15, 0.19, 0.92)
-	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_vbox.add_child(track)
-
-	_hp_lag_bar = ColorRect.new()
-	_hp_lag_bar.size = Vector2(262.0, 14.0)
-	_hp_lag_bar.color = Color(1.0, 0.88, 0.56, 0.85)
-	_hp_lag_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	track.add_child(_hp_lag_bar)
-
-	_hp_fill_bar = ColorRect.new()
-	_hp_fill_bar.size = Vector2(262.0, 14.0)
-	_hp_fill_bar.color = Color(0.24, 0.86, 0.46, 0.98)
-	_hp_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	track.add_child(_hp_fill_bar)
-
-	# Bottom-right holographic spherical radar & grapple cooldown badge (isolated corner).
-	_radar = SphericalRadar.new()
-	_radar.name = "SphericalRadar"
-	_radar.anchor_left = 1.0
-	_radar.anchor_top = 1.0
-	_radar.anchor_right = 1.0
-	_radar.anchor_bottom = 1.0
-	_radar.offset_left = -144.0
-	_radar.offset_right = -20.0
-	_radar.offset_top = -162.0
-	_radar.offset_bottom = -38.0
-	add_child(_radar)
-
-	_grapple_label = Label.new()
-	_grapple_label.text = "[Q] КРЮК: ГОТОВ"
-	_grapple_label.anchor_left = 1.0
-	_grapple_label.anchor_top = 1.0
-	_grapple_label.anchor_right = 1.0
-	_grapple_label.anchor_bottom = 1.0
-	_grapple_label.offset_left = -160.0
-	_grapple_label.offset_right = -20.0
-	_grapple_label.offset_top = -36.0
-	_grapple_label.offset_bottom = -16.0
-	_grapple_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_grapple_label.add_theme_font_size_override("font_size", 11)
-	_grapple_label.add_theme_color_override("font_color", Color(0.36, 0.94, 1.0, 0.96))
-	_grapple_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.78))
-	_grapple_label.add_theme_constant_override("shadow_offset_x", 1)
-	_grapple_label.add_theme_constant_override("shadow_offset_y", 1)
-	_grapple_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_grapple_label)
-
-	# Pause ("ИГРА ОСТАНОВЛЕНА") overlay.
-	_pause_overlay = _build_pause_overlay()
-	_pause_overlay.visible = false
-	add_child(_pause_overlay)
-
-	# Game Over ("ВЫ ПОГИБЛИ") overlay.
-	_gameover_overlay = _build_gameover_overlay()
-	_gameover_overlay.visible = false
-	add_child(_gameover_overlay)
-
 
 func _build_pause_overlay() -> ColorRect:
+	var disp_font: Font = UIThemeHelper.get_display_font()
 	var dim: ColorRect = ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.04, 0.07, 0.62)
+	dim.color = Color(0.02, 0.04, 0.08, 0.66)
 
-	var card: PanelContainer = PanelContainer.new()
+	var p_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.05, 0.10, 0.17, 0.94),
+		Color(0.02, 0.05, 0.10, 0.96),
+		Color(0.32, 0.88, 0.96, 0.64),
+		Color(0.38, 0.96, 1.0, 0.98),
+		20.0,
+		28,
+		28,
+		26,
+		26
+	)
+	var card: PanelContainer = p_card["panel"] as PanelContainer
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.anchor_left = 0.5
 	card.anchor_top = 0.5
 	card.anchor_right = 0.5
 	card.anchor_bottom = 0.5
-	card.offset_left = -205.0
-	card.offset_right = 205.0
-	card.offset_top = -195.0
-	card.offset_bottom = 195.0
-	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.92), Color(0.32, 0.86, 0.90, 0.55), 18))
+	card.offset_left = -212.0
+	card.offset_right = 212.0
+	card.offset_top = -194.0
+	card.offset_bottom = 194.0
 	dim.add_child(card)
 	_pause_main_card = card
 
-	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 28)
-	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 26)
-	margin.add_theme_constant_override("margin_bottom", 26)
-	card.add_child(margin)
-
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 12)
-	margin.add_child(vbox)
+	(p_card["margin"] as MarginContainer).add_child(vbox)
 
 	var title: Label = Label.new()
-	title.text = "⏸  ИГРА ОСТАНОВЛЕНА"
+	title.text = "ИГРА ОСТАНОВЛЕНА"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		title.add_theme_font_override("font", disp_font)
 	title.add_theme_font_size_override("font_size", 24)
-	title.add_theme_color_override("font_color", Color(1.0, 0.94, 0.76))
+	title.add_theme_color_override("font_color", Color(1.0, 0.92, 0.64))
 	vbox.add_child(title)
 
-	var resume_btn: Button = _make_styled_button(
-		"▶  ПРОДОЛЖИТЬ",
-		Vector2(300.0, 46.0),
+	var sub_sep: HSeparator = HSeparator.new()
+	vbox.add_child(sub_sep)
+
+	var resume_btn: Button = UIThemeHelper.make_scifi_button(
+		"ПРОДОЛЖИТЬ",
+		Vector2(300.0, 48.0),
 		17,
-		Color(0.14, 0.54, 0.42, 0.94),
-		Color(0.18, 0.68, 0.52, 1.0),
-		Color(0.42, 0.96, 0.80, 0.72)
+		Color(0.08, 0.42, 0.34, 0.94),
+		Color(0.12, 0.58, 0.46, 1.0),
+		Color(0.32, 0.94, 0.72, 0.78),
+		Color(0.45, 1.0, 0.80, 1.0)
 	)
 	resume_btn.pressed.connect(func() -> void: resume_pressed.emit())
 	vbox.add_child(resume_btn)
 
-	var controls_btn: Button = _make_styled_button(
-		"⚙  УПРАВЛЕНИЕ",
+	var controls_btn: Button = UIThemeHelper.make_scifi_button(
+		"УПРАВЛЕНИЕ",
 		Vector2(300.0, 46.0),
 		17,
-		Color(0.16, 0.24, 0.34, 0.92),
-		Color(0.24, 0.34, 0.48, 1.0),
-		Color(0.98, 0.78, 0.38, 0.55)
+		Color(0.08, 0.16, 0.28, 0.94),
+		Color(0.14, 0.26, 0.42, 1.0),
+		Color(0.98, 0.78, 0.34, 0.68),
+		Color(1.0, 0.86, 0.38, 1.0)
 	)
 	controls_btn.pressed.connect(func() -> void:
 		if _pause_main_card != null:
@@ -567,64 +1013,75 @@ func _build_pause_overlay() -> ColorRect:
 	)
 	vbox.add_child(controls_btn)
 
-	var restart_btn: Button = _make_styled_button(
-		"↻  НАЧАТЬ ЗАНОВО",
+	var restart_btn: Button = UIThemeHelper.make_scifi_button(
+		"НАЧАТЬ ЗАНОВО",
 		Vector2(300.0, 46.0),
 		17,
-		Color(0.14, 0.24, 0.36, 0.92),
-		Color(0.20, 0.34, 0.50, 1.0),
-		Color(0.40, 0.82, 0.94, 0.58)
+		Color(0.08, 0.18, 0.30, 0.94),
+		Color(0.13, 0.28, 0.44, 1.0),
+		Color(0.32, 0.84, 0.96, 0.68),
+		Color(0.42, 0.96, 1.0, 1.0)
 	)
 	restart_btn.pressed.connect(func() -> void: restart_pressed.emit())
 	vbox.add_child(restart_btn)
 
-	var menu_btn: Button = _make_styled_button(
-		"⌂  В ГЛАВНОЕ МЕНЮ",
+	var menu_btn: Button = UIThemeHelper.make_scifi_button(
+		"В ГЛАВНОЕ МЕНЮ",
 		Vector2(300.0, 46.0),
 		17,
-		Color(0.28, 0.14, 0.16, 0.90),
-		Color(0.42, 0.19, 0.22, 0.98),
-		Color(0.96, 0.48, 0.40, 0.55)
+		Color(0.24, 0.09, 0.12, 0.94),
+		Color(0.38, 0.14, 0.18, 1.0),
+		Color(0.96, 0.42, 0.36, 0.65),
+		Color(1.0, 0.52, 0.42, 1.0)
 	)
 	menu_btn.pressed.connect(func() -> void: main_menu_pressed.emit())
 	vbox.add_child(menu_btn)
 
 	# Switchable centered controls reference card (replaces pause card cleanly without overlapping).
-	var ctrl_card: PanelContainer = PanelContainer.new()
+	var c_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.05, 0.10, 0.17, 0.95),
+		Color(0.02, 0.05, 0.10, 0.97),
+		Color(0.98, 0.78, 0.34, 0.62),
+		Color(1.0, 0.86, 0.38, 0.98),
+		20.0,
+		26,
+		26,
+		22,
+		22
+	)
+	var ctrl_card: PanelContainer = c_card["panel"] as PanelContainer
+	ctrl_card.mouse_filter = Control.MOUSE_FILTER_STOP
 	ctrl_card.anchor_left = 0.5
 	ctrl_card.anchor_top = 0.5
 	ctrl_card.anchor_right = 0.5
 	ctrl_card.anchor_bottom = 0.5
-	ctrl_card.offset_left = -232.0
-	ctrl_card.offset_right = 232.0
-	ctrl_card.offset_top = -206.0
-	ctrl_card.offset_bottom = 206.0
+	ctrl_card.offset_left = -268.0
+	ctrl_card.offset_right = 268.0
+	ctrl_card.offset_top = -212.0
+	ctrl_card.offset_bottom = 212.0
 	ctrl_card.visible = false
-	ctrl_card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.09, 0.14, 0.94), Color(0.98, 0.78, 0.38, 0.50), 18))
 	dim.add_child(ctrl_card)
 	_pause_controls_card = ctrl_card
 
-	var ctrl_margin: MarginContainer = MarginContainer.new()
-	ctrl_margin.add_theme_constant_override("margin_left", 24)
-	ctrl_margin.add_theme_constant_override("margin_right", 24)
-	ctrl_margin.add_theme_constant_override("margin_top", 22)
-	ctrl_margin.add_theme_constant_override("margin_bottom", 22)
-	ctrl_card.add_child(ctrl_margin)
-
 	var ctrl_vbox: VBoxContainer = VBoxContainer.new()
-	ctrl_vbox.add_theme_constant_override("separation", 14)
-	ctrl_margin.add_child(ctrl_vbox)
+	ctrl_vbox.add_theme_constant_override("separation", 12)
+	(c_card["margin"] as MarginContainer).add_child(ctrl_vbox)
 
 	var ctrl_title: Label = Label.new()
-	ctrl_title.text = "⚙  УПРАВЛЕНИЕ"
+	ctrl_title.text = "УПРАВЛЕНИЕ"
 	ctrl_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		ctrl_title.add_theme_font_override("font", disp_font)
 	ctrl_title.add_theme_font_size_override("font_size", 22)
-	ctrl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62))
+	ctrl_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
 	ctrl_vbox.add_child(ctrl_title)
+
+	var ctrl_sep: HSeparator = HSeparator.new()
+	ctrl_vbox.add_child(ctrl_sep)
 
 	var ctrl_grid: GridContainer = GridContainer.new()
 	ctrl_grid.columns = 2
-	ctrl_grid.add_theme_constant_override("h_separation", 18)
+	ctrl_grid.add_theme_constant_override("h_separation", 20)
 	ctrl_grid.add_theme_constant_override("v_separation", 10)
 	ctrl_vbox.add_child(ctrl_grid)
 
@@ -635,7 +1092,7 @@ func _build_pause_overlay() -> ColorRect:
 		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
 		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
 		{"icons": ["c_white.png"], "label": "Грави-удар (возд.)"},
-		{"icons": ["__badge:Q__"], "label": "Крюк-кошка"},
+		{"icons": ["q_white.png"], "label": "Крюк-кошка"},
 		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
 		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
@@ -647,34 +1104,24 @@ func _build_pause_overlay() -> ColorRect:
 	for kr: Dictionary in key_rows:
 		var row: HBoxContainer = HBoxContainer.new()
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 4)
+		row.add_theme_constant_override("separation", 5)
 		for icon_name: String in (kr["icons"] as Array):
-			if icon_name.begins_with("__badge:") and icon_name.ends_with("__"):
-				var badge_txt: String = icon_name.substr(8, icon_name.length() - 10)
-				row.add_child(_make_key_badge(badge_txt, 20.0))
-				continue
-			var ipath: String = "res://assets/ui/controls/" + icon_name
-			if ResourceLoader.exists(ipath):
-				var tr: TextureRect = TextureRect.new()
-				tr.texture = load(ipath) as Texture2D
-				tr.custom_minimum_size = Vector2(20.0, 20.0)
-				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				row.add_child(tr)
+			row.add_child(UIThemeHelper.make_keycap_icon(icon_name, 19.0))
 		var lbl: Label = Label.new()
 		lbl.text = kr["label"] as String
 		lbl.add_theme_font_size_override("font_size", 13)
-		lbl.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0, 0.94))
+		lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 0.95))
 		row.add_child(lbl)
 		ctrl_grid.add_child(row)
 
-	var back_btn: Button = _make_styled_button(
-		"←  НАЗАД",
-		Vector2(260.0, 44.0),
+	var back_btn: Button = UIThemeHelper.make_scifi_button(
+		"НАЗАД",
+		Vector2(240.0, 42.0),
 		16,
-		Color(0.14, 0.24, 0.36, 0.92),
-		Color(0.20, 0.34, 0.50, 1.0),
-		Color(0.40, 0.82, 0.94, 0.58)
+		Color(0.08, 0.18, 0.30, 0.94),
+		Color(0.14, 0.28, 0.44, 1.0),
+		Color(0.32, 0.84, 0.96, 0.65),
+		Color(0.45, 0.96, 1.0, 1.0)
 	)
 	back_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back_btn.pressed.connect(func() -> void:
@@ -689,65 +1136,81 @@ func _build_pause_overlay() -> ColorRect:
 
 
 func _build_gameover_overlay() -> ColorRect:
+	var disp_font: Font = UIThemeHelper.get_display_font()
 	var dim: ColorRect = ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.14, 0.02, 0.03, 0.68)
+	dim.color = Color(0.14, 0.02, 0.03, 0.72)
 
-	var card: PanelContainer = PanelContainer.new()
+	var g_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.11, 0.04, 0.06, 0.95),
+		Color(0.06, 0.02, 0.03, 0.97),
+		Color(0.98, 0.32, 0.26, 0.78),
+		Color(1.0, 0.48, 0.30, 1.0),
+		20.0,
+		28,
+		28,
+		26,
+		26
+	)
+	var card: PanelContainer = g_card["panel"] as PanelContainer
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.anchor_left = 0.5
 	card.anchor_top = 0.5
 	card.anchor_right = 0.5
 	card.anchor_bottom = 0.5
-	card.offset_left = -215.0
-	card.offset_right = 215.0
-	card.offset_top = -155.0
-	card.offset_bottom = 155.0
-	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.10, 0.04, 0.06, 0.94), Color(0.96, 0.30, 0.24, 0.68), 18))
+	card.offset_left = -225.0
+	card.offset_right = 225.0
+	card.offset_top = -170.0
+	card.offset_bottom = 170.0
 	dim.add_child(card)
 
-	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 28)
-	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 26)
-	margin.add_theme_constant_override("margin_bottom", 26)
-	card.add_child(margin)
-
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 14)
-	margin.add_child(vbox)
+	vbox.add_theme_constant_override("separation", 12)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	(g_card["margin"] as MarginContainer).add_child(vbox)
+
+	var skull_top: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_zombie_skull.png", Vector2(46.0, 46.0))
+	skull_top.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(skull_top)
 
 	var title: Label = Label.new()
 	title.text = "ВЫ ПОГИБЛИ"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		title.add_theme_font_override("font", disp_font)
 	title.add_theme_font_size_override("font_size", 32)
 	title.add_theme_color_override("font_color", Color(1.0, 0.38, 0.30))
 	vbox.add_child(title)
 
 	_gameover_stats = Label.new()
-	_gameover_stats.text = "Счёт: 0   •   Убито зомби: 0"
+	_gameover_stats.text = "СЧЁТ: 0   •   УБИТО ЗОМБИ: 0"
 	_gameover_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_gameover_stats.add_theme_font_size_override("font_size", 17)
-	_gameover_stats.add_theme_color_override("font_color", Color(1.0, 0.94, 0.80))
+	if disp_font != null:
+		_gameover_stats.add_theme_font_override("font", disp_font)
+	_gameover_stats.add_theme_font_size_override("font_size", 16)
+	_gameover_stats.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
 	vbox.add_child(_gameover_stats)
 
-	var replay_btn: Button = _make_styled_button(
-		"↻  СЫГРАТЬ СНОВА",
+	var replay_btn: Button = UIThemeHelper.make_scifi_button(
+		"СЫГРАТЬ СНОВА",
 		Vector2(300.0, 48.0),
 		18,
-		Color(0.14, 0.54, 0.42, 0.94),
-		Color(0.18, 0.68, 0.52, 1.0),
-		Color(0.42, 0.96, 0.80, 0.72)
+		Color(0.08, 0.42, 0.34, 0.94),
+		Color(0.12, 0.58, 0.46, 1.0),
+		Color(0.32, 0.94, 0.72, 0.78),
+		Color(0.45, 1.0, 0.80, 1.0)
 	)
 	replay_btn.pressed.connect(func() -> void: restart_pressed.emit())
 	vbox.add_child(replay_btn)
 
-	var menu_btn: Button = _make_styled_button(
-		"⌂  В ГЛАВНОЕ МЕНЮ",
-		Vector2(300.0, 48.0),
-		18,
-		Color(0.28, 0.14, 0.16, 0.90),
-		Color(0.42, 0.19, 0.22, 0.98),
-		Color(0.96, 0.48, 0.40, 0.55)
+	var menu_btn: Button = UIThemeHelper.make_scifi_button(
+		"В ГЛАВНОЕ МЕНЮ",
+		Vector2(300.0, 46.0),
+		17,
+		Color(0.24, 0.09, 0.12, 0.94),
+		Color(0.38, 0.14, 0.18, 1.0),
+		Color(0.96, 0.42, 0.36, 0.65),
+		Color(1.0, 0.52, 0.42, 1.0)
 	)
 	menu_btn.pressed.connect(func() -> void: main_menu_pressed.emit())
 	vbox.add_child(menu_btn)
@@ -755,115 +1218,102 @@ func _build_gameover_overlay() -> ColorRect:
 	return dim
 
 
-func _update_hp_bars() -> void:
-	var full_w: float = 262.0
-	if _hp_lag_bar != null:
-		_hp_lag_bar.size.x = full_w * _hp_lag_ratio
-	if _hp_fill_bar != null:
-		_hp_fill_bar.size.x = full_w * _hp_ratio
-		if _hp_ratio > 0.55:
-			_hp_fill_bar.color = Color(0.24, 0.86, 0.46, 0.98)
-		elif _hp_ratio > 0.25:
-			_hp_fill_bar.color = Color(0.98, 0.72, 0.18, 0.98)
+func _refresh_weapon_slots() -> void:
+	var accent_col: Color = Color(0.36, 0.94, 1.0, 1.0)
+	if _weapon_index >= 0 and _weapon_index < WeaponShooter.WEAPON_SPECS.size():
+		accent_col = WeaponShooter.WEAPON_SPECS[_weapon_index].get("color", accent_col) as Color
+	for i: int in range(_weapon_slot_pills.size()):
+		var is_active: bool = (i == _weapon_index)
+		var pill: PanelContainer = _weapon_slot_pills[i]
+		var lbl: Label = _weapon_slot_labels[i]
+		var sb: StyleBoxFlat = pill.get_theme_stylebox("panel") as StyleBoxFlat
+		if sb != null:
+			sb.bg_color = Color(accent_col.r * 0.35, accent_col.g * 0.35, accent_col.b * 0.35, 0.94) if is_active else Color(0.06, 0.12, 0.20, 0.72)
+			sb.border_color = accent_col if is_active else Color(0.28, 0.56, 0.72, 0.30)
+			sb.set_border_width_all(2 if is_active else 1)
+		if lbl != null:
+			lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0) if is_active else Color(0.68, 0.80, 0.90, 0.72))
+	if _stats_card_mat != null:
+		_stats_card_mat.set_shader_parameter("accent_color", Color(accent_col.r, accent_col.g, accent_col.b, 0.92))
+
+
+func _update_grapple_badge() -> void:
+	if _grapple_label == null or _player_ref == null or not is_instance_valid(_player_ref):
+		return
+	var full_w: float = 142.0
+	if _player_ref.is_grappling():
+		_grapple_label.text = "ТРОС АКТИВЕН"
+		_grapple_label.add_theme_color_override("font_color", Color(0.32, 1.0, 0.88, 1.0))
+		if _grapple_cd_fill != null:
+			_grapple_cd_fill.size.x = full_w
+			_grapple_cd_fill.color = Color(0.32, 1.0, 0.88, 1.0)
+		if _grapple_mat != null:
+			_grapple_mat.set_shader_parameter("border_color", Color(0.32, 1.0, 0.88, 0.90))
+	else:
+		var rem: float = _player_ref.get_grapple_cooldown_remaining()
+		if rem > 0.05:
+			_grapple_label.text = "КРЮК: %.1f С" % rem
+			_grapple_label.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94, 0.78))
+			if _grapple_cd_fill != null:
+				_grapple_cd_fill.size.x = full_w * clampf(1.0 - rem / GRAPPLE_MAX_COOLDOWN, 0.0, 1.0)
+				_grapple_cd_fill.color = Color(0.98, 0.72, 0.24, 0.85)
+			if _grapple_mat != null:
+				_grapple_mat.set_shader_parameter("border_color", Color(0.38, 0.56, 0.72, 0.48))
 		else:
-			var blink: float = 0.72 + 0.28 * sin(_pulse_time * 9.0)
-			_hp_fill_bar.color = Color(0.96 * blink, 0.20, 0.18, 0.98)
+			_grapple_label.text = "КРЮК ГОТОВ"
+			_grapple_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.98))
+			if _grapple_cd_fill != null:
+				_grapple_cd_fill.size.x = full_w
+				_grapple_cd_fill.color = Color(0.32, 0.96, 1.0, 0.96)
+			if _grapple_mat != null:
+				_grapple_mat.set_shader_parameter("border_color", Color(0.32, 0.90, 1.0, 0.68))
 
 
-func _make_stat_label(text_val: String, font_sz: int, color_val: Color) -> Label:
-	var lbl: Label = Label.new()
-	lbl.text = text_val
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	lbl.add_theme_font_size_override("font_size", font_sz)
-	lbl.add_theme_color_override("font_color", color_val)
-	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.65))
-	lbl.add_theme_constant_override("shadow_offset_x", 1)
-	lbl.add_theme_constant_override("shadow_offset_y", 1)
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return lbl
-
-
-func _make_key_badge(letter: String, side_px: float) -> PanelContainer:
-	var pc: PanelContainer = PanelContainer.new()
-	pc.custom_minimum_size = Vector2(side_px, side_px)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.95, 0.97, 1.0, 0.95)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 0.0
-	sb.content_margin_right = 0.0
-	sb.content_margin_top = 0.0
-	sb.content_margin_bottom = 0.0
-	pc.add_theme_stylebox_override("panel", sb)
-	var l: Label = Label.new()
-	l.text = letter
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 11)
-	l.add_theme_color_override("font_color", Color(0.08, 0.12, 0.18, 1.0))
-	pc.add_child(l)
-	return pc
-
-
-func _make_panel_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(radius)
-	return sb
-
-
-func _make_styled_button(
-	label_text: String,
-	min_sz: Vector2,
-	font_sz: int,
-	normal_bg: Color,
-	hover_bg: Color,
-	border_col: Color
-) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = min_sz
-	btn.add_theme_font_size_override("font_size", font_sz)
-	btn.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
-
-	var sb_norm: StyleBoxFlat = StyleBoxFlat.new()
-	sb_norm.bg_color = normal_bg
-	sb_norm.border_color = border_col
-	sb_norm.set_border_width_all(1)
-	sb_norm.set_corner_radius_all(10)
-
-	var sb_hover: StyleBoxFlat = sb_norm.duplicate() as StyleBoxFlat
-	sb_hover.bg_color = hover_bg
-	sb_hover.set_border_width_all(2)
-
-	var sb_press: StyleBoxFlat = sb_norm.duplicate() as StyleBoxFlat
-	sb_press.bg_color = normal_bg.darkened(0.18)
-
-	btn.add_theme_stylebox_override("normal", sb_norm)
-	btn.add_theme_stylebox_override("hover", sb_hover)
-	btn.add_theme_stylebox_override("pressed", sb_press)
-	btn.add_theme_stylebox_override("focus", sb_hover)
-	return btn
+func _update_hp_bars() -> void:
+	if _hp_lag_bar != null:
+		_hp_lag_bar.size.x = HP_BAR_WIDTH * _hp_lag_ratio
+	if _hp_fill_bar != null:
+		_hp_fill_bar.size.x = HP_BAR_WIDTH * _hp_ratio
+		if _hp_ratio > 0.55:
+			_hp_fill_bar.color = Color(0.22, 0.88, 0.48, 0.98)
+			if _hp_card_mat != null:
+				_hp_card_mat.set_shader_parameter("border_color", Color(0.26, 0.88, 0.62, 0.56))
+				_hp_card_mat.set_shader_parameter("accent_color", Color(0.28, 0.96, 0.68, 0.95))
+		elif _hp_ratio > 0.25:
+			_hp_fill_bar.color = Color(0.98, 0.74, 0.18, 0.98)
+			if _hp_card_mat != null:
+				_hp_card_mat.set_shader_parameter("border_color", Color(0.98, 0.76, 0.24, 0.72))
+				_hp_card_mat.set_shader_parameter("accent_color", Color(1.0, 0.86, 0.30, 0.98))
+		else:
+			var blink: float = 0.70 + 0.30 * sin(_pulse_time * 9.0)
+			_hp_fill_bar.color = Color(0.98 * blink, 0.22, 0.20, 0.98)
+			if _hp_card_mat != null:
+				_hp_card_mat.set_shader_parameter("border_color", Color(0.98, 0.28, 0.22, 0.65 + 0.30 * blink))
+				_hp_card_mat.set_shader_parameter("accent_color", Color(1.0, 0.32, 0.26, 1.0))
 
 
 func _apply_crosshair_visuals() -> void:
 	var is_hit: bool = _hitmarker_timer > 0.0
-	var line_alpha: float = 0.95 if is_hit else lerpf(0.9, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
-	var dot_alpha: float = 0.95 if is_hit else lerpf(0.92, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
+	var line_alpha: float = 0.96 if is_hit else lerpf(0.92, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
+	var dot_alpha: float = 0.96 if is_hit else lerpf(0.94, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
 	var base_rgb: Color = Color(1.0, 0.35, 0.2) if is_hit else Color(1.0, 1.0, 1.0)
 	if is_hit and _hitmarker_is_crit:
 		base_rgb = Color(1.0, 0.84, 0.16)
 	elif is_hit and _hitmarker_is_kill:
 		base_rgb = Color(1.0, 0.24, 0.18)
 	var line_col: Color = Color(base_rgb.r, base_rgb.g, base_rgb.b, line_alpha)
+	var bg_col: Color = Color(0.0, 0.0, 0.0, line_alpha * 0.56)
 	if _dot != null:
 		_dot.color = Color(base_rgb.r, base_rgb.g, base_rgb.b, dot_alpha)
+	if _dot_bg != null:
+		_dot_bg.color = Color(0.0, 0.0, 0.0, dot_alpha * 0.56)
 	if _line_top != null:
 		_line_top.color = line_col
 		_line_bottom.color = line_col
 		_line_left.color = line_col
 		_line_right.color = line_col
+	for bgr: ColorRect in _line_bgs:
+		bgr.color = bg_col
 	var crit_alpha: float = clampf(_hitmarker_timer / 0.18, 0.0, 1.0) if (is_hit and (_hitmarker_is_crit or _hitmarker_is_kill)) else 0.0
 	var crit_rgb: Color = Color(1.0, 0.84, 0.16, crit_alpha) if _hitmarker_is_crit else Color(1.0, 0.26, 0.20, crit_alpha)
 	for mark: ColorRect in _crit_marks:
@@ -878,10 +1328,10 @@ func _update_heat_bar() -> void:
 	if not show_bar:
 		return
 
-	_heat_fill.size.x = 84.0 * _heat_ratio
+	_heat_fill.size.x = 100.0 * _heat_ratio
 	if _heat_perfect:
-		_heat_fill.size.x = 84.0
-		_heat_fill.color = Color(0.28, 1.0, 0.88, 0.94)
+		_heat_fill.size.x = 100.0
+		_heat_fill.color = Color(0.28, 1.0, 0.88, 0.96)
 	elif _heat_overheated:
 		var blink: float = 0.65 + 0.35 * sin(_pulse_time * 16.0)
 		_heat_fill.color = Color(1.0 * blink, 0.22, 0.18, 0.98)
@@ -890,11 +1340,11 @@ func _update_heat_bar() -> void:
 	elif _heat_ratio > 0.88:
 		_heat_fill.color = Color(1.0, 0.42, 0.16, 0.98)
 	else:
-		_heat_fill.color = Color(0.28, 0.90, 0.98, 0.92)
+		_heat_fill.color = Color(0.28, 0.90, 0.98, 0.94)
 
 	if _charge_fill != null:
 		_charge_fill.visible = _charge_ratio > 0.02
-		_charge_fill.size.x = 84.0 * _charge_ratio
+		_charge_fill.size.x = 100.0 * _charge_ratio
 
 	if _heat_hint_label != null:
 		if _heat_overheated:
@@ -912,7 +1362,7 @@ func _update_heat_bar() -> void:
 
 func _make_rect(rect_size: Vector2) -> ColorRect:
 	var r: ColorRect = ColorRect.new()
-	r.color = Color(1.0, 1.0, 1.0, 0.9)
+	r.color = Color(1.0, 1.0, 1.0, 0.92)
 	r.size = rect_size
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair_root.add_child(r)
@@ -927,3 +1377,8 @@ func _update_crosshair_rects() -> void:
 	_line_bottom.position = Vector2(-half_t, _current_gap)
 	_line_left.position = Vector2(-_current_gap - line_length, -half_t)
 	_line_right.position = Vector2(_current_gap, -half_t)
+	if _line_bgs.size() == 4:
+		_line_bgs[0].position = _line_top.position - Vector2(1.0, 1.0)
+		_line_bgs[1].position = _line_bottom.position - Vector2(1.0, 1.0)
+		_line_bgs[2].position = _line_left.position - Vector2(1.0, 1.0)
+		_line_bgs[3].position = _line_right.position - Vector2(1.0, 1.0)

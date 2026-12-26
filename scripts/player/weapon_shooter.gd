@@ -166,6 +166,7 @@ var _rail_charging: bool = false
 
 var _active_grenades: Array[Dictionary] = []
 var _active_dmg_labels: Array[Label3D] = []
+var _dmg_font: Font = null
 
 var _tracer_unit_mesh: CylinderMesh = null
 var _spark_mesh: SphereMesh = null
@@ -1082,6 +1083,10 @@ func _spawn_damage_number(world_pos: Vector3, amount: float, is_crit: bool) -> v
 	var start_pos: Vector3 = world_pos + up_dir * 0.28 + right * _rng.randf_range(-0.18, 0.18)
 
 	var lbl: Label3D = Label3D.new()
+	if _dmg_font == null:
+		_dmg_font = UIThemeHelper.get_display_font()
+	if _dmg_font != null:
+		lbl.font = _dmg_font
 	lbl.text = ("%d!" % int(roundf(amount))) if (is_crit or amount >= 95.0) else ("%d" % int(roundf(amount)))
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.no_depth_test = true

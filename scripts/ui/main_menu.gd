@@ -10,6 +10,7 @@ extends Node3D
 
 var _orbit_angle: float = 0.35
 var _mouse_offset: Vector2 = Vector2.ZERO
+var _hero_card: PanelContainer = null
 var _settings_panel: PanelContainer = null
 var _fade_rect: ColorRect = null
 var _loading_label: Label = null
@@ -57,7 +58,6 @@ func _update_camera(_delta: float) -> void:
 	var cam_pos: Vector3 = dir * cam_r
 	var up_dir: Vector3 = -dir
 
-	# Look ahead along the curved inner horizon and slightly toward the sun.
 	var tangent: Vector3 = Vector3(-sin(_orbit_angle), 0.0, cos(_orbit_angle)).normalized()
 	tangent = (tangent - up_dir * tangent.dot(up_dir)).normalized()
 	var right: Vector3 = tangent.cross(up_dir).normalized()
@@ -83,12 +83,35 @@ func _apply_gi_settings() -> void:
 		_cel_outline_quad.visible = high_gi
 
 
+func get_menu_bounds_report() -> Dictionary:
+	var blocks: Dictionary = {}
+	if _hero_card != null:
+		blocks["hero_card"] = _hero_card.get_global_rect()
+	if _settings_panel != null and _settings_panel.visible:
+		blocks["settings_panel"] = _settings_panel.get_global_rect()
+	return blocks
+
+
+func set_settings_visible(state: bool) -> void:
+	if _settings_panel != null:
+		_settings_panel.visible = state
+
+
 func _build_ui() -> void:
+	var disp_font: Font = UIThemeHelper.get_display_font()
+	var bold_font: Font = UIThemeHelper.get_bold_font()
+
 	var canvas: CanvasLayer = CanvasLayer.new()
 	canvas.layer = 10
 	add_child(canvas)
 
-	# Subtle warm-dark vignette so UI stays crisp over the sunny 3D diorama.
+	var root: Control = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = UIThemeHelper.build_theme()
+	canvas.add_child(root)
+
+	# Subtle warm-dark vignette so sci-fi glass cards pop against the sunny 3D diorama.
 	var vig_rect: ColorRect = ColorRect.new()
 	vig_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	vig_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -98,129 +121,183 @@ func _build_ui() -> void:
 		vmat.shader = vig_shader
 		vmat.set_shader_parameter("vignette_intensity", 0.34)
 		vig_rect.material = vmat
-	canvas.add_child(vig_rect)
+	root.add_child(vig_rect)
 
-	# Left glassmorphism main card.
-	var card: PanelContainer = PanelContainer.new()
-	card.anchor_left = 0.0
-	card.anchor_top = 0.5
-	card.anchor_right = 0.0
-	card.anchor_bottom = 0.5
-	card.offset_left = 48.0
-	card.offset_right = 448.0
-	card.offset_top = -225.0
-	card.offset_bottom = 225.0
-	card.add_theme_stylebox_override("panel", _make_glass_panel_style(Color(0.05, 0.09, 0.14, 0.80), Color(0.32, 0.86, 0.90, 0.45)))
-	canvas.add_child(card)
-
-	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 30)
-	margin.add_theme_constant_override("margin_right", 30)
-	margin.add_theme_constant_override("margin_top", 28)
-	margin.add_theme_constant_override("margin_bottom", 28)
-	card.add_child(margin)
+	# Left Hero Card (48 .. 468, leaves generous open 3D vista window in center)
+	var h_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.09, 0.16, 0.86),
+		Color(0.02, 0.05, 0.10, 0.92),
+		Color(0.30, 0.88, 0.98, 0.62),
+		Color(1.0, 0.84, 0.30, 0.96),
+		22.0,
+		28,
+		28,
+		26,
+		24
+	)
+	_hero_card = h_card["panel"] as PanelContainer
+	_hero_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_hero_card.anchor_left = 0.0
+	_hero_card.anchor_top = 0.5
+	_hero_card.anchor_right = 0.0
+	_hero_card.anchor_bottom = 0.5
+	_hero_card.offset_left = 48.0
+	_hero_card.offset_right = 468.0
+	_hero_card.offset_top = -238.0
+	_hero_card.offset_bottom = 238.0
+	root.add_child(_hero_card)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 14)
-	margin.add_child(vbox)
+	vbox.add_theme_constant_override("separation", 13)
+	(h_card["margin"] as MarginContainer).add_child(vbox)
+
+	# Emblem + Genre badge header
+	var brand_row: HBoxContainer = HBoxContainer.new()
+	brand_row.add_theme_constant_override("separation", 12)
+	brand_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	var emblem: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/weapons/hollow_planet_emblem.png", Vector2(56.0, 56.0))
+	brand_row.add_child(emblem)
+
+	var brand_txt: VBoxContainer = VBoxContainer.new()
+	brand_txt.alignment = BoxContainer.ALIGNMENT_CENTER
+	brand_txt.add_theme_constant_override("separation", 2)
 
 	var badge: Label = Label.new()
-	badge.text = "ШУТЕР ВНУТРИ ПОЛОЙ ПЛАНЕТЫ"
-	badge.add_theme_font_size_override("font_size", 12)
-	badge.add_theme_color_override("font_color", Color(0.36, 0.94, 0.96, 0.92))
-	vbox.add_child(badge)
+	badge.text = "ПОЛАЯ ПЛАНЕТА • FPS"
+	if bold_font != null:
+		badge.add_theme_font_override("font", bold_font)
+	badge.add_theme_font_size_override("font_size", 11)
+	badge.add_theme_color_override("font_color", Color(0.36, 0.96, 1.0, 0.95))
+	brand_txt.add_child(badge)
 
 	var title: Label = Label.new()
 	title.text = "UPSIDE DOWN"
-	title.add_theme_font_size_override("font_size", 46)
-	title.add_theme_color_override("font_color", Color(1.0, 0.95, 0.78, 1.0))
-	title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.75))
+	if disp_font != null:
+		title.add_theme_font_override("font", disp_font)
+	title.add_theme_font_size_override("font_size", 38)
+	title.add_theme_color_override("font_color", Color(1.0, 0.93, 0.68, 1.0))
+	title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.78))
 	title.add_theme_constant_override("shadow_offset_x", 2)
 	title.add_theme_constant_override("shadow_offset_y", 2)
-	vbox.add_child(title)
+	brand_txt.add_child(title)
+	brand_row.add_child(brand_txt)
+	vbox.add_child(brand_row)
 
 	var subtitle: Label = Label.new()
 	subtitle.text = "Инвертированная гравитация • Выживание против орды"
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	subtitle.add_theme_font_size_override("font_size", 15)
-	subtitle.add_theme_color_override("font_color", Color(0.84, 0.92, 0.96, 0.85))
+	subtitle.add_theme_font_size_override("font_size", 14)
+	subtitle.add_theme_color_override("font_color", Color(0.84, 0.93, 0.98, 0.88))
 	vbox.add_child(subtitle)
 
 	var sep: HSeparator = HSeparator.new()
 	vbox.add_child(sep)
 
-	var play_btn: Button = _make_styled_button("▶  ИГРАТЬ", Color(0.14, 0.56, 0.44, 0.92), Color(0.18, 0.70, 0.54, 1.0), Color(0.45, 0.98, 0.82, 0.75))
+	var play_btn: Button = UIThemeHelper.make_scifi_button(
+		"ИГРАТЬ",
+		Vector2(300.0, 54.0),
+		20,
+		Color(0.08, 0.44, 0.35, 0.95),
+		Color(0.12, 0.60, 0.47, 1.0),
+		Color(0.32, 0.96, 0.74, 0.82),
+		Color(0.48, 1.0, 0.82, 1.0)
+	)
 	play_btn.pressed.connect(_on_play_pressed)
 	vbox.add_child(play_btn)
 
-	var settings_btn: Button = _make_styled_button("⚙  НАСТРОЙКИ И УПРАВЛЕНИЕ", Color(0.12, 0.22, 0.32, 0.90), Color(0.18, 0.32, 0.46, 0.98), Color(0.36, 0.82, 0.92, 0.55))
+	var settings_btn: Button = UIThemeHelper.make_scifi_button(
+		"НАСТРОЙКИ И УПРАВЛЕНИЕ",
+		Vector2(300.0, 48.0),
+		15,
+		Color(0.08, 0.17, 0.29, 0.94),
+		Color(0.13, 0.28, 0.44, 1.0),
+		Color(0.32, 0.84, 0.96, 0.66),
+		Color(1.0, 0.86, 0.36, 1.0)
+	)
 	settings_btn.pressed.connect(_on_settings_pressed)
 	vbox.add_child(settings_btn)
 
-	var quit_btn: Button = _make_styled_button("✕  ВЫХОД", Color(0.28, 0.12, 0.14, 0.88), Color(0.44, 0.17, 0.19, 0.96), Color(0.95, 0.42, 0.38, 0.50))
+	var quit_btn: Button = UIThemeHelper.make_scifi_button(
+		"ВЫХОД",
+		Vector2(300.0, 46.0),
+		17,
+		Color(0.24, 0.09, 0.12, 0.92),
+		Color(0.38, 0.14, 0.18, 1.0),
+		Color(0.96, 0.42, 0.36, 0.62),
+		Color(1.0, 0.52, 0.42, 1.0)
+	)
 	quit_btn.pressed.connect(_on_quit_pressed)
 	vbox.add_child(quit_btn)
 
 	var footer: Label = Label.new()
-	footer.text = "Godot 4.8 • Forward+ • CC0 Kenney & Quaternius"
-	footer.add_theme_font_size_override("font_size", 11)
-	footer.add_theme_color_override("font_color", Color(0.75, 0.84, 0.90, 0.62))
+	footer.text = "Godot 4.8 • Forward+ • CC0 Kenney & Quaternius • Blender & Aseprite"
+	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	footer.add_theme_font_size_override("font_size", 10)
+	footer.add_theme_color_override("font_color", Color(0.72, 0.84, 0.92, 0.62))
 	vbox.add_child(footer)
 
-	# Right-side settings & controls glassmorphism panel (toggled).
-	_settings_panel = _build_settings_panel()
+	# Right-side Settings & Controls Card (fits inside 1280x720 with generous 304 px center gap)
+	_settings_panel = _build_settings_panel(disp_font, bold_font)
 	_settings_panel.visible = false
-	canvas.add_child(_settings_panel)
+	root.add_child(_settings_panel)
 
 	# Fullscreen fade rect for smooth scene launch.
 	_fade_rect = ColorRect.new()
 	_fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fade_rect.color = Color(0.02, 0.04, 0.07, 0.0)
 	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	canvas.add_child(_fade_rect)
+	root.add_child(_fade_rect)
 
 	_loading_label = Label.new()
 	_loading_label.text = "ЗАГРУЗКА МИРА..."
 	_loading_label.set_anchors_preset(Control.PRESET_CENTER)
 	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_loading_label.offset_left = -220.0
-	_loading_label.offset_right = 220.0
+	_loading_label.offset_left = -260.0
+	_loading_label.offset_right = 260.0
 	_loading_label.offset_top = -28.0
 	_loading_label.offset_bottom = 28.0
+	if disp_font != null:
+		_loading_label.add_theme_font_override("font", disp_font)
 	_loading_label.add_theme_font_size_override("font_size", 28)
-	_loading_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.78, 0.96))
+	_loading_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.62, 0.98))
 	_loading_label.visible = false
 	_fade_rect.add_child(_loading_label)
 
 
-func _build_settings_panel() -> PanelContainer:
-	var panel: PanelContainer = PanelContainer.new()
+func _build_settings_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
+	var s_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.09, 0.16, 0.90),
+		Color(0.02, 0.05, 0.10, 0.94),
+		Color(0.98, 0.78, 0.34, 0.56),
+		Color(0.36, 0.96, 1.0, 0.96),
+		20.0,
+		22,
+		22,
+		20,
+		18
+	)
+	var panel: PanelContainer = s_card["panel"] as PanelContainer
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.anchor_left = 1.0
 	panel.anchor_top = 0.5
 	panel.anchor_right = 1.0
 	panel.anchor_bottom = 0.5
-	panel.offset_left = -468.0
+	panel.offset_left = -516.0
 	panel.offset_right = -48.0
-	panel.offset_top = -268.0
-	panel.offset_bottom = 268.0
-	panel.add_theme_stylebox_override("panel", _make_glass_panel_style(Color(0.05, 0.09, 0.14, 0.84), Color(0.98, 0.78, 0.38, 0.42)))
-
-	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 20)
-	margin.add_theme_constant_override("margin_right", 20)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_bottom", 18)
-	panel.add_child(margin)
+	panel.offset_top = -260.0
+	panel.offset_bottom = 260.0
 
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 8)
-	margin.add_child(vbox)
+	(s_card["margin"] as MarginContainer).add_child(vbox)
 
 	var hdr: Label = Label.new()
 	hdr.text = "НАСТРОЙКИ И УПРАВЛЕНИЕ"
+	if disp_font != null:
+		hdr.add_theme_font_override("font", disp_font)
 	hdr.add_theme_font_size_override("font_size", 19)
-	hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62))
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
 	vbox.add_child(hdr)
 
 	var gs: Node = get_node_or_null("/root/GameSettings")
@@ -232,7 +309,7 @@ func _build_settings_panel() -> PanelContainer:
 	# Zombie cap slider
 	_zombie_val_label = Label.new()
 	_zombie_val_label.text = "Лимит живых зомби: %d" % init_zombies
-	_zombie_val_label.add_theme_font_size_override("font_size", 14)
+	_zombie_val_label.add_theme_font_size_override("font_size", 13)
 	vbox.add_child(_zombie_val_label)
 	var z_slider: HSlider = HSlider.new()
 	z_slider.min_value = 6.0
@@ -245,7 +322,7 @@ func _build_settings_panel() -> PanelContainer:
 	# Sensitivity slider
 	_sens_val_label = Label.new()
 	_sens_val_label.text = "Чувствительность мыши: %.2f×" % init_sens
-	_sens_val_label.add_theme_font_size_override("font_size", 14)
+	_sens_val_label.add_theme_font_size_override("font_size", 13)
 	vbox.add_child(_sens_val_label)
 	var s_slider: HSlider = HSlider.new()
 	s_slider.min_value = 0.4
@@ -258,7 +335,7 @@ func _build_settings_panel() -> PanelContainer:
 	# Volume slider
 	_vol_val_label = Label.new()
 	_vol_val_label.text = "Громкость звука: %d%%" % int(roundf(init_vol * 100.0))
-	_vol_val_label.add_theme_font_size_override("font_size", 14)
+	_vol_val_label.add_theme_font_size_override("font_size", 13)
 	vbox.add_child(_vol_val_label)
 	var v_slider: HSlider = HSlider.new()
 	v_slider.min_value = 0.0
@@ -270,7 +347,7 @@ func _build_settings_panel() -> PanelContainer:
 
 	# High GI toggle
 	var gi_check: CheckButton = CheckButton.new()
-	gi_check.text = "Высокое GI (SSIL + Лучи солнца)"
+	gi_check.text = "Высокое GI (SSIL + Лучи солнца + Обводка)"
 	gi_check.button_pressed = init_gi
 	gi_check.toggled.connect(_on_gi_toggled)
 	vbox.add_child(gi_check)
@@ -280,14 +357,16 @@ func _build_settings_panel() -> PanelContainer:
 
 	var ctrl_hdr: Label = Label.new()
 	ctrl_hdr.text = "УПРАВЛЕНИЕ"
-	ctrl_hdr.add_theme_font_size_override("font_size", 15)
-	ctrl_hdr.add_theme_color_override("font_color", Color(0.45, 0.92, 0.98))
+	if bold_font != null:
+		ctrl_hdr.add_theme_font_override("font", bold_font)
+	ctrl_hdr.add_theme_font_size_override("font_size", 14)
+	ctrl_hdr.add_theme_color_override("font_color", Color(0.42, 0.94, 1.0))
 	vbox.add_child(ctrl_hdr)
 
 	var ctrl_grid: GridContainer = GridContainer.new()
 	ctrl_grid.columns = 2
 	ctrl_grid.add_theme_constant_override("h_separation", 14)
-	ctrl_grid.add_theme_constant_override("v_separation", 6)
+	ctrl_grid.add_theme_constant_override("v_separation", 7)
 	vbox.add_child(ctrl_grid)
 
 	var menu_keys: Array[Dictionary] = [
@@ -297,7 +376,7 @@ func _build_settings_panel() -> PanelContainer:
 		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
 		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
 		{"icons": ["c_white.png"], "label": "Грави-удар (возд.)"},
-		{"icons": ["__badge:Q__"], "label": "Крюк-кошка"},
+		{"icons": ["q_white.png"], "label": "Крюк-кошка"},
 		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
 		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
@@ -309,37 +388,13 @@ func _build_settings_panel() -> PanelContainer:
 	for mk: Dictionary in menu_keys:
 		var row: HBoxContainer = HBoxContainer.new()
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 3)
+		row.add_theme_constant_override("separation", 4)
 		for icon_name: String in (mk["icons"] as Array):
-			if icon_name.begins_with("__badge:") and icon_name.ends_with("__"):
-				var badge_txt: String = icon_name.substr(8, icon_name.length() - 10)
-				var pc: PanelContainer = PanelContainer.new()
-				pc.custom_minimum_size = Vector2(18.0, 18.0)
-				var sb_k: StyleBoxFlat = StyleBoxFlat.new()
-				sb_k.bg_color = Color(0.95, 0.97, 1.0, 0.95)
-				sb_k.set_corner_radius_all(4)
-				pc.add_theme_stylebox_override("panel", sb_k)
-				var l_k: Label = Label.new()
-				l_k.text = badge_txt
-				l_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				l_k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-				l_k.add_theme_font_size_override("font_size", 10)
-				l_k.add_theme_color_override("font_color", Color(0.08, 0.12, 0.18, 1.0))
-				pc.add_child(l_k)
-				row.add_child(pc)
-				continue
-			var ipath: String = "res://assets/ui/controls/" + icon_name
-			if ResourceLoader.exists(ipath):
-				var tr: TextureRect = TextureRect.new()
-				tr.texture = load(ipath) as Texture2D
-				tr.custom_minimum_size = Vector2(18.0, 18.0)
-				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				row.add_child(tr)
+			row.add_child(UIThemeHelper.make_keycap_icon(icon_name, 17.0))
 		var lbl: Label = Label.new()
 		lbl.text = mk["label"] as String
 		lbl.add_theme_font_size_override("font_size", 12)
-		lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.98, 0.92))
+		lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 0.94))
 		row.add_child(lbl)
 		ctrl_grid.add_child(row)
 
@@ -408,47 +463,3 @@ func _on_gi_toggled(pressed: bool) -> void:
 	if gs != null:
 		gs.set("high_gi_enabled", pressed)
 	_apply_gi_settings()
-
-
-func _make_glass_panel_style(bg: Color, border: Color) -> StyleBoxFlat:
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.border_width_left = 2
-	sb.border_width_right = 2
-	sb.border_width_top = 2
-	sb.border_width_bottom = 2
-	sb.corner_radius_top_left = 18
-	sb.corner_radius_top_right = 18
-	sb.corner_radius_bottom_left = 18
-	sb.corner_radius_bottom_right = 18
-	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
-	sb.shadow_size = 14
-	return sb
-
-
-func _make_styled_button(label_text: String, normal_bg: Color, hover_bg: Color, border_col: Color) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = Vector2(300.0, 52.0)
-	btn.add_theme_font_size_override("font_size", 18)
-	btn.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
-
-	var sb_norm: StyleBoxFlat = StyleBoxFlat.new()
-	sb_norm.bg_color = normal_bg
-	sb_norm.border_color = border_col
-	sb_norm.set_border_width_all(1)
-	sb_norm.set_corner_radius_all(12)
-
-	var sb_hover: StyleBoxFlat = sb_norm.duplicate() as StyleBoxFlat
-	sb_hover.bg_color = hover_bg
-	sb_hover.set_border_width_all(2)
-
-	var sb_press: StyleBoxFlat = sb_norm.duplicate() as StyleBoxFlat
-	sb_press.bg_color = normal_bg.darkened(0.18)
-
-	btn.add_theme_stylebox_override("normal", sb_norm)
-	btn.add_theme_stylebox_override("hover", sb_hover)
-	btn.add_theme_stylebox_override("pressed", sb_press)
-	btn.add_theme_stylebox_override("focus", sb_hover)
-	return btn
