@@ -52,6 +52,9 @@ var _trigger_pull: float = 0.0
 var _trigger_finger: Node3D = null
 var _trigger_base_z: float = -0.025
 var _left_arm_root: Node3D = null
+var _left_foregrip_z: float = 0.0
+var _grapple_blend: float = 0.0
+var _grapple_kick: float = 0.0
 var _grapple_launcher: Node3D = null
 var _docked_grapple_claw: Node3D = null
 var _grapple_muzzle: Marker3D = null
@@ -67,10 +70,12 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	process_priority = -5
 	_rng.randomize()
 	_player = get_node_or_null(player_path) as PlayerController
 	if _player != null:
 		_player.landed.connect(_on_player_landed)
+		_player.grapple_fired.connect(_on_player_grapple_fired)
 
 	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
 		_toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
@@ -195,8 +200,20 @@ func _process(delta: float) -> void:
 
 	if _fire_sprint_lock > 0.0:
 		_fire_sprint_lock = maxf(_fire_sprint_lock - delta, 0.0)
+	var grappling_now: bool = _player != null and _player.is_grappling()
+	if _player != null and _player.is_dead:
+		_grapple_blend = 0.0
+		_grapple_kick = 0.0
+	else:
+		var grapple_target: float = 1.0 if grappling_now else 0.0
+		var grapple_speed: float = 15.0 if grappling_now else 11.5
+		_grapple_blend = lerpf(_grapple_blend, grapple_target, clampf(delta * grapple_speed, 0.0, 1.0))
+		_grapple_kick = lerpf(_grapple_kick, 0.0, clampf(delta * 14.0, 0.0, 1.0))
+	var g_smooth: float = _grapple_blend * _grapple_blend * (3.0 - 2.0 * _grapple_blend)
+
 	var want_sprint_pose: bool = (
 		_player != null
+		and not grappling_now
 		and grounded
 		and not _player.is_crouching
 		and not _player.is_aiming
@@ -225,9 +242,59 @@ func _process(delta: float) -> void:
 	var crouch_rot: Vector3 = Vector3(0.0, 0.0, -0.075) * _crouch_blend * (1.0 - ads_blend)
 	var air_pitch: float = clampf(-vertical_vel * 0.006, -0.08, 0.08) * (0.0 if grounded else motion_scale)
 
+	var normal_rig_pos: Vector3 = target_base + sprint_pos + crouch_pos + vent_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
+	var normal_rig_rot: Vector3 = sprint_rot + crouch_rot + slide_rot + vent_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
+
+	# One-handed raised right-hand carry while left arm fires the grapple hook.
+	var raised_rig_pos: Vector3 = Vector3(0.40, -0.19, -0.52) + (idle_pos + bob_pos * 0.45 + _sway_pos * 0.65) + Vector3(0.0, air_offset_y * 0.6, 0.0)
+	var raised_rig_rot: Vector3 = Vector3(0.88, 0.30, -0.30) + (idle_rot + _sway_rot * 0.5) + Vector3(air_pitch * 0.6, 0.0, 0.0)
+
 	if _weapon_rig != null:
-		_weapon_rig.position = target_base + sprint_pos + crouch_pos + vent_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
-		_weapon_rig.rotation = sprint_rot + crouch_rot + slide_rot + vent_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
+		if g_smooth <= 0.001:
+			_weapon_rig.position = normal_rig_pos
+			_weapon_rig.rotation = normal_rig_rot
+		else:
+			var normal_basis: Basis = Basis.from_euler(normal_rig_rot)
+			var raised_basis: Basis = Basis.from_euler(raised_rig_rot)
+			_weapon_rig.position = normal_rig_pos.lerp(raised_rig_pos, g_smooth)
+			_weapon_rig.basis = normal_basis.slerp(raised_basis, g_smooth)
+
+	if _left_arm_root != null:
+		if g_smooth <= 0.001:
+			_left_arm_root.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _left_foregrip_z))
+		else:
+			var normal_rig_xf: Transform3D = Transform3D(Basis.from_euler(normal_rig_rot), normal_rig_pos)
+			var foregrip_cam_xf: Transform3D = normal_rig_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _left_foregrip_z))
+
+			# Natural left arm forearm vector in LeftArmRoot local space (shoulder -> wrist).
+			var s_local: Vector3 = Vector3(-0.46, -0.38, 0.46)
+			var w_local: Vector3 = Vector3(-0.04, -0.06, -0.18)
+			var u_local: Vector3 = (w_local - s_local).normalized()
+
+			# Pivot around an off-screen left shoulder so the forearm, bracer & wrist launcher clearly show.
+			var s_cam: Vector3 = Vector3(-0.42, -0.38, -0.02)
+			var w_cam_base: Vector3 = Vector3(-0.18, -0.14, -0.68)
+			var aim_dir: Vector3 = (w_cam_base - s_cam).normalized()
+			if grappling_now:
+				var anchor_local: Vector3 = to_local(_player.get_grapple_point())
+				var to_anchor: Vector3 = anchor_local - s_cam
+				if to_anchor.length_squared() > 0.001:
+					var target_dir: Vector3 = to_anchor.normalized()
+					aim_dir = aim_dir.lerp(target_dir, 0.25)
+					aim_dir.x = clampf(aim_dir.x, -0.10, 0.48)
+					aim_dir.y = clampf(aim_dir.y, -0.04, 0.50)
+					aim_dir.z = minf(aim_dir.z, -0.68)
+					aim_dir = aim_dir.normalized()
+
+			var rot_q: Quaternion = Quaternion(u_local, aim_dir)
+			var roll_q: Quaternion = Quaternion(aim_dir, 0.72)
+			var ext_basis: Basis = Basis(roll_q * rot_q)
+			var kick_off: Vector3 = -aim_dir * (_grapple_kick * 0.065) + Vector3(sin(_time * 26.0), cos(_time * 31.0), 0.0) * 0.0025
+			var ext_origin: Vector3 = (s_cam + kick_off) - (ext_basis * s_local)
+			var extended_cam_xf: Transform3D = Transform3D(ext_basis, ext_origin)
+
+			var blended_cam_xf: Transform3D = foregrip_cam_xf.interpolate_with(extended_cam_xf, g_smooth)
+			_left_arm_root.global_transform = global_transform * blended_cam_xf
 
 	# Muzzle flash timer / railgun charge glow
 	if _flash_timer > 0.0:
@@ -298,9 +365,11 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 		]
 		_muzzle_point.position = muzzle_offsets[clamped_idx]
 
-	if _left_arm_root != null:
-		var foregrip_zs: Array[float] = [0.0, 0.02, 0.07, 0.06, -0.04, -0.05]
-		_left_arm_root.position.z = foregrip_zs[clamped_idx]
+	var foregrip_zs: Array[float] = [0.0, 0.02, 0.07, 0.06, -0.04, -0.05]
+	_left_foregrip_z = foregrip_zs[clamped_idx]
+	if _left_arm_root != null and _grapple_blend <= 0.001:
+		_left_arm_root.position = Vector3(0.0, 0.0, _left_foregrip_z)
+		_left_arm_root.rotation = Vector3.ZERO
 
 	if animate:
 		_equip_offset = 0.24
@@ -354,6 +423,14 @@ func get_grapple_origin_global_position() -> Vector3:
 	if _grapple_launcher != null and is_instance_valid(_grapple_launcher):
 		return _grapple_launcher.global_position
 	return global_position
+
+
+func is_weapon_raised_for_grapple() -> bool:
+	return (_player != null and _player.is_grappling()) or _grapple_blend > 0.28
+
+
+func _on_player_grapple_fired(_anchor_pos: Vector3) -> void:
+	_grapple_kick = 1.0
 
 
 func _on_player_landed(impact_speed: float) -> void:

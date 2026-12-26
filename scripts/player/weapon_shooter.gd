@@ -292,8 +292,18 @@ func get_rail_charge() -> float:
 	return _rail_charge
 
 
+func _is_grapple_blocking_weapon() -> bool:
+	if _player != null and _player.is_grappling():
+		return true
+	if _viewmodel != null and _viewmodel.is_weapon_raised_for_grapple():
+		return true
+	return false
+
+
 func try_active_vent() -> bool:
 	if _player != null and _player.is_dead:
+		return false
+	if _is_grapple_blocking_weapon():
 		return false
 	if _overheated:
 		if not _vent_failed_in_overheat:
@@ -388,6 +398,9 @@ func _physics_process(delta: float) -> void:
 		_cancel_rail_charge()
 		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_cancel_rail_charge()
+		return
+	if _is_grapple_blocking_weapon():
 		_cancel_rail_charge()
 		return
 

@@ -99,7 +99,10 @@ class _CrosshairAccent extends Control:
 	func _draw() -> void:
 		if hud == null:
 			return
+		var grappling: bool = hud._player_ref != null and is_instance_valid(hud._player_ref) and hud._player_ref.is_grappling()
 		var alpha: float = lerpf(0.72, 0.0, clampf(hud._ads_blend * 1.4, 0.0, 1.0))
+		if grappling:
+			alpha *= 0.22
 		if alpha <= 0.02:
 			return
 		var w_idx: int = hud._weapon_index
@@ -1294,17 +1297,25 @@ func _update_hp_bars() -> void:
 
 func _apply_crosshair_visuals() -> void:
 	var is_hit: bool = _hitmarker_timer > 0.0
+	var grappling: bool = _player_ref != null and is_instance_valid(_player_ref) and _player_ref.is_grappling()
 	var line_alpha: float = 0.96 if is_hit else lerpf(0.92, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
 	var dot_alpha: float = 0.96 if is_hit else lerpf(0.94, 0.0, clampf(_ads_blend * 1.35, 0.0, 1.0))
 	var base_rgb: Color = Color(1.0, 0.35, 0.2) if is_hit else Color(1.0, 1.0, 1.0)
+	var dot_rgb: Color = base_rgb
+	if grappling and not is_hit:
+		line_alpha *= 0.22
+		dot_rgb = Color(0.36, 0.96, 1.0)
+		dot_alpha = 0.85
 	if is_hit and _hitmarker_is_crit:
 		base_rgb = Color(1.0, 0.84, 0.16)
+		dot_rgb = base_rgb
 	elif is_hit and _hitmarker_is_kill:
 		base_rgb = Color(1.0, 0.24, 0.18)
+		dot_rgb = base_rgb
 	var line_col: Color = Color(base_rgb.r, base_rgb.g, base_rgb.b, line_alpha)
 	var bg_col: Color = Color(0.0, 0.0, 0.0, line_alpha * 0.56)
 	if _dot != null:
-		_dot.color = Color(base_rgb.r, base_rgb.g, base_rgb.b, dot_alpha)
+		_dot.color = Color(dot_rgb.r, dot_rgb.g, dot_rgb.b, dot_alpha)
 	if _dot_bg != null:
 		_dot_bg.color = Color(0.0, 0.0, 0.0, dot_alpha * 0.56)
 	if _line_top != null:

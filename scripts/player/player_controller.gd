@@ -233,6 +233,10 @@ func is_grappling() -> bool:
 	return _is_grappling
 
 
+func get_grapple_point() -> Vector3:
+	return _grapple_point
+
+
 func get_grapple_cooldown_ratio() -> float:
 	return clampf(1.0 - _grapple_cooldown_timer / GRAPPLE_COOLDOWN, 0.0, 1.0)
 
@@ -421,7 +425,7 @@ func _physics_process(delta: float) -> void:
 	var eye_y: float = lerpf(_camera_pivot.position.y if _camera_pivot != null else target_eye, target_eye, clampf(delta * 12.0, 0.0, 1.0))
 	_apply_height(_current_height, eye_y)
 
-	var want_aim: bool = Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var want_aim: bool = (not _is_grappling) and Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if want_aim != is_aiming:
 		is_aiming = want_aim
 		aim_toggled.emit(is_aiming)
