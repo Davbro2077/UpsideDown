@@ -162,6 +162,7 @@ func _build_prop() -> void:
 			if collar != null:
 				collar.scale = Vector3(band_radius, target_height * 0.85, band_radius)
 				collar.position = Vector3(0.0, target_height * 0.52, 0.0)
+				_fix_materials(collar, false)
 				_visual_root.add_child(collar)
 				placed_collar = true
 		if not placed_collar:
@@ -274,22 +275,17 @@ func _fix_materials(node: Node, hazard_red: bool) -> void:
 								Color.WHITE,
 								Color(0.24, 0.36, 0.54, 1.0),
 								Color(1.0, 0.90, 0.65, 1.0),
-								0.22,
+								0.16,
 								3.0,
-								prop_n,
-								0.42,
-								true,
-								0.08
+								null,
+								0.0,
+								false,
+								0.0
 							)
 							if cached == src_mat:
 								var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
 								dup.metallic = 0.0
 								dup.roughness = 0.82
-								if prop_n != null and dup is StandardMaterial3D:
-									var sm: StandardMaterial3D = dup as StandardMaterial3D
-									sm.normal_enabled = true
-									sm.normal_texture = prop_n
-									sm.normal_scale = 0.42
 								cached = dup
 								if resource_pool.has("mat_cache"):
 									mat_cache[key] = cached

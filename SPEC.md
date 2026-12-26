@@ -355,3 +355,14 @@ UpsideDown/
 - **Проверки:**
   - `--headless`: `shadow_only=2 visible=0`, `FPSViewmodel` видимых мешей `25`; tap-подкат длится **`1.28 с` и проходит `28.11 м`** (выкат через `0.15 с`: `16.24 м/с`); `slide-jump` через `0.35 с` в воздухе удерживает **`23.69 м/с`**.
   - GPU (`GTX 1660 SUPER`, `1280×720`): скриншот `-80°` подтвердил полное отсутствие 3D-тела и сохранённую тень; скриншот подката подтвердил `eye_y = 1.04`, `FOV = 92.1°` и чистый кадр.
+
+
+## 30. Устранение ряби шейдеров на бочках, мягкая гамма и спокойные блики воды (Шаг 28)
+- **Причина ряби:** на untextured low-poly `.glb` (`barrels_rail.glb`, `barrels.glb`, ящики) без вершинных тангентов принудительно накладывалась плотная волнистая `prop_surface_normal.png` + экранный `46×` halftone-паттерн, что искажало `normal_rough_tex` и заставляло контурный шейдер рисовать тысячи тёмных точек.
+- **Фикс материалов и обводки (`stylized.gdshader`, `ToonMaterialHelper`, `ShooterPropSpawner`, `DestructibleProp`, `PropScatter`, `godot_shaders_outline.gdshader`):**
+  - Удалена перезапись `NORMAL_MAP` в `stylized.gdshader`, задан `ROUGHNESS = 0.72`, отключён плывущий halftone-паттерн (`use_pattern = false`), `SPECULAR_LIGHT` ограничен до `0.24`.
+  - Убрана `prop_surface_normal.png` со всех укрытий, взрывных бочек (`hazard_mat`) и fallback-дубликатов; `_fix_materials(collar, false)` подключён к поясу-детонатору `explosive_collar.glb`.
+  - `bark_mat.normal_scale = 0.55`, `rock_mat.normal_scale = 0.25`; `normal_threshold = 0.74` в `godot_shaders_outline.gdshader`.
+- **Мягкая гамма (`scenes/main.tscn`, `scenes/ui/main_menu.tscn`):** `SunLight = 1.68`, `tonemap_exposure = 0.91`, `ambient_light_energy = 0.44`, `glow_intensity = 0.42`, `glow_hdr_threshold = 1.22`, `adjustment_brightness = 0.95`, `adjustment_contrast = 1.05`, `adjustment_saturation = 1.08`.
+- **Спокойные блики воды (`shaders/ghibli_water.gdshader`):** `ROUGHNESS = 0.34`, `SPECULAR = 0.24`, `fresnel * 0.32` (`pow 3.4`), `caustic * 0.36`, `glint = smoothstep(0.974, 0.994, ndh) * 0.52`, `EMISSION = glint * 0.26 + caustic * 0.08`.
+- **Проверки:** `--headless` (`0` ошибок) и визуальный осмотр 2 Vulkan GPU-скриншотов (`GTX 1660 SUPER`, `1280×720`) — чистые бочки без ряби и пересвета, комфортная гамма и мягкие блики озёр.

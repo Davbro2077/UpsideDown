@@ -52,30 +52,16 @@ static func create_toon_material(
 	if max_specular >= 0.0:
 		spec_val = minf(spec_val, max_specular)
 	smat.set_shader_parameter("specular", spec_val)
-	var n_tex: Texture2D = base.normal_texture if (base.normal_enabled and base.normal_texture != null) else fallback_normal
-	if n_tex != null:
-		smat.set_shader_parameter("normal_texture", n_tex)
-		smat.set_shader_parameter("normal_strength", normal_strength)
-	else:
-		smat.set_shader_parameter("normal_strength", 0.0)
+	smat.set_shader_parameter("normal_strength", 0.0)
 	smat.set_shader_parameter("use_rim", rim_blend > 0.01)
 	smat.set_shader_parameter("rim_color", rim_color)
 	smat.set_shader_parameter("rim_amount", 2.4)
 	smat.set_shader_parameter("rim_smoothness", 0.25)
 	smat.set_shader_parameter("rim_mask_shadow", 0.65)
 	smat.set_shader_parameter("rim_blend", rim_blend)
-	if use_pattern and pattern_blend > 0.005:
-		var pat_tex: Texture2D = get_or_create_halftone_pattern(cache)
-		smat.set_shader_parameter("use_pattern", true)
-		smat.set_shader_parameter("pattern_texture", pat_tex)
-		smat.set_shader_parameter("pattern_uv_mode", 1)
-		smat.set_shader_parameter("pattern_tiling", 46.0)
-		smat.set_shader_parameter("pattern_amount", 0.38)
-		smat.set_shader_parameter("pattern_smoothness", 0.28)
-		smat.set_shader_parameter("pattern_blend", pattern_blend)
-	else:
-		smat.set_shader_parameter("use_pattern", false)
-		smat.set_shader_parameter("pattern_blend", 0.0)
+	# Keep screen-space halftone pattern disabled to avoid swimming dot shimmer on low-poly props.
+	smat.set_shader_parameter("use_pattern", false)
+	smat.set_shader_parameter("pattern_blend", 0.0)
 
 	cache[cache_key] = smat
 	return smat

@@ -94,24 +94,24 @@ void fragment() {
 	vec3 view_grad = (VIEW_MATRIX * vec4(vec3(gx, gy, gz) * 0.9, 0.0)).xyz;
 	vec3 surf_n = normalize(NORMAL - view_grad * 0.28);
 
-	float fresnel = pow(1.0 - clamp(abs(dot(surf_n, VIEW)), 0.0, 1.0), 3.0);
-	vec3 water_rgb = mix(base_col.rgb, sky_reflect_color, fresnel * 0.48);
-	water_rgb += vec3(0.22, 0.32, 0.26) * caustic * 0.55;
+	float fresnel = pow(1.0 - clamp(abs(dot(surf_n, VIEW)), 0.0, 1.0), 3.4);
+	vec3 water_rgb = mix(base_col.rgb, sky_reflect_color, fresnel * 0.32);
+	water_rgb += vec3(0.20, 0.30, 0.25) * caustic * 0.36;
 
-	// Crisp stylized sun glint from central orbiting sun.
+	// Calm stylized sun glint from central orbiting sun.
 	vec3 sun_dir_w = normalize(sun_world_pos - v_world_pos);
 	vec3 view_dir_w = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 half_w = normalize(sun_dir_w + view_dir_w);
 	float ndh = max(dot(normalize(v_world_normal - vec3(gx, gy, gz) * 0.35), half_w), 0.0);
-	float glint = smoothstep(0.965, 0.988, ndh);
-	water_rgb = mix(water_rgb, vec3(1.0, 0.97, 0.86), glint * 0.92);
+	float glint = smoothstep(0.974, 0.994, ndh);
+	water_rgb = mix(water_rgb, vec3(0.95, 0.93, 0.84), glint * 0.52);
 
 	vec3 final_col = mix(water_rgb, foam_color.rgb, foam_mask * foam_color.a);
 	float final_alpha = clamp(mix(base_col.a, foam_color.a, foam_mask * 0.85) + fresnel * 0.16, 0.0, 0.96);
 
 	ALBEDO = final_col;
-	EMISSION = vec3(1.0, 0.95, 0.78) * glint * 0.85 + vec3(0.18, 0.45, 0.48) * caustic * 0.14;
+	EMISSION = vec3(1.0, 0.95, 0.78) * glint * 0.26 + vec3(0.16, 0.40, 0.44) * caustic * 0.08;
 	ALPHA = final_alpha;
-	ROUGHNESS = 0.18;
-	SPECULAR = 0.55;
+	ROUGHNESS = 0.34;
+	SPECULAR = 0.24;
 }

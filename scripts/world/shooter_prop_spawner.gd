@@ -115,13 +115,9 @@ func _load_baked_assets() -> void:
 
 func _build_prop_pool() -> void:
 	var hazard_mat: StandardMaterial3D = StandardMaterial3D.new()
-	hazard_mat.albedo_color = Color(0.90, 0.22, 0.14)
-	hazard_mat.metallic = 0.15
-	hazard_mat.roughness = 0.62
-	if _prop_normal_tex != null:
-		hazard_mat.normal_enabled = true
-		hazard_mat.normal_texture = _prop_normal_tex
-		hazard_mat.normal_scale = 0.42
+	hazard_mat.albedo_color = Color(0.86, 0.20, 0.13)
+	hazard_mat.metallic = 0.08
+	hazard_mat.roughness = 0.72
 
 	var band_mat: StandardMaterial3D = StandardMaterial3D.new()
 	band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -553,22 +549,17 @@ func _fix_static_materials(node: Node) -> void:
 							Color.WHITE,
 							Color(0.24, 0.36, 0.54, 1.0),
 							Color(0.96, 0.88, 0.68, 1.0),
-							0.20,
+							0.16,
 							3.0,
-							_prop_normal_tex,
-							0.42,
-							true,
-							0.08
+							null,
+							0.0,
+							false,
+							0.0
 						)
 						if cached == src_mat:
 							var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
 							dup.metallic = 0.0
-							dup.roughness = 0.84
-							if _prop_normal_tex != null and dup is StandardMaterial3D:
-								var sm: StandardMaterial3D = dup as StandardMaterial3D
-								sm.normal_enabled = true
-								sm.normal_texture = _prop_normal_tex
-								sm.normal_scale = 0.42
+							dup.roughness = 0.82
 							cached = dup
 							_mat_cache[key] = cached
 					mi.set_surface_override_material(s, cached)

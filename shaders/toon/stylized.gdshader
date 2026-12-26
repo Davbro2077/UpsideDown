@@ -28,7 +28,7 @@ uniform float rim_mask_shadow : hint_range(0.0, 1.0, 0.05) = 1.0;
 uniform float rim_blend : hint_range(0.0, 1.0, 0.05) = 1.0;
 
 group_uniforms Shader.Pattern;
-uniform bool use_pattern = true;
+uniform bool use_pattern = false;
 uniform sampler2D pattern_texture : hint_default_white;
 uniform int pattern_uv_mode : hint_enum("UV", "Screen", "Local Screen") = 2;
 uniform float pattern_tiling = 32.0;
@@ -64,12 +64,9 @@ void vertex() {
 
 void fragment() {
 	vec4 albedo = texture(albedo_texture, UV) * albedo_color;
-	vec4 normal_map = texture(normal_texture, UV);
 
 	ALBEDO = albedo.rgb;
-
-	NORMAL_MAP = mix(vec3(0.5,0.5,1.0), normal_map.rgb, normal_strength);
-
+	ROUGHNESS = 0.72;
 	SPECULAR = specular;
 }
 
@@ -110,5 +107,5 @@ void light() {
 
 	vec3 half_vec = normalize(LIGHT + VIEW);
 	float spec = pow(max(dot(NORMAL, half_vec), 0.0), 32.0) * light;
-	SPECULAR_LIGHT += clamp(light_col_norm * spec * specular * 0.55, vec3(0.0), vec3(0.35));
+	SPECULAR_LIGHT += clamp(light_col_norm * spec * specular * 0.45, vec3(0.0), vec3(0.24));
 }

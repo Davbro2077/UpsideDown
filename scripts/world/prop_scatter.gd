@@ -757,7 +757,7 @@ func _get_or_create_material(
 		if mat_name.contains("bark") and dup is StandardMaterial3D:
 			var bark_mat: StandardMaterial3D = dup as StandardMaterial3D
 			bark_mat.normal_enabled = true
-			bark_mat.normal_scale = 1.15
+			bark_mat.normal_scale = 0.55
 			if bark_mat.normal_texture == null:
 				var bkey: String = "twistedtree" if mat_name.contains("twisted") else ("deadtree" if mat_name.contains("dead") else "normaltree")
 				if _bark_normal_fallbacks.has(bkey):
@@ -766,7 +766,7 @@ func _get_or_create_material(
 			var rock_mat: StandardMaterial3D = dup as StandardMaterial3D
 			rock_mat.normal_enabled = true
 			rock_mat.normal_texture = _rock_normal_tex
-			rock_mat.normal_scale = 0.85
+			rock_mat.normal_scale = 0.25
 		out_mat = dup
 
 	_material_cache[cache_key] = out_mat

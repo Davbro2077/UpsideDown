@@ -20,9 +20,9 @@ background_mode = 1
 background_color = Color(0.42, 0.76, 0.96, 1)
 ambient_light_source = 2
 ambient_light_color = Color(0.34, 0.54, 0.62, 1)
-ambient_light_energy = 0.5
+ambient_light_energy = 0.44
 tonemap_mode = 2
-tonemap_exposure = 1.03
+tonemap_exposure = 0.91
 ssao_enabled = true
 ssao_radius = 1.15
 ssao_intensity = 1.35
@@ -34,9 +34,9 @@ ssil_intensity = 0.82
 ssil_sharpness = 0.92
 ssil_normal_rejection = 1.0
 glow_enabled = true
-glow_intensity = 0.58
+glow_intensity = 0.42
 glow_bloom = 0.02
-glow_hdr_threshold = 1.08
+glow_hdr_threshold = 1.22
 fog_enabled = true
 fog_mode = 1
 fog_light_color = Color(0.76, 0.91, 0.96, 1)
@@ -44,9 +44,9 @@ fog_density = 0.19
 fog_depth_begin = 54.0
 fog_depth_end = 195.0
 adjustment_enabled = true
-adjustment_brightness = 1.02
-adjustment_contrast = 1.06
-adjustment_saturation = 1.14
+adjustment_brightness = 0.95
+adjustment_contrast = 1.05
+adjustment_saturation = 1.08
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
 shading_mode = 0
@@ -140,7 +140,7 @@ mesh = SubResource("SphereMesh_halo")
 
 [node name="SunLight" type="OmniLight3D" parent="CentralSun" unique_id=1973131461]
 light_color = Color(1, 0.92, 0.74, 1)
-light_energy = 1.95
+light_energy = 1.68
 shadow_enabled = true
 shadow_bias = 0.05
 shadow_normal_bias = 1.25
