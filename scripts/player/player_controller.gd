@@ -20,7 +20,10 @@ const SLIDE_COOLDOWN: float = 0.95
 const SLIDE_EYE_Y: float = 1.08
 const GRAPPLE_MAX_DIST: float = 64.0
 const GRAPPLE_COOLDOWN: float = 2.4
-const GRAPPLE_MAX_TIME: float = 1.15
+const GRAPPLE_PULL_SPEED: float = 30.0
+const GRAPPLE_ARRIVAL_DIST: float = 0.55
+const GRAPPLE_SAFETY_MAX_TIME: float = 6.0
+const CAPSULE_RADIUS: float = 0.44
 
 @export var hollow_sphere_path: NodePath
 @export var max_hp: float = 100.0
@@ -91,6 +94,9 @@ var _grapple_beam: MeshInstance3D = null
 var _grapple_core_beam: MeshInstance3D = null
 var _grapple_claw: Node3D = null
 var _grapple_flight_age: float = 0.0
+var _grapple_stall_timer: float = 0.0
+var _grapple_contact_timer: float = 0.0
+var _grapple_prev_pos: Vector3 = Vector3.ZERO
 var _viewmodel_ref: Node3D = null
 
 
@@ -249,8 +255,7 @@ func try_grapple() -> bool:
 	if is_dead or _camera == null:
 		return false
 	if _is_grappling:
-		_is_grappling = false
-		return true
+		return false
 	if _grapple_cooldown_timer > 0.0:
 		return false
 
@@ -271,8 +276,11 @@ func try_grapple() -> bool:
 	is_sliding = false
 	_slide_timer = 0.0
 	_grapple_point = target_pt
-	_grapple_timer = GRAPPLE_MAX_TIME
+	_grapple_timer = GRAPPLE_SAFETY_MAX_TIME
 	_grapple_flight_age = 0.0
+	_grapple_stall_timer = 0.0
+	_grapple_contact_timer = 0.0
+	_grapple_prev_pos = global_position
 	_grapple_cooldown_timer = GRAPPLE_COOLDOWN
 	grapple_fired.emit(_grapple_point)
 	return true
@@ -281,8 +289,12 @@ func try_grapple() -> bool:
 func launch_from_geyser(geyser_up: Vector3, launch_speed_val: float = 47.25) -> void:
 	if is_dead:
 		return
+	if _is_grappling and global_position.distance_to(_grapple_point) > 3.2:
+		return
 	is_sliding = false
 	_is_grappling = false
+	_grapple_stall_timer = 0.0
+	_grapple_contact_timer = 0.0
 	_is_slamming = false
 	_slide_timer = 0.0
 	_coyote_timer = 0.0
@@ -393,7 +405,7 @@ func _physics_process(delta: float) -> void:
 	var cur_alt: float = 0.0
 	if _hollow_sphere != null:
 		cur_alt = maxf(0.0, _hollow_sphere.get_surface_radius_at(radial_dir_cur) - offset.length())
-	if not _is_slamming and not is_on_floor() and crouch_just_pressed and cur_alt >= 3.6:
+	if not _is_slamming and not _is_grappling and not is_on_floor() and crouch_just_pressed and cur_alt >= 3.6:
 		_is_slamming = true
 		_is_grappling = false
 		is_sliding = false
@@ -474,7 +486,7 @@ func _physics_process(delta: float) -> void:
 		var accel: float = ground_accel if is_on_floor() else air_accel
 		horizontal_vel = horizontal_vel.lerp(wish_dir * speed, clampf(accel * delta, 0.0, 1.0))
 
-	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+	if not _is_grappling and _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
 		vertical_speed = jump_velocity
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
@@ -489,24 +501,55 @@ func _physics_process(delta: float) -> void:
 
 	if _is_grappling:
 		_grapple_timer -= delta
-		var to_anchor: Vector3 = _grapple_point - (global_position + target_up * 1.35)
-		var dist_a: float = to_anchor.length()
-		if Input.is_action_just_pressed("jump"):
-			# Grapple-slingshot jump boost preserving momentum.
-			_is_grappling = false
-			velocity += target_up * (jump_velocity * 0.85)
-			jumped.emit()
-		elif dist_a < 3.0 or _grapple_timer <= 0.0:
-			_is_grappling = false
+		var pre_info: Dictionary = _compute_capsule_surface_dist(_grapple_point, target_up)
+		var axis_to_pt: Vector3 = pre_info["axis_to_pt"] as Vector3
+		var axis_dist: float = float(pre_info["axis_dist"])
+		var surf_dist: float = float(pre_info["surf_dist"])
+		if surf_dist <= GRAPPLE_ARRIVAL_DIST or axis_dist < 0.001:
+			_finish_grapple()
 		else:
-			var pull_vel: Vector3 = (to_anchor / dist_a) * 27.5 + wish_dir * 5.5
-			velocity = velocity.lerp(pull_vel, clampf(delta * 11.0, 0.0, 1.0))
+			var pull_dir: Vector3 = axis_to_pt / axis_dist
+			var steer_scale: float = clampf((surf_dist - 1.5) / 5.0, 0.0, 1.0)
+			var pull_vel: Vector3 = pull_dir * GRAPPLE_PULL_SPEED + wish_dir * (3.5 * steer_scale)
+			velocity = velocity.lerp(pull_vel, clampf(delta * 14.0, 0.0, 1.0))
 			move_and_slide()
 			is_grounded = is_on_floor()
 			vertical_velocity_local = velocity.dot(target_up)
 			horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
 			if _camera != null:
 				_camera.fov = lerpf(_camera.fov, lerpf(92.0, custom_ads_fov, ads_blend), clampf(delta * 10.0, 0.0, 1.0))
+
+			var post_info: Dictionary = _compute_capsule_surface_dist(_grapple_point, target_up)
+			var surf_dist_after: float = float(post_info["surf_dist"])
+			var moved: float = global_position.distance_to(_grapple_prev_pos)
+			_grapple_prev_pos = global_position
+
+			if surf_dist_after <= GRAPPLE_ARRIVAL_DIST:
+				_finish_grapple()
+				return
+
+			var hitting_target_side: bool = false
+			if surf_dist_after <= 1.55:
+				for ci: int in range(get_slide_collision_count()):
+					var col: KinematicCollision3D = get_slide_collision(ci)
+					if col != null and col.get_normal().dot(-pull_dir) > 0.35:
+						hitting_target_side = true
+						break
+			if hitting_target_side:
+				_grapple_contact_timer += delta
+				if _grapple_contact_timer >= 0.08:
+					_finish_grapple()
+					return
+			else:
+				_grapple_contact_timer = 0.0
+
+			if moved < delta * 1.8:
+				_grapple_stall_timer += delta
+			else:
+				_grapple_stall_timer = maxf(_grapple_stall_timer - delta * 2.0, 0.0)
+			if _grapple_stall_timer >= 0.45 or _grapple_timer <= 0.0:
+				_finish_grapple()
+				return
 			return
 
 	if _is_slamming:
@@ -566,6 +609,23 @@ func _physics_process(delta: float) -> void:
 		_camera.h_offset = sin(_shake_time * 1.7) * 0.055 * shake_mag
 		_camera.v_offset = cos(_shake_time * 2.3) * 0.045 * shake_mag
 		_camera.rotation.z = deg_to_rad(-3.4) * slide_blend * (1.0 - ads_blend * 0.6) + sin(_shake_time * 1.9) * 0.025 * shake_mag
+
+
+func _compute_capsule_surface_dist(point: Vector3, up_dir: Vector3) -> Dictionary:
+	var seg_a: Vector3 = global_position + up_dir * CAPSULE_RADIUS
+	var seg_b: Vector3 = global_position + up_dir * maxf(_current_height - CAPSULE_RADIUS, CAPSULE_RADIUS)
+	var closest_axis: Vector3 = Geometry3D.get_closest_point_to_segment(point, seg_a, seg_b)
+	var axis_to_pt: Vector3 = point - closest_axis
+	var axis_dist: float = axis_to_pt.length()
+	var surf_dist: float = maxf(0.0, axis_dist - CAPSULE_RADIUS)
+	return {"axis_to_pt": axis_to_pt, "axis_dist": axis_dist, "surf_dist": surf_dist}
+
+
+func _finish_grapple() -> void:
+	_is_grappling = false
+	_grapple_stall_timer = 0.0
+	_grapple_contact_timer = 0.0
+	velocity *= 0.32
 
 
 func consume_mouse_delta() -> Vector2:
@@ -634,6 +694,9 @@ func reset_vitality() -> void:
 	_is_grappling = false
 	_grapple_timer = 0.0
 	_grapple_cooldown_timer = 0.0
+	_grapple_stall_timer = 0.0
+	_grapple_contact_timer = 0.0
+	_grapple_prev_pos = Vector3.ZERO
 	if _grapple_beam != null:
 		_grapple_beam.visible = false
 	if _grapple_core_beam != null:
