@@ -1,6 +1,6 @@
 # CONTEXT.md — UpsideDown
 
-> Состояние проекта после завершения **всех 22 этапов** (включая усиление грави-рамп ×1.5, 8 новых 3D-моделей Blender 5.3 и анимированного CC0-персонажа `scifi_hero.glb` от Quaternius).
+> Состояние проекта после завершения **всех 23 этапов** (включая сплошной ковёр травы **Binbun Godot Grass Shader** с чистыми зонами засушливой земли, созданный через живой **Blender 5.3.1 MCP**).
 
 ## 1. Общие сведения
 - **Проект:** `UpsideDown` — шутер выживания от 1-го лица внутри полой сферы с инвертированной гравитацией.
@@ -9,7 +9,7 @@
 - **Движок:** Godot 4.8 (`Forward Plus`), CLI: `D:\Work\Godot\Godot_v4.8-stable_win64_console.exe`
 - **Точка входа (`run/main_scene`):** `res://scenes/ui/main_menu.tscn`
 
-## 2. Выполненные этапы (22 / 22)
+## 2. Выполненные этапы (23 / 23)
 - **Шаги 1–4:** Полая сфера, инвертированная гравитация, FPS viewmodel с 6 бластерами, мишени, звук и HUD.
 - **Природа и рельеф:** Quaternius Stylized Nature MegaKit, многослойные холмы и тропы (`72 м`), ветровые шейдеры, орбитальное солнце, тени 4096.
 - **Шаг 5:** Рост игрока `2.35 м`, присед `1.50 м`, видимое тело `PlayerBody`, тень `SHADOWS_ONLY`, sci-fi руки.
@@ -29,7 +29,8 @@
 - **Шаг 19:** Полировка UI — удалена нижняя панель подсказок управления из геймплея; исправлена иконка `Esc` (`22 px`) на `⏸ СТОП`; правая верхняя статистика собрана в стеклянную карточку с отдельным слотом энергозаряда; в паузе добавлено переключаемое окно `⚙ УПРАВЛЕНИЕ` (`Tab — Курсор`); в `MainMenu` выровнены обе карточки (`400` и `420×510 px`) без наложений. Проверено `--headless` и GPU-скриншотами `1152×648`.
 - **Шаг 20 (Пакет A / P0):** 6 уникальных бластеров (Карабин, Плазменный ПП, Дробовик-импульс, Гранатомёт сферы с инвертированной дугой и rocket-jump, DMR `×2.8`, заряжаемый пробивающий Рельсотрон), активное охлаждение `R` с золотой зоной (`Ctrl + R` — рестарт), двойной крит-хитмаркер, 3D-цифры урона, уникальные звуки, тряска камеры, безопасный микро-hitstop и сферический подкат `Shift + C`. GPU GTX 1660 SUPER: **`65.3 FPS (15.32 мс)`**, `0` ошибок.
 - **Шаг 21 (Binbun Grass + Muzzlux VFX + Пакет B / P1):** интегрированы `2×2` атлас силуэтов `Binbun Grass` (CC0) в сферический ковёр травы и процедурные попадания `MuzzluxImpact3D` (`concrete` / `metal` / `wood`, MIT, адаптированы под гравитацию полой сферы) + 3D-звезда вспышки; добавлены 8 Грави-гейзеров, `Gravity Slam` (`C / Ctrl` в воздухе), Крюк-кошка (`Q`) с 3D-тросом и `grapple-slingshot`, сферический голо-радар в правом нижнем углу и 3D-рычание зомби (`AudioStreamPlayer3D`). GPU GTX 1660 SUPER: **`122.0 FPS (8.20 мс, DC 457)`** в `main.tscn`, **`179.8 FPS (5.56 мс)`** в `main_menu.tscn`, `0` ошибок.
-- **Шаг 22 (текущий — Грави-рампы ×1.5, 8 моделей Blender 5.3 и CC0-персонаж Quaternius):** сила запуска рамп увеличена в 1.5 раза (`47.25 м/с`, зомби `31.5 м/с`, лимит `55.0 м/с`, столб `10.5 м`); в Blender 5.3.1 собраны `grapple_claw.glb`, `grapple_wrist_launcher.glb` (со складным `DockedClaw`), `gravity_geyser_pad.glb`, `gravity_geyser_ring.glb`, `plasma_grenade.glb`, `holo_sight_small.glb`, `holo_sight_large.glb`, `explosive_collar.glb` + витрина `blender_source/upsidedown_step22_showcase.blend`; интегрирован CC0-персонаж `scifi_hero.glb` (Quaternius *Universal Base Characters* + *Universal Animation Library*, 65 костей, 10 анимаций, закрытый пояс `HeroLowerBody` + сплошная тень `HeroUpperShadow`). GPU GTX 1660 SUPER: **`111.4–129.7 FPS (7.71–8.98 мс)`**, `0` ошибок.
+- **Шаг 22 (Грави-рампы ×1.5, 8 моделей Blender 5.3 и CC0-персонаж Quaternius):** сила запуска рамп увеличена в 1.5 раза (`47.25 м/с`, зомби `31.5 м/с`, лимит `55.0 м/с`, столб `10.5 м`); в Blender 5.3.1 собраны `grapple_claw.glb`, `grapple_wrist_launcher.glb` (со складным `DockedClaw`), `gravity_geyser_pad.glb`, `gravity_geyser_ring.glb`, `plasma_grenade.glb`, `holo_sight_small.glb`, `holo_sight_large.glb`, `explosive_collar.glb` + витрина `blender_source/upsidedown_step22_showcase.blend`; интегрирован CC0-персонаж `scifi_hero.glb` (Quaternius *Universal Base Characters* + *Universal Animation Library*, 65 костей, 10 анимаций, закрытый пояс `HeroLowerBody` + сплошная тень `HeroUpperShadow`). GPU GTX 1660 SUPER: **`111.4–129.7 FPS (7.71–8.98 мс)`**, `0` ошибок.
+- **Шаг 23 (текущий — Трава Binbun Godot Grass Shader + засушливая земля без травы, Blender MCP):** через живой Blender 5.3.1 MCP собраны `binbun_grass_quad.glb` (`4` треуг.) и бесшовная текстура сухой глины `arid_earth_detail.png`; в `HollowSphere` введена единая маска `arid` (`COLOR.r`); синхронизированы 3-цветная палитра, шум и `void light()` в `sphere_ground.gdshader` и `grass_wind.gdshader` (сферический billboard + гладкий вырез `grass_basic_atlas.png` без сеточки и `root_fill`); в `godot_shaders_outline.gdshader` подавлена обводка травы по `ROUGHNESS = 0.845`; `140 000` (`68 000` в меню) карточек покрывают всю плодородную землю (`bad_arid = 0`, `bad_water = 0`), старые 3D-пучки отключены (`grass_3d_count = 0`). GPU GTX 1660 SUPER: **`163.3 FPS (6.12 мс, DC 475)`** в `main.tscn`, **`181.3 FPS (5.52 мс, DC 163)`** в `main_menu.tscn`, `0` ошибок.
 
 ## 3. Управление
 - `WASD` — передвижение | `Shift` — спринт | `Space` — прыжок | `C / Ctrl` — присесть / Грави-удар в воздухе

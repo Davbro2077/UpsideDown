@@ -1,22 +1,26 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap;
 
-uniform vec3 grass_color : source_color = vec3(0.19, 0.47, 0.10);
-uniform vec3 lush_color : source_color = vec3(0.38, 0.71, 0.14);
-uniform vec3 highland_color : source_color = vec3(0.49, 0.67, 0.16);
-uniform vec3 trail_color : source_color = vec3(0.76, 0.60, 0.31);
-uniform vec3 trail_edge_color : source_color = vec3(0.44, 0.40, 0.20);
+// Exact 3-stop palette from Binbun Godot Grass (palette_01.tres).
+uniform vec3 binbun_light_color : source_color = vec3(0.46, 0.64, 0.21);
+uniform vec3 binbun_mid_color : source_color = vec3(0.27, 0.49, 0.16);
+uniform vec3 binbun_dark_color : source_color = vec3(0.14, 0.34, 0.11);
+
+uniform vec3 arid_edge_color : source_color = vec3(0.56, 0.52, 0.27);
+uniform vec3 arid_soil_color : source_color = vec3(0.68, 0.51, 0.28);
+uniform vec3 arid_crack_color : source_color = vec3(0.46, 0.33, 0.17);
+uniform sampler2D arid_detail_tex : hint_default_white;
 uniform vec3 rock_color : source_color = vec3(0.46, 0.50, 0.47);
 uniform vec3 cel_shadow_tint : source_color = vec3(0.18, 0.38, 0.42);
-uniform float noise_scale = 0.052;
-uniform float detail_scale = 0.14;
+uniform float noise_scale = 0.048;
+uniform float detail_scale = 0.13;
 uniform float cel_steps = 3.0;
 uniform float cel_smoothness : hint_range(0.05, 0.48) = 0.30;
 uniform float cel_shadow_amount : hint_range(0.0, 0.6) = 0.20;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
-varying vec3 v_terrain_data;
+varying vec4 v_terrain_data;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -49,62 +53,87 @@ float value_noise_3d(vec3 p) {
 	return mix(nxy0, nxy1, f.z);
 }
 
+float binbun_meadow_noise(vec3 p) {
+	float macro = value_noise_3d(p * noise_scale);
+	float detail = value_noise_3d(p * detail_scale + vec3(17.3, 5.1, 11.7));
+	return clamp(macro * 0.72 + detail * 0.28, 0.0, 1.0);
+}
+
+vec3 sample_binbun_palette(float t) {
+	float ct = clamp(t, 0.0, 1.0);
+	if (ct < 0.5) {
+		float f = smoothstep(0.1667, 0.5, ct);
+		return mix(binbun_light_color, binbun_mid_color, f);
+	}
+	float f = smoothstep(0.5, 0.8333, ct);
+	return mix(binbun_mid_color, binbun_dark_color, f);
+}
+
+float sample_arid_triplanar(vec3 p, vec3 n) {
+	vec3 an = abs(n);
+	vec3 w = an / max(an.x + an.y + an.z, 0.0001);
+	float sx = texture(arid_detail_tex, p.yz).r;
+	float sy = texture(arid_detail_tex, p.xz).r;
+	float sz = texture(arid_detail_tex, p.xy).r;
+	return sx * w.x + sy * w.y + sz * w.z;
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	v_terrain_data = COLOR.rgb;
+	v_terrain_data = COLOR;
 }
 
 void fragment() {
-	float macro = value_noise_3d(v_world_pos * noise_scale);
+	vec3 wn = normalize(v_world_normal);
 	float detail = value_noise_3d(v_world_pos * detail_scale + vec3(17.3, 5.1, 11.7));
-	float patch_mix = clamp(macro * 0.72 + detail * 0.28, 0.0, 1.0);
+	float n_val = binbun_meadow_noise(v_world_pos);
 
-	// Base Ghibli meadow with sunlit lime clearings and warm highland plateaus.
-	vec3 col = mix(grass_color, lush_color, smoothstep(0.24, 0.78, patch_mix));
-	float height_norm = v_terrain_data.g;
-	float highland_mask = smoothstep(0.62, 0.90, height_norm) * smoothstep(0.35, 0.85, macro);
-	col = mix(col, highland_color, highland_mask * 0.58);
+	// 1. Lush fertile meadow ground matching Binbun grass roots 1:1 (no cavity darkening!).
+	vec3 meadow_col = sample_binbun_palette(n_val);
+	vec3 col = meadow_col;
 
-	// Cool olive-gray cliff rock on steeper slopes.
+	// 2. Steep cliff rocks.
 	vec3 sphere_up = normalize(-v_world_pos);
-	float slope = 1.0 - clamp(dot(normalize(v_world_normal), sphere_up), 0.0, 1.0);
-	float rock_mask = smoothstep(0.15, 0.34, slope + (detail - 0.5) * 0.05);
+	float slope = 1.0 - clamp(dot(wn, sphere_up), 0.0, 1.0);
+	float rock_mask = smoothstep(0.16, 0.34, slope + (detail - 0.5) * 0.04);
+
+	// 3. Unified arid cracked earth & dry winding trails (NO grass grows here).
+	float arid_raw = clamp(v_terrain_data.r, 0.0, 1.0);
+	float arid_edge = smoothstep(0.18, 0.42, arid_raw) * (1.0 - rock_mask * 0.85);
+	float arid_core = smoothstep(0.34, 0.68, arid_raw) * (1.0 - rock_mask * 0.85);
+	float arid_grain = sample_arid_triplanar(v_world_pos * 0.24, wn);
+	vec3 dry_soil = mix(arid_crack_color, arid_soil_color, smoothstep(0.70, 0.98, arid_grain));
+	dry_soil *= (0.94 + detail * 0.12);
+	col = mix(col, arid_edge_color, arid_edge * 0.78);
+	col = mix(col, dry_soil, arid_core * 0.96);
+
 	col = mix(col, rock_color * (0.93 + detail * 0.14), rock_mask);
 
-	// Smooth warm ochre-sand winding trails with soft olive transition border.
-	float trail_raw = v_terrain_data.r + (detail - 0.5) * 0.14;
-	float edge_mask = smoothstep(0.20, 0.52, trail_raw) * (1.0 - rock_mask * 0.85);
-	float core_mask = smoothstep(0.42, 0.76, trail_raw) * (1.0 - rock_mask * 0.85);
-	col = mix(col, trail_edge_color, edge_mask * 0.76);
-	col = mix(col, trail_color * (0.95 + detail * 0.10), core_mask * 0.94);
-
-	// Damp golden shoreline sand and smooth mossy pebble lakebed.
+	// 4. Damp golden shoreline sand and smooth mossy pebble lakebed.
 	float wet_mask = clamp(v_terrain_data.b, 0.0, 1.0);
-	vec3 shore_sand = vec3(0.66, 0.56, 0.36) * (0.94 + detail * 0.12);
+	vec3 shore_sand = vec3(0.68, 0.57, 0.37) * (0.94 + detail * 0.12);
 	vec3 lakebed_col = vec3(0.32, 0.44, 0.38) * (0.90 + detail * 0.18);
 	float deep_bed_mask = smoothstep(0.48, 0.92, wet_mask);
 	float shore_rim_mask = wet_mask * (1.0 - smoothstep(0.55, 0.95, wet_mask)) * 2.0;
 	col = mix(col, shore_sand, smoothstep(0.10, 0.58, wet_mask) * 0.88);
 	col = mix(col, lakebed_col, deep_bed_mask * 0.85);
 
-	// Soft cavity/crest tonal shading so rolling hills read cleanly without harsh facets or pits.
-	float cavity = mix(0.89, 1.08, smoothstep(0.18, 0.78, height_norm) * (1.0 - slope * 0.45));
-	col *= cavity;
-
-	float cam_dist = distance(v_world_pos, CAMERA_POSITION_WORLD);
-	// Soft distance meadow brightening so distant hills match the lush grass carpet.
-	float dist_meadow = smoothstep(42.0, 82.0, cam_dist) * (1.0 - rock_mask) * (1.0 - core_mask) * (1.0 - deep_bed_mask);
-	col = mix(col, lush_color * 1.03, dist_meadow * 0.24);
+	// Apply cavity shading ONLY on arid soil & cliff rocks so fertile meadow matches grass roots identically.
+	float height_norm = v_terrain_data.g;
+	float cavity = mix(0.90, 1.06, smoothstep(0.18, 0.78, height_norm) * (1.0 - slope * 0.42));
+	col *= mix(1.0, cavity, clamp(max(arid_core, rock_mask), 0.0, 1.0));
 
 	ALBEDO = col;
-	float base_rough = mix(0.93, 0.84, rock_mask);
+	// Keep meadow roughness (0.93) and arid (0.89) cleanly separated from grass blade marker (0.845).
+	float base_rough = mix(0.93, 0.89, arid_core);
+	base_rough = mix(base_rough, 0.80, rock_mask);
 	ROUGHNESS = mix(base_rough, 0.38, clamp(shore_rim_mask, 0.0, 1.0));
-	SPECULAR = mix(0.05, 0.26, clamp(shore_rim_mask, 0.0, 1.0));
+	SPECULAR = mix(0.04, 0.24, clamp(shore_rim_mask, 0.0, 1.0));
 }
 
 void light() {
-	// Stylized Cel-Banded terrain lighting (Godot Shaders pattern) scaled per light energy.
+	// Stylized Cel-Banded lighting synced identically with grass_wind.gdshader.
 	float wrap_ndotl = clamp(dot(NORMAL, LIGHT) * 0.65 + 0.35, 0.0, 1.0);
 	float lit = wrap_ndotl * ATTENUATION;
 	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * ATTENUATION, 0.0, 2.0);

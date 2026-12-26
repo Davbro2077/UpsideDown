@@ -18,10 +18,13 @@ extends Node3D
 var _macro_noise: FastNoiseLite = FastNoiseLite.new()
 var _ridge_noise: FastNoiseLite = FastNoiseLite.new()
 var _trail_noise: FastNoiseLite = FastNoiseLite.new()
+var _arid_noise: FastNoiseLite = FastNoiseLite.new()
 var _noise_ready: bool = false
 
 var _unit_verts: PackedVector3Array = PackedVector3Array()
 var _displaced_verts: PackedVector3Array = PackedVector3Array()
+var _vertex_arid: PackedFloat32Array = PackedFloat32Array()
+var _vertex_wetness: PackedFloat32Array = PackedFloat32Array()
 var _root_faces: Array[Vector3i] = []
 var _level_faces: Array = []
 var _oriented_faces: Array[Vector3i] = []
@@ -54,7 +57,36 @@ func _setup_noise() -> void:
 	_trail_noise.domain_warp_frequency = 0.014
 	_trail_noise.seed = noise_seed + 53
 
+	_arid_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_arid_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_arid_noise.fractal_octaves = 1
+	_arid_noise.frequency = 0.0145
+	_arid_noise.seed = noise_seed + 91
+
 	_noise_ready = true
+
+
+func get_arid_mask_at(unit_dir: Vector3) -> float:
+	if not _noise_ready:
+		_setup_noise()
+	var s: Dictionary = _eval_elev_and_trail(unit_dir.normalized())
+	return float(s["arid"])
+
+
+func get_oriented_faces() -> Array[Vector3i]:
+	return _oriented_faces
+
+
+func get_displaced_verts() -> PackedVector3Array:
+	return _displaced_verts
+
+
+func get_vertex_arid() -> PackedFloat32Array:
+	return _vertex_arid
+
+
+func get_vertex_wetness() -> PackedFloat32Array:
+	return _vertex_wetness
 
 
 func get_trail_mask_at(unit_dir: Vector3) -> float:
@@ -96,10 +128,18 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(Vector3.DOWN))
 	elev = lerpf(elev, 0.0, spawn_flat)
 
+	# Unified arid earth mask: dry trails/spawn pad + sun-baked arid highlands/patches (above shore).
+	var clamped_elev: float = clampf(elev, water_level_elevation - max_water_depth, 9.5)
+	var trail_arid: float = smoothstep(0.16, 0.46, trail)
+	var raw_arid: float = (_arid_noise.get_noise_3dv(pos3d) + 1.0) * 0.5
+	var dry_patch: float = smoothstep(0.62, 0.78, raw_arid) * smoothstep(water_level_elevation + 0.55, water_level_elevation + 1.60, clamped_elev)
+	var arid: float = clampf(maxf(trail_arid, dry_patch), 0.0, 1.0)
+
 	# Clamp max depth below crouch eye height (1.32 m) so camera never clips underwater.
 	return {
-		"elev": clampf(elev, water_level_elevation - max_water_depth, 9.5),
+		"elev": clamped_elev,
 		"trail": trail,
+		"arid": arid,
 	}
 
 
@@ -110,6 +150,7 @@ func sample_surface_fast(unit_dir: Vector3) -> Dictionary:
 	return {
 		"elev": elev,
 		"trail": float(s["trail"]),
+		"arid": float(s["arid"]),
 		"pos": dir * (sphere_radius - elev),
 	}
 
@@ -291,6 +332,11 @@ func rebuild() -> void:
 	if shader != null:
 		var mat: ShaderMaterial = ShaderMaterial.new()
 		mat.shader = shader
+		const ARID_TEX_PATH: String = "res://assets/textures/blender/arid_earth_detail.png"
+		if ResourceLoader.exists(ARID_TEX_PATH):
+			var arid_tex: Texture2D = load(ARID_TEX_PATH) as Texture2D
+			if arid_tex != null:
+				mat.set_shader_parameter("arid_detail_tex", arid_tex)
 		_mesh_instance.material_override = mat
 
 	if _collision_shape != null:
@@ -351,18 +397,23 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 	smooth_normals.resize(vert_count)
 	_unit_verts.resize(vert_count)
 	_displaced_verts.resize(vert_count)
+	_vertex_arid.resize(vert_count)
+	_vertex_wetness.resize(vert_count)
 
 	for i: int in range(vert_count):
 		var dir: Vector3 = vertices[i]
 		var s: Dictionary = _eval_elev_and_trail(dir)
 		var elev: float = float(s["elev"])
 		var trail: float = float(s["trail"])
+		var arid: float = float(s["arid"])
 		var wetness: float = 1.0 - smoothstep(water_level_elevation - 0.15, water_level_elevation + 0.55, elev)
 		var pos: Vector3 = dir * (sphere_radius - elev)
 		displaced_packed[i] = pos
 		_unit_verts[i] = dir
 		_displaced_verts[i] = pos
-		colors_packed[i] = Color(trail, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, 1.0)
+		_vertex_arid[i] = arid
+		_vertex_wetness[i] = wetness
+		colors_packed[i] = Color(arid, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, trail)
 		smooth_normals[i] = Vector3.ZERO
 
 	# 2-pass radial Laplacian positional smoothing removes micro-pits while preserving uniform vertex spacing.

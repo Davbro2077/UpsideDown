@@ -16,7 +16,7 @@ extends Node3D
 @export var pine_count: int = 38
 @export var dead_tree_count: int = 8
 @export var bush_count: int = 105
-@export var grass_3d_count: int = 2500
+@export var grass_3d_count: int = 0
 @export var fern_count: int = 95
 @export var rosette_count: int = 45
 @export var flower_count: int = 210
@@ -275,6 +275,8 @@ func _spawn_shore_multimesh(
 			xform = Transform3D(basis, dir * (water_r + 0.008))
 		else:
 			var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
+			if is_foliage and hollow_sphere.get_arid_mask_at(dir) >= 0.24:
+				continue
 			var base_embed: float = maxf(target_size * embed_ratio, 0.05)
 			var basis: Basis = _basis_from_up(-dir, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
 			xform = Transform3D(basis, (sample["pos"] as Vector3) + dir * base_embed)
@@ -582,7 +584,9 @@ func _spawn_multimesh_group(
 			dir = _pick_direction(rng, cluster_anchors, cluster_chance, 0.12)
 
 		var sample: Dictionary = hollow_sphere.sample_surface_fast(dir)
-		if avoid_trails and float(sample["trail"]) > 0.42:
+		if avoid_trails and (float(sample["trail"]) >= 0.22 or float(sample.get("arid", 0.0)) >= 0.22):
+			continue
+		if is_foliage_group and float(sample.get("arid", 0.0)) >= 0.22:
 			continue
 		if float(sample["elev"]) < (hollow_sphere.water_level_elevation + 0.08):
 			continue

@@ -43,8 +43,8 @@ void fragment() {
 		vec3 center_normal = normalize(nr_center.xyz * 2.0 - 1.0);
 		float roughness = nr_center.w;
 
-		// Softly reduce noisy normal-edges on the matte grass carpet (roughness ~0.84).
-		float grass_damp = 1.0 - (1.0 - smoothstep(0.015, 0.045, abs(roughness - 0.84))) * 0.72;
+		// Softly reduce noisy normal-edges on the matte grass carpet.
+		float grass_damp = 1.0 - (1.0 - smoothstep(0.015, 0.045, abs(roughness - 0.845))) * 0.72;
 		float grazing = 1.0 - clamp(abs(center_normal.z), 0.0, 1.0);
 		float adaptive_depth_thresh = depth_threshold * (1.0 + grazing * 1.45);
 
@@ -57,6 +57,8 @@ void fragment() {
 
 		float depth_edge = 0.0;
 		float normal_edge = 0.0;
+		float near_rough = roughness;
+		float near_depth = center_depth;
 
 		for (int i = 0; i < 4; i++) {
 			vec2 uv = clamp(SCREEN_UV + offsets[i], vec2(0.001), vec2(0.999));
@@ -64,13 +66,23 @@ void fragment() {
 			float rel_diff = abs(n_depth - center_depth) / max(min(center_depth, n_depth), 1.0);
 			depth_edge = max(depth_edge, rel_diff);
 
-			vec3 n_normal = normalize(texture(normal_rough_tex, uv).xyz * 2.0 - 1.0);
+			vec4 nr_n = texture(normal_rough_tex, uv);
+			if (n_depth < near_depth) {
+				near_depth = n_depth;
+				near_rough = nr_n.w;
+			}
+			vec3 n_normal = normalize(nr_n.xyz * 2.0 - 1.0);
 			float n_diff = 1.0 - clamp(dot(center_normal, n_normal), 0.0, 1.0);
 			normal_edge = max(normal_edge, n_diff);
 		}
 
-		float d_mask = smoothstep(adaptive_depth_thresh, adaptive_depth_thresh * 1.65, depth_edge);
-		float n_mask = smoothstep(normal_threshold, normal_threshold * 1.55, normal_edge) * grass_damp;
+		// Suppress BOTH depth & normal outlines around Binbun grass blades (roughness marker ~0.845).
+		float grass_self = smoothstep(0.008, 0.022, abs(roughness - 0.845));
+		float grass_near = smoothstep(0.008, 0.022, abs(near_rough - 0.845));
+		float grass_suppress = min(grass_self, grass_near);
+
+		float d_mask = smoothstep(adaptive_depth_thresh, adaptive_depth_thresh * 1.65, depth_edge) * grass_suppress;
+		float n_mask = smoothstep(normal_threshold, normal_threshold * 1.55, normal_edge) * grass_damp * grass_suppress;
 		float edge = clamp(max(d_mask, n_mask * 0.78), 0.0, 1.0);
 
 		ALBEDO = outline_color;

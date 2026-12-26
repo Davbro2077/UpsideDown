@@ -161,7 +161,7 @@ cloud_count = 14
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
 script = ExtResource("7_grass")
 hollow_sphere_path = NodePath("../HollowSphere")
-grass_count = 32000
+grass_count = 68000
 
 [node name="PropScatter" type="Node3D" parent="."]
 script = ExtResource("8_props")
@@ -175,7 +175,7 @@ common_tree_count = 28
 pine_count = 22
 dead_tree_count = 4
 bush_count = 55
-grass_3d_count = 700
+grass_3d_count = 0
 fern_count = 40
 rosette_count = 24
 flower_count = 90

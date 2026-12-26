@@ -283,3 +283,24 @@ UpsideDown/
   - Собран в Blender 5.3.1 из бесплатных CC0-паков **Universal Base Characters [Standard]** и **Universal Animation Library [Standard]** (`quaternius.itch.io`): `65`-костный гуманоидный скелет, `10` встроенных циклов (`Crouch_Fwd`, `Crouch_Idle`, `Idle`, `Jog_Fwd`, `Jump`, `Jump_Land`, `Jump_Start`, `Pistol_Idle`, `Sprint`, `Walk`).
   - Разделён на `HeroLowerBody` (`SHADOW_CASTING_SETTING_ON`, обрезка талии `z <= 0.96` с закрытой овальной крышкой пояса для чистого вида вниз без дыр и клиппинга, `z = 0.25..0.38`) и `HeroUpperShadow` (`SHADOW_CASTING_SETTING_SHADOWS_ONLY`, с нагрудником, рюкзаком, наплечниками, шлемом и внутренним мостом торса для сплошной тени).
 - **Замеры (`GTX 1660 SUPER`, Vulkan Forward+):** `main.tscn` — **`111.4–129.7 FPS (7.71–8.98 мс, DC 467–486)`**, **`0` ошибок и предупреждений**.
+
+
+## 25. Ковёр травы Binbun Godot Grass Shader и зоны засушливой земли без травы (Шаг 23)
+- **Генерация через живой Blender 5.3.1 MCP (`localhost:9876`, protocol 23):**
+  - `assets/models/blender/binbun_grass_quad.glb` — изогнутая карточка `1 × 2` сегмента (`4` треуг., `6` вершин, `UV.y = 1.0` у корня → `0.0` на кончиках).
+  - `assets/textures/blender/arid_earth_detail.png` — бесшовная `256×256` текстура растрескавшейся сухой глины (jittered grid `6×6` Voronoi с органическим искажением координат и зерном почвы).
+  - Во вьюпорте Blender собрана наглядная мини-диорама `UpsideDown_BinbunGrass_Preview` (луг с травой слева vs засушливая земля справа).
+- **Единая маска засушливой земли (`HollowSphere`):**
+  - Новый шум `_arid_noise` (`TYPE_SIMPLEX_SMOOTH`, `frequency = 0.0145`, `seed = noise_seed + 91`) объединён с сухими тропами (`trail_arid`) в единую маску `arid` (`COLOR.r`). `COLOR = (arid, elev_norm, wetness, trail)`.
+  - Добавлены быстрые геттеры `get_arid_mask_at()`, `get_oriented_faces()`, `get_displaced_verts()`, `get_vertex_arid()` и `get_vertex_wetness()`.
+- **Шейдеры в стиле Binbun (`sphere_ground.gdshader`, `grass_wind.gdshader`, `godot_shaders_outline.gdshader`):**
+  - Синхронизированная 3-цветная палитра (откалибрована под яркое центральное солнце: `(0.46, 0.64, 0.21)`, `(0.27, 0.49, 0.16)`, `(0.14, 0.34, 0.11)`), одинаковый шум `binbun_meadow_noise` и одинаковый `void light()` — корни пучков полностью растворяются в земле; `cavity` применяется только к засушливой почве и скалам.
+  - В `grass_wind.gdshader` реализован сферический billboard (`MODELVIEW_MATRIX`), бегущая волна ветра (`pow(1.0 - UV.y, 2.0)`), гладкий вырез `grass_basic_atlas.png` (`alpha_to_coverage`, `ALPHA_SCISSOR_THRESHOLD = 0.28`, без прямоугольного `root_fill` и без Bayer-сеточки).
+  - В `godot_shaders_outline.gdshader` подавляются и `depth_edge`, и `normal_edge` рядом с травинками по маркеру `ROUGHNESS = 0.845`.
+- **Покрытие (`GrassScatter`, `PropScatter`, `main_menu.tscn`):**
+  - `140 000` (`68 000` в `main_menu.tscn`) карточек `1.04 × 0.78 м` размещаются по реальным плодородным треугольникам икосферы (`arid < 0.24`, `wet < 0.18`, `slope < 0.16`, вне платформ гейзеров `2.05 м`) с плавным уменьшением высоты у сухой кромки.
+  - Отключены старые тёмные 3D-пучки травы (`grass_3d_count = 0`); зелёная флора (`кусты, папоротники, цветы, клевер, грибы, камыши`) пропускает засушливую землю (`arid >= 0.22..0.24`).
+- **Проверки и замеры (`GTX 1660 SUPER`, Vulkan Forward+):**
+  - `Grass = 140 000`, выборка `5 000` реальных инстансов MultiMesh: **`bad_arid = 0`, `bad_water = 0`**, `0` ошибок/предупреждений.
+  - `main.tscn`: **`163.3 FPS (6.12 мс, DC 475)`** (+35–50 FPS к Шагу 22 при вдвое большей плотности травы!).
+  - `main_menu.tscn`: **`181.3 FPS (5.52 мс, DC 163)`**.

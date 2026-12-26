@@ -1,23 +1,33 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert_wrap, alpha_to_coverage;
+render_mode cull_disabled, depth_draw_opaque, alpha_to_coverage;
 
-uniform vec3 ground_grass_color : source_color = vec3(0.19, 0.47, 0.10);
-uniform vec3 ground_lush_color : source_color = vec3(0.38, 0.71, 0.14);
-uniform vec4 tip_color : source_color = vec4(0.58, 0.88, 0.16, 1.0);
-uniform vec4 warm_tip_color : source_color = vec4(0.84, 0.68, 0.18, 1.0);
+#include "res://shaders/util/dither.gdshaderinc"
+
+// Exact 3-stop palette synced 1:1 with sphere_ground.gdshader (Binbun palette_01.tres).
+uniform vec3 binbun_light_color : source_color = vec3(0.46, 0.64, 0.21);
+uniform vec3 binbun_mid_color : source_color = vec3(0.27, 0.49, 0.16);
+uniform vec3 binbun_dark_color : source_color = vec3(0.14, 0.34, 0.11);
+
 uniform sampler2D shape_atlas : hint_default_white;
-uniform bool use_atlas = false;
-uniform float random_highlight_chance : hint_range(0.0, 0.15) = 0.035;
-uniform float noise_scale = 0.065;
-uniform float detail_scale = 0.26;
+uniform bool use_atlas = true;
+uniform float alpha_cut_start : hint_range(0.0, 1.0, 0.02) = 0.28;
+uniform float alpha_cut_end : hint_range(0.0, 1.0, 0.02) = 0.62;
+uniform float random_variation : hint_range(0.0, 0.2) = 0.035;
+
+uniform float noise_scale = 0.048;
+uniform float detail_scale = 0.13;
 uniform float wind_strength = 0.20;
-uniform float wind_speed = 1.75;
+uniform float wind_speed = 1.65;
 uniform float wind_scale = 0.14;
 
-varying vec3 v_ground_col;
-varying vec3 v_world_up;
-varying float v_color_var;
-varying float v_wave_sheen;
+uniform vec3 cel_shadow_tint : source_color = vec3(0.18, 0.38, 0.42);
+uniform float cel_steps = 3.0;
+uniform float cel_smoothness : hint_range(0.05, 0.48) = 0.30;
+uniform float cel_shadow_amount : hint_range(0.0, 0.6) = 0.20;
+
+varying vec3 v_sphere_up;
+varying float v_noise;
+varying float v_wave;
 varying flat int v_inst_id;
 
 float hash31(vec3 p) {
@@ -51,64 +61,116 @@ float value_noise_3d(vec3 p) {
 	return mix(nxy0, nxy1, f.z);
 }
 
+float binbun_meadow_noise(vec3 p) {
+	float macro = value_noise_3d(p * noise_scale);
+	float detail = value_noise_3d(p * detail_scale + vec3(17.3, 5.1, 11.7));
+	return clamp(macro * 0.72 + detail * 0.28, 0.0, 1.0);
+}
+
+vec3 sample_binbun_palette(float t) {
+	float ct = clamp(t, 0.0, 1.0);
+	if (ct < 0.5) {
+		float f = smoothstep(0.1667, 0.5, ct);
+		return mix(binbun_light_color, binbun_mid_color, f);
+	}
+	float f = smoothstep(0.5, 0.8333, ct);
+	return mix(binbun_mid_color, binbun_dark_color, f);
+}
+
+vec2 atlas_uv(vec2 uv, int index, int size) {
+	int tile_count = size * size;
+	int i = index % tile_count;
+	float x = float(i % size);
+	float y = float(i / size);
+	vec2 tile_size = 1.0 / vec2(float(size));
+	return uv * tile_size + vec2(x, y) * tile_size;
+}
+
 void vertex() {
-	vec3 world_origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 world_origin = MODEL_MATRIX[3].xyz;
+	float inst_scale = length(MODEL_MATRIX[0].xyz);
 	float cam_dist = distance(world_origin, CAMERA_POSITION_WORLD);
-	float dist_scale = 1.0 - smoothstep(58.0, 96.0, cam_dist);
+	float dist_scale = 1.0 - smoothstep(68.0, 108.0, cam_dist);
 
-	// Match exact 3D terrain noise so grass roots dissolve seamlessly into the ground.
-	float macro = value_noise_3d(world_origin * noise_scale);
-	float detail = value_noise_3d(world_origin * detail_scale + vec3(17.3, 5.1, 11.7));
-	float micro = value_noise_3d(world_origin * 1.1 + vec3(2.7, 13.9, 6.3));
-	float patch_mix = clamp(macro * 0.62 + detail * 0.26 + micro * 0.12, 0.0, 1.0);
-	v_ground_col = mix(ground_grass_color, ground_lush_color, smoothstep(0.24, 0.78, patch_mix));
+	vec3 sphere_up = normalize(-world_origin);
+	vec3 to_cam = normalize(CAMERA_POSITION_WORLD - world_origin);
+	vec3 cam_up = normalize(MAIN_CAM_INV_VIEW_MATRIX[1].xyz);
+	float steep = smoothstep(0.45, 0.92, abs(dot(to_cam, sphere_up)));
+	vec3 up_axis = normalize(mix(sphere_up, cam_up, steep));
 
-	// Radial up toward the central sun inside the hollow sphere (Normal Transfer).
-	v_world_up = normalize(-world_origin);
+	vec3 right_raw = cross(up_axis, to_cam);
+	vec3 right_axis = length(right_raw) > 0.001 ? normalize(right_raw) : normalize(MAIN_CAM_INV_VIEW_MATRIX[0].xyz);
+	vec3 front_axis = normalize(cross(right_axis, up_axis));
 
-	float tip_mask = clamp(COLOR.r, 0.0, 1.0);
+	float s = inst_scale * dist_scale;
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(right_axis * s, 0.0),
+		vec4(up_axis * s, 0.0),
+		vec4(front_axis * s, 0.0),
+		vec4(world_origin, 1.0)
+	);
+
+	// Binbun traveling wind sway strongest at blade tips (UV.y = 0.0 at tip, 1.0 at root).
+	float wind_affect = pow(clamp(1.0 - UV.y, 0.0, 1.0), 2.0);
 	float phase = dot(world_origin, vec3(wind_scale, wind_scale * 0.73, wind_scale * 1.19));
 	float macro_wave = sin(TIME * wind_speed + phase);
-	float gust = sin(TIME * (wind_speed * 0.45) + dot(world_origin, vec3(0.05, 0.04, 0.06))) * 0.68;
-	float flutter = cos(TIME * (wind_speed * 2.1) + phase * 1.43) * 0.42;
-	float sway = (macro_wave + gust + flutter) * wind_strength * tip_mask * tip_mask;
+	float gust = sin(TIME * (wind_speed * 0.45) + dot(world_origin, vec3(0.05, 0.04, 0.06))) * 0.65;
+	float sway = (macro_wave + gust) * wind_strength * wind_affect;
+	VERTEX.x += sway;
+	VERTEX.z += sway * 0.35;
 
-	VERTEX *= dist_scale;
-	VERTEX.x += sway * dist_scale;
-	VERTEX.z += sway * 0.65 * dist_scale;
-	v_color_var = smoothstep(0.32, 0.88, 0.5 + 0.5 * sin(dot(world_origin, vec3(0.075, 0.06, 0.095))));
-	v_wave_sheen = clamp(macro_wave * 0.5 + 0.5, 0.0, 1.0);
+	v_sphere_up = sphere_up;
+	v_noise = binbun_meadow_noise(world_origin);
+	v_wave = clamp(macro_wave * 0.5 + 0.5, 0.0, 1.0);
 	v_inst_id = INSTANCE_ID;
 }
 
 void fragment() {
-	// Force upward transferred normal regardless of triangle facing to eliminate dark backface silhouettes.
-	NORMAL = normalize((VIEW_MATRIX * vec4(v_world_up, 0.0)).xyz);
+	// Transfer normal strictly toward central sun to match ground lighting seamlessly.
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_sphere_up, 0.0)).xyz);
 
-	float h = clamp(COLOR.r, 0.0, 1.0);
-	float blade_var = clamp(COLOR.g, 0.0, 1.0);
+	float h = clamp(1.0 - UV.y, 0.0, 1.0);
 
 	if (use_atlas) {
-		int tile_idx = (v_inst_id + int(round(COLOR.b * 3.0))) % 4;
-		vec2 tile_uv = clamp(UV, vec2(0.02), vec2(0.98)) * 0.5 + vec2(float(tile_idx % 2), float(tile_idx / 2)) * 0.5;
-		float shape_a = texture(shape_atlas, tile_uv).r;
-		// Keep bottom roots dense and seamless while carving Binbun hand-drawn tips above.
-		float root_fill = 1.0 - smoothstep(0.0, 0.24, h);
-		ALPHA = clamp(max(shape_a, root_fill), 0.0, 1.0);
-		ALPHA_SCISSOR_THRESHOLD = 0.22;
+		vec2 tuv = atlas_uv(clamp(UV, vec2(0.01), vec2(0.99)), v_inst_id, 2);
+		float shape_val = texture(shape_atlas, tuv).r;
+		float a = clamp((shape_val - alpha_cut_start) / max(alpha_cut_end - alpha_cut_start, 0.01), 0.0, 1.0);
+		ALPHA = a;
+		ALPHA_SCISSOR_THRESHOLD = 0.28;
 	}
 
-	vec3 varied_tip = mix(tip_color.rgb, warm_tip_color.rgb, v_color_var * 0.62 + blade_var * 0.16);
-	float sun_pick = fract(sin(float(v_inst_id) * 12.9898) * 43758.5453);
-	if (sun_pick < random_highlight_chance) {
-		varied_tip = mix(varied_tip, vec3(0.92, 0.90, 0.34), 0.52);
+	// Exact ground color match at roots so tufts dissolve invisibly into the meadow carpet.
+	vec3 base_col = sample_binbun_palette(v_noise);
+	float rand_pick = fract(sin(float(v_inst_id + 1) * 12.9898) * 43758.5453);
+	float tip_shift = v_noise - 0.18;
+	if (rand_pick < random_variation) {
+		tip_shift = 0.04;
 	}
-	vec3 col = mix(v_ground_col, varied_tip, smoothstep(0.08, 0.96, h));
-	// Soft sunlit wind wave ripple on upper tips.
-	col += vec3(0.07, 0.11, 0.02) * v_wave_sheen * h * h;
+	vec3 tip_col = sample_binbun_palette(tip_shift);
+	vec3 col = mix(base_col, tip_col, smoothstep(0.20, 0.92, h));
+	col += vec3(0.03, 0.05, 0.01) * v_wave * h * h;
 
 	ALBEDO = col;
-	ROUGHNESS = 0.84;
-	SPECULAR = 0.07;
-	BACKLIGHT = mix(vec3(0.24, 0.38, 0.08), vec3(0.40, 0.30, 0.08), v_color_var * 0.45);
+	// Roughness 0.845 acts as clean marker for godot_shaders_outline.gdshader to suppress grass outlines.
+	ROUGHNESS = 0.845;
+	SPECULAR = 0.0;
+}
+
+void light() {
+	// Identical Cel-Banded lighting model as sphere_ground.gdshader for zero root/ground seam.
+	float wrap_ndotl = clamp(dot(NORMAL, LIGHT) * 0.65 + 0.35, 0.0, 1.0);
+	float lit = wrap_ndotl * ATTENUATION;
+	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * ATTENUATION, 0.0, 2.0);
+	float light_weight = clamp(light_lum / 1.95, 0.0, 1.0);
+
+	float scaled = lit * cel_steps;
+	float base_band = floor(scaled);
+	float frac_band = smoothstep(0.5 - cel_smoothness, 0.5 + cel_smoothness, scaled - base_band);
+	float banded = clamp((base_band + frac_band) / cel_steps, 0.0, 1.0);
+	float final_lit = mix(lit, banded, 0.58);
+
+	vec3 light_col_norm = LIGHT_COLOR / PI;
+	vec3 diffuse = light_col_norm * final_lit;
+	diffuse += cel_shadow_tint * (1.0 - final_lit) * cel_shadow_amount * light_weight;
+	DIFFUSE_LIGHT += diffuse;
 }
