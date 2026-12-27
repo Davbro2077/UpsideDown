@@ -86,8 +86,9 @@ void vertex() {
 
 void fragment() {
 	vec3 wn = normalize(v_world_normal);
+	float macro = value_noise_3d(v_world_pos * noise_scale);
 	float detail = value_noise_3d(v_world_pos * detail_scale + vec3(17.3, 5.1, 11.7));
-	float n_val = binbun_meadow_noise(v_world_pos);
+	float n_val = clamp(macro * 0.72 + detail * 0.28, 0.0, 1.0);
 
 	// 1. Lush fertile meadow ground matching Binbun grass roots 1:1 (no cavity darkening!).
 	vec3 meadow_col = sample_binbun_palette(n_val);
@@ -98,15 +99,18 @@ void fragment() {
 	float slope = 1.0 - clamp(dot(wn, sphere_up), 0.0, 1.0);
 	float rock_mask = smoothstep(0.16, 0.34, slope + (detail - 0.5) * 0.04);
 
-	// 3. Unified arid cracked earth & dry winding trails (NO grass grows here).
+	// 3. Unified arid cracked earth & dry winding trails (skip 3-tap triplanar on lush meadow pixels!).
 	float arid_raw = clamp(v_terrain_data.r, 0.0, 1.0);
-	float arid_edge = smoothstep(0.18, 0.42, arid_raw) * (1.0 - rock_mask * 0.85);
-	float arid_core = smoothstep(0.34, 0.68, arid_raw) * (1.0 - rock_mask * 0.85);
-	float arid_grain = sample_arid_triplanar(v_world_pos * 0.24, wn);
-	vec3 dry_soil = mix(arid_crack_color, arid_soil_color, smoothstep(0.70, 0.98, arid_grain));
-	dry_soil *= (0.94 + detail * 0.12);
-	col = mix(col, arid_edge_color, arid_edge * 0.78);
-	col = mix(col, dry_soil, arid_core * 0.96);
+	float arid_core = 0.0;
+	if (arid_raw > 0.16) {
+		float arid_edge = smoothstep(0.18, 0.42, arid_raw) * (1.0 - rock_mask * 0.85);
+		arid_core = smoothstep(0.34, 0.68, arid_raw) * (1.0 - rock_mask * 0.85);
+		float arid_grain = sample_arid_triplanar(v_world_pos * 0.24, wn);
+		vec3 dry_soil = mix(arid_crack_color, arid_soil_color, smoothstep(0.70, 0.98, arid_grain));
+		dry_soil *= (0.94 + detail * 0.12);
+		col = mix(col, arid_edge_color, arid_edge * 0.78);
+		col = mix(col, dry_soil, arid_core * 0.96);
+	}
 
 	col = mix(col, rock_color * (0.93 + detail * 0.14), rock_mask);
 

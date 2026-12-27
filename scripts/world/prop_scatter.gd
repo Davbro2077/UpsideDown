@@ -11,18 +11,18 @@ extends Node3D
 @export var cliff_count: int = 18
 @export var rock_count: int = 48
 @export var rockpath_count: int = 45
-@export var twisted_tree_count: int = 22
-@export var common_tree_count: int = 48
-@export var pine_count: int = 38
-@export var dead_tree_count: int = 8
-@export var bush_count: int = 105
+@export var twisted_tree_count: int = 18
+@export var common_tree_count: int = 36
+@export var pine_count: int = 30
+@export var dead_tree_count: int = 6
+@export var bush_count: int = 85
 @export var grass_3d_count: int = 0
-@export var fern_count: int = 95
-@export var rosette_count: int = 45
-@export var flower_count: int = 210
-@export var clover_count: int = 180
-@export var mushroom_count: int = 80
-@export var pebble_count: int = 150
+@export var fern_count: int = 75
+@export var rosette_count: int = 36
+@export var flower_count: int = 160
+@export var clover_count: int = 130
+@export var mushroom_count: int = 60
+@export var pebble_count: int = 110
 
 var _foliage_shader: Shader = null
 var _material_cache: Dictionary = {}
@@ -115,8 +115,8 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	# Tier 4 — Cliff outcrops (3.40 .. 5.80 m height, exact 1:1 convex hull collider).
 	_spawn_solid_group(rocks_root, hollow_sphere, cliff_count, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.10, "convex", true, 0.0, 0.0, cliff_anchors, [], 0.0, true, true, 0.5, 99.0, 0.45, 48.0, 0.28, 0.42, -1)
 
-	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, exact 1:1 convex hull collider).
-	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.08, "convex", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.25, true, true, -99.0, 99.0, 0.65, 38.0, 0.34, 0.45, -1)
+	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, exact 1:1 convex hull collider, no omni-cubemap shadow spam).
+	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.08, "convex", false, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.25, true, true, -99.0, 99.0, 0.65, 38.0, 0.34, 0.45, -1)
 
 	# Tier 0 — Stepping-stone path plates batched via MultiMesh flush along trail slope.
 	if not trail_dirs.is_empty():
@@ -210,7 +210,7 @@ func _spawn_shoreline_decor(
 			if model == null:
 				continue
 			root.add_child(model)
-			_apply_cached_materials(model, true, 0.0, 0.0, true)
+			_apply_cached_materials(model, false, 0.0, 0.0, true)
 			if create_colliders:
 				_attach_cached_hitbox(root, model, path, "convex")
 			var target_size: float = rng.randf_range(0.65, 1.35)
@@ -291,18 +291,7 @@ func _spawn_shore_multimesh(
 		var mesh: ArrayMesh = _extract_batched_mesh(path, wind_strength, 0.0, true, is_foliage, enable_dist_fade)
 		if mesh == null:
 			continue
-		var mm: MultiMesh = MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
-		mm.instance_count = bucket.size()
-		for j: int in range(bucket.size()):
-			mm.set_instance_transform(j, bucket[j])
-		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi.name = "MM_Shore_" + path.get_file().get_basename()
-		mmi.multimesh = mm
-		mmi.custom_aabb = _world_aabb
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(mmi)
+		_spawn_chunked_multimesh(parent, "MM_Shore_" + path.get_file().get_basename(), mesh, bucket, 2.0)
 
 
 func _make_group(group_name: String) -> Node3D:
@@ -418,18 +407,7 @@ func _spawn_trail_stones(
 		var prepared_mesh: ArrayMesh = _extract_batched_mesh(path, 0.0, 0.0, true, false, false)
 		if prepared_mesh == null:
 			continue
-		var mm: MultiMesh = MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = prepared_mesh
-		mm.instance_count = bucket.size()
-		for j: int in range(bucket.size()):
-			mm.set_instance_transform(j, bucket[j])
-		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi.name = "MM_Trail_" + path.get_file().get_basename()
-		mmi.multimesh = mm
-		mmi.custom_aabb = _world_aabb
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(mmi)
+		_spawn_chunked_multimesh(parent, "MM_Trail_" + path.get_file().get_basename(), prepared_mesh, bucket, 2.5)
 
 
 func _spawn_solid_group(
@@ -624,18 +602,71 @@ func _spawn_multimesh_group(
 		if prepared_mesh == null:
 			continue
 
+		_spawn_chunked_multimesh(parent, "MM_" + path.get_file().get_basename(), prepared_mesh, bucket, 2.0)
+
+
+func _spawn_chunked_multimesh(
+	parent: Node3D,
+	base_name: String,
+	mesh: ArrayMesh,
+	bucket: Array[Transform3D],
+	aabb_pad: float
+) -> void:
+	if bucket.is_empty():
+		return
+	var split_into_faces: bool = bucket.size() > 60
+	var group_count: int = 6 if split_into_faces else 1
+	var groups: Array = []
+	var group_aabbs: Array[AABB] = []
+	var has_aabb: PackedByteArray = PackedByteArray()
+	groups.resize(group_count)
+	group_aabbs.resize(group_count)
+	has_aabb.resize(group_count)
+	has_aabb.fill(0)
+	for gi: int in range(group_count):
+		var arr: Array[Transform3D] = []
+		groups[gi] = arr
+		group_aabbs[gi] = AABB()
+
+	for xf: Transform3D in bucket:
+		var gi: int = 0
+		if split_into_faces:
+			var p: Vector3 = xf.origin
+			var ax: float = absf(p.x)
+			var ay: float = absf(p.y)
+			var az: float = absf(p.z)
+			if ax >= ay and ax >= az:
+				gi = 0 if p.x >= 0.0 else 1
+			elif ay >= ax and ay >= az:
+				gi = 2 if p.y >= 0.0 else 3
+			else:
+				gi = 4 if p.z >= 0.0 else 5
+		(groups[gi] as Array[Transform3D]).append(xf)
+		if has_aabb[gi] == 0:
+			group_aabbs[gi] = AABB(xf.origin, Vector3.ZERO)
+			has_aabb[gi] = 1
+		else:
+			group_aabbs[gi] = group_aabbs[gi].expand(xf.origin)
+
+	for gi: int in range(group_count):
+		var arr: Array[Transform3D] = groups[gi] as Array[Transform3D]
+		if arr.is_empty():
+			continue
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = prepared_mesh
-		mm.instance_count = bucket.size()
-		for j: int in range(bucket.size()):
-			mm.set_instance_transform(j, bucket[j])
-
+		mm.mesh = mesh
+		mm.instance_count = arr.size()
+		for j: int in range(arr.size()):
+			mm.set_instance_transform(j, arr[j])
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi.name = "MM_" + path.get_file().get_basename()
+		mmi.name = base_name if not split_into_faces else "%s_%d" % [base_name, gi]
 		mmi.multimesh = mm
-		mmi.custom_aabb = _world_aabb
+		mmi.custom_aabb = group_aabbs[gi].grow(aabb_pad)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if base_name.contains("Pebble") or base_name.contains("Clover") or base_name.contains("Mushroom") or base_name.contains("Flower"):
+			mmi.visibility_range_end = 74.0
+		elif base_name.contains("Bush") or base_name.contains("Fern") or base_name.contains("Shore"):
+			mmi.visibility_range_end = 96.0
 		parent.add_child(mmi)
 
 

@@ -79,20 +79,12 @@ void fragment() {
 	// Subtle procedural caustics sparkle in shallow water.
 	float caustic = smoothstep(0.66, 0.82, wave_mix) * (1.0 - depth_t * 0.65);
 
-	// Perturb normal slightly for sky reflection and anime sun glints (distance LOD beyond 68 m).
+	// Fast hardware screen-space derivatives replace 3 extra 3D vnoise calls (24 hashes/pixel saved!).
 	float cam_dist = distance(v_world_pos, CAMERA_POSITION_WORLD);
-	float gx = 0.0;
-	float gy = 0.0;
-	float gz = 0.0;
-	if (cam_dist < 68.0) {
-		float nf = 1.0 - smoothstep(46.0, 68.0, cam_dist);
-		float eps = 0.22;
-		gx = (vnoise(v_world_pos * 0.85 + t1 + vec3(eps, 0.0, 0.0)) - w_a) * nf;
-		gy = (vnoise(v_world_pos * 0.85 + t1 + vec3(0.0, eps, 0.0)) - w_a) * nf;
-		gz = (vnoise(v_world_pos * 0.85 + t1 + vec3(0.0, 0.0, eps)) - w_a) * nf;
-	}
-	vec3 view_grad = (VIEW_MATRIX * vec4(vec3(gx, gy, gz) * 0.9, 0.0)).xyz;
-	vec3 surf_n = normalize(NORMAL - view_grad * 0.28);
+	float nf = 1.0 - smoothstep(42.0, 68.0, cam_dist);
+	float dx = dFdx(wave_mix) * nf;
+	float dy = dFdy(wave_mix) * nf;
+	vec3 surf_n = normalize(NORMAL - vec3(dx, dy, 0.0) * 1.35);
 
 	float fresnel = pow(1.0 - clamp(abs(dot(surf_n, VIEW)), 0.0, 1.0), 3.4);
 	vec3 water_rgb = mix(base_col.rgb, sky_reflect_color, fresnel * 0.32);
@@ -102,7 +94,8 @@ void fragment() {
 	vec3 sun_dir_w = normalize(sun_world_pos - v_world_pos);
 	vec3 view_dir_w = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 half_w = normalize(sun_dir_w + view_dir_w);
-	float ndh = max(dot(normalize(v_world_normal - vec3(gx, gy, gz) * 0.35), half_w), 0.0);
+	vec3 world_bump = normalize(v_world_normal + vec3(dx, dy, 0.0) * 1.15);
+	float ndh = max(dot(world_bump, half_w), 0.0);
 	float glint = smoothstep(0.974, 0.994, ndh);
 	water_rgb = mix(water_rgb, vec3(0.95, 0.93, 0.84), glint * 0.52);
 

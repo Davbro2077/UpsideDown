@@ -8,7 +8,6 @@ extends Node3D
 @export var min_spacing: float = 25.0
 
 const SS_WALL_PATH: String = "res://assets/models/buildings/space_station/wall.glb"
-const SS_WALL_DETAIL_PATH: String = "res://assets/models/buildings/space_station/wall-detail.glb"
 const SS_PILLAR_PATH: String = "res://assets/models/buildings/space_station/wall-pillar.glb"
 const SS_FLOOR_PATH: String = "res://assets/models/buildings/space_station/floor.glb"
 const SS_FLOOR_DETAIL_PATH: String = "res://assets/models/buildings/space_station/floor-detail.glb"
@@ -31,12 +30,23 @@ var _hollow_sphere: HollowSphere = null
 var _toon_shader: Shader = null
 var _mat_cache: Dictionary = {}
 var _packed_cache: Dictionary = {}
+var _mesh_parts_cache: Dictionary = {}
 var _beacon_mat: StandardMaterial3D = null
 var _trim_mat: StandardMaterial3D = null
+var _beacon_mesh: BoxMesh = null
 var _building_footprints: Array[Dictionary] = []
 var _building_positions: Array[Vector3] = []
 var _spawn_transforms: Array[Transform3D] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+# Per-building merge accumulators (eliminates ~160 redundant draw calls and ~150 StaticBody3D nodes).
+var _ss_st: SurfaceTool = null
+var _bk_st: SurfaceTool = null
+var _trim_st: SurfaceTool = null
+var _beacon_st: SurfaceTool = null
+var _ss_mat_ref: Material = null
+var _bk_mat_ref: Material = null
+var _cur_body: StaticBody3D = null
 
 
 func _ready() -> void:
@@ -55,6 +65,9 @@ func _ready() -> void:
 	_trim_mat.albedo_color = Color(0.22, 0.28, 0.36, 1.0)
 	_trim_mat.metallic = 0.08
 	_trim_mat.roughness = 0.72
+
+	_beacon_mesh = BoxMesh.new()
+	_beacon_mesh.size = Vector3(1.0, 1.0, 1.0)
 
 	_spawn_buildings()
 
@@ -86,7 +99,6 @@ func pick_spawn_transform(avoid_positions: Array[Vector3], deterministic_seed: i
 			r.randomize()
 		return _spawn_transforms[r.randi_range(0, _spawn_transforms.size() - 1)]
 
-	# Score each building by nearest opponent distance, then pick randomly among the top 3 safest buildings.
 	var scored: Array[Dictionary] = []
 	for i: int in range(_spawn_transforms.size()):
 		var sp_pos: Vector3 = _spawn_transforms[i].origin
@@ -117,7 +129,6 @@ func _spawn_buildings() -> void:
 	var attempts: int = 0
 	var max_attempts: int = 520
 
-	# Always try placing first building near southern pole so players spawn near a scenic vista immediately.
 	var geyser_positions: Array[Vector3] = []
 	var gs_node: Node = get_parent().get_node_or_null("GravityGeyserSpawner") if get_parent() != null else null
 	if gs_node != null and gs_node.has_method("get_geyser_positions"):
@@ -155,7 +166,6 @@ func _spawn_buildings() -> void:
 		if too_close:
 			continue
 
-		# Build archetype (0=Bunker, 1=Pavilion, 2=Depot)
 		var archetype: int = placed % 3
 		var w_len: float = 8.4 if archetype == 1 else 7.6
 		var d_len: float = 6.8 if archetype == 1 else 7.6
@@ -173,188 +183,239 @@ func _spawn_buildings() -> void:
 		root.transform = Transform3D(basis, surf_pos)
 		add_child(root)
 
-		_assemble_building(root, w_len, d_len, archetype)
+		_assemble_building_merged(root, w_len, d_len, archetype)
 
 		var spawn_local: Vector3 = Vector3(0.0, FLOOR_TOP_Y + 0.08, 0.0)
-		var spawn_world: Vector3 = root.transform * spawn_local
-		var spawn_basis: Basis = basis
-		_spawn_transforms.append(Transform3D(spawn_basis, spawn_world))
+		_spawn_transforms.append(Transform3D(basis, root.transform * spawn_local))
 		_building_positions.append(surf_pos)
 		_building_footprints.append({"pos": surf_pos, "radius": fp_radius})
 		_hollow_sphere.register_obstacle(dir, fp_radius + 0.9)
 		placed += 1
 
 
-func _assemble_building(root: Node3D, w: float, d: float, archetype: int) -> void:
+func _assemble_building_merged(root: Node3D, w: float, d: float, archetype: int) -> void:
+	_ss_st = SurfaceTool.new()
+	_ss_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_bk_st = SurfaceTool.new()
+	_bk_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_trim_st = SurfaceTool.new()
+	_trim_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_beacon_st = SurfaceTool.new()
+	_beacon_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	if create_colliders:
+		_cur_body = StaticBody3D.new()
+		_cur_body.name = "BuildingCollider"
+		_cur_body.collision_layer = 1
+		_cur_body.collision_mask = 0
+		root.add_child(_cur_body)
+	else:
+		_cur_body = null
+
 	var hw: float = w * 0.5
 	var hd: float = d * 0.5
 
-	# 1. Heavy leveled foundation plinth (prevents curved sphere wall from ever poking through or leaving gaps).
+	# 1. Heavy leveled foundation plinth + floor detail inlay
 	var plinth_h: float = FLOOR_TOP_Y + PLINTH_DEPTH
 	var plinth_y: float = FLOOR_TOP_Y - plinth_h * 0.5
-	_add_solid_part(root, SS_FLOOR_PATH, Vector3(0.0, plinth_y, 0.0), Vector3(w + 0.6, plinth_h, d + 0.6), 0.0, Vector3(w + 0.6, plinth_h, d + 0.6))
+	_append_solid_part(SS_FLOOR_PATH, Transform3D(Basis.IDENTITY, Vector3(0.0, plinth_y, 0.0)), Vector3(w + 0.6, plinth_h, d + 0.6), Vector3(w + 0.6, plinth_h, d + 0.6))
+	_append_visual_part(SS_FLOOR_DETAIL_PATH, Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + 0.008, 0.0)), Vector3(w - 0.8, 0.06, d - 0.8))
 
-	# Clean sci-fi inner floor plate inlay for sharp visual contrast
-	_add_visual_part(root, SS_FLOOR_DETAIL_PATH, Vector3(0.0, FLOOR_TOP_Y + 0.008, 0.0), Vector3(w - 0.8, 0.06, d - 0.8), 0.0)
-
-	# 2. Corner structural pillars
+	# 2. Corner pillars
 	for sx: float in [-1.0, 1.0]:
 		for sz: float in [-1.0, 1.0]:
-			_add_solid_part(
-				root,
+			_append_solid_part(
 				SS_PILLAR_PATH,
-				Vector3(sx * hw, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, sz * hd),
+				Transform3D(Basis.IDENTITY, Vector3(sx * hw, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, sz * hd)),
 				Vector3(0.68, WALL_HEIGHT + 0.12, 1.24),
-				0.0,
 				Vector3(0.62, WALL_HEIGHT + 0.12, 0.62)
 			)
 
-	# 3. Four perimeter walls (0=door, 1=window, 2=solid) per archetype
-	# Order: Front (+Z), Back (-Z), Right (+X), Left (-X)
+	# 3. Four perimeter walls (0=door, 1=window, 2=solid)
 	var sides: Array[int] = [0, 0, 1, 1]
 	if archetype == 1:
 		sides = [0, 1, 0, 0]
 	elif archetype == 2:
 		sides = [0, 1, 0, 1]
 
-	_build_wall_side(root, w, hd, 0.0, Vector3(0.0, 0.0, hd), sides[0])      # +Z Front
-	_build_wall_side(root, w, hd, PI, Vector3(0.0, 0.0, -hd), sides[1])      # -Z Back
-	_build_wall_side(root, d, hw, PI * 0.5, Vector3(hw, 0.0, 0.0), sides[2]) # +X Right
-	_build_wall_side(root, d, hw, -PI * 0.5, Vector3(-hw, 0.0, 0.0), sides[3]) # -X Left
+	_build_wall_side(w, 0.0, Vector3(0.0, 0.0, hd), sides[0])
+	_build_wall_side(w, PI, Vector3(0.0, 0.0, -hd), sides[1])
+	_build_wall_side(d, PI * 0.5, Vector3(hw, 0.0, 0.0), sides[2])
+	_build_wall_side(d, -PI * 0.5, Vector3(-hw, 0.0, 0.0), sides[3])
 
-	# 4. Overhanging flat armored roof (protects against opposite-hemisphere snipers!)
+	# 4. Overhanging flat armored roof
 	var roof_h: float = 0.44
-	_add_solid_part(
-		root,
+	_append_solid_part(
 		BK_ROOF_PATH,
-		Vector3(0.0, FLOOR_TOP_Y + WALL_HEIGHT + roof_h * 0.5, 0.0),
+		Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + WALL_HEIGHT + roof_h * 0.5, 0.0)),
 		Vector3((w + 1.4) * 0.5, roof_h * 2.5, (d + 1.4) * 0.5),
-		0.0,
 		Vector3(w + 1.2, roof_h, d + 1.2)
 	)
 
-	# Glowing roof-corner marker strips so players visually read buildings across the sphere
-	var beacon_mesh: BoxMesh = BoxMesh.new()
-	beacon_mesh.size = Vector3(1.1, 0.14, 0.18)
+	# Roof beacon strips
 	for sz_b: float in [-1.0, 1.0]:
-		var b_mi: MeshInstance3D = MeshInstance3D.new()
-		b_mi.mesh = beacon_mesh
-		b_mi.material_override = _beacon_mat
-		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		b_mi.position = Vector3(0.0, FLOOR_TOP_Y + WALL_HEIGHT + 0.18, sz_b * (hd + 0.58))
-		root.add_child(b_mi)
+		var b_xf: Transform3D = Transform3D(Basis.IDENTITY.scaled(Vector3(1.1, 0.14, 0.18)), Vector3(0.0, FLOOR_TOP_Y + WALL_HEIGHT + 0.18, sz_b * (hd + 0.58)))
+		_beacon_st.append_from(_beacon_mesh, 0, b_xf)
 
-	# 5. Interior tactical cover props (keeps center spawn point 0,FLOOR_TOP_Y,0 clear!)
+	# 5. Interior tactical cover props
 	if archetype == 0:
-		_add_solid_part(root, SS_CONTAINER_PATH, Vector3(-1.85, FLOOR_TOP_Y + 0.62, -1.65), Vector3(1.95, 2.05, 1.95), 0.35, Vector3(1.12, 1.23, 1.12))
-		_add_solid_part(root, SS_CONSOLE_PATH, Vector3(2.0, FLOOR_TOP_Y + 0.56, 1.85), Vector3(1.45, 1.85, 1.45), -0.6, Vector3(1.30, 1.12, 1.0))
+		_append_solid_part(SS_CONTAINER_PATH, Transform3D(Basis(Vector3.UP, 0.35), Vector3(-1.85, FLOOR_TOP_Y + 0.62, -1.65)), Vector3(1.95, 2.05, 1.95), Vector3(1.12, 1.23, 1.12))
+		_append_solid_part(SS_CONSOLE_PATH, Transform3D(Basis(Vector3.UP, -0.6), Vector3(2.0, FLOOR_TOP_Y + 0.56, 1.85)), Vector3(1.45, 1.85, 1.45), Vector3(1.30, 1.12, 1.0))
 	elif archetype == 1:
-		_add_solid_part(root, SS_BARRIER_PATH, Vector3(0.0, FLOOR_TOP_Y + 0.62, -1.75), Vector3(1.35, 1.24, 0.65), 0.0, Vector3(1.48, 1.24, 0.72))
-		_add_solid_part(root, SS_CONTAINER_PATH, Vector3(2.45, FLOOR_TOP_Y + 0.56, 1.35), Vector3(1.7, 1.85, 1.7), 0.1, Vector3(0.98, 1.12, 0.98))
+		_append_solid_part(SS_BARRIER_PATH, Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + 0.62, -1.75)), Vector3(1.35, 1.24, 0.65), Vector3(1.48, 1.24, 0.72))
+		_append_solid_part(SS_CONTAINER_PATH, Transform3D(Basis(Vector3.UP, 0.1), Vector3(2.45, FLOOR_TOP_Y + 0.56, 1.35)), Vector3(1.7, 1.85, 1.7), Vector3(0.98, 1.12, 0.98))
 	else:
-		_add_solid_part(root, SS_CONTAINER_PATH, Vector3(-1.85, FLOOR_TOP_Y + 0.62, 1.75), Vector3(1.9, 2.05, 1.9), -0.25, Vector3(1.10, 1.23, 1.10))
-		_add_solid_part(root, SS_BARRIER_PATH, Vector3(1.75, FLOOR_TOP_Y + 0.62, -1.75), Vector3(1.35, 1.24, 0.65), PI * 0.25, Vector3(1.48, 1.24, 0.72))
+		_append_solid_part(SS_CONTAINER_PATH, Transform3D(Basis(Vector3.UP, -0.25), Vector3(-1.85, FLOOR_TOP_Y + 0.62, 1.75)), Vector3(1.9, 2.05, 1.9), Vector3(1.10, 1.23, 1.10))
+		_append_solid_part(SS_BARRIER_PATH, Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3(1.75, FLOOR_TOP_Y + 0.62, -1.75)), Vector3(1.35, 1.24, 0.65), Vector3(1.48, 1.24, 0.72))
+
+	_commit_merged_mesh(root, "WallsAndInterior", _ss_st.commit(), _ss_mat_ref, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	_commit_merged_mesh(root, "Roof", _bk_st.commit(), _bk_mat_ref, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	_commit_merged_mesh(root, "Ramps", _trim_st.commit(), _trim_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_commit_merged_mesh(root, "Beacons", _beacon_st.commit(), _beacon_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	_ss_st = null
+	_bk_st = null
+	_trim_st = null
+	_beacon_st = null
+	_cur_body = null
 
 
-func _build_wall_side(root: Node3D, span: float, _dist: float, rot_y: float, offset: Vector3, kind: int) -> void:
-	var side_node: Node3D = Node3D.new()
-	side_node.position = offset
-	side_node.rotation.y = rot_y
-	root.add_child(side_node)
+func _commit_merged_mesh(
+	parent: Node3D,
+	node_name: String,
+	mesh: ArrayMesh,
+	mat: Material,
+	shadow_mode: GeometryInstance3D.ShadowCastingSetting
+) -> void:
+	if mesh == null or mesh.get_surface_count() == 0:
+		return
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = mesh
+	if mat != null:
+		mi.material_override = mat
+	mi.cast_shadow = shadow_mode
+	mi.visibility_range_end = 155.0
+	parent.add_child(mi)
 
+
+func _build_wall_side(span: float, rot_y: float, offset: Vector3, kind: int) -> void:
+	var side_xf: Transform3D = Transform3D(Basis(Vector3.UP, rot_y), offset)
 	if kind == 0:
-		# Wide open doorway (DOOR_WIDTH x DOOR_HEIGHT) — 100% hollow & walkable!
 		var wing_w: float = maxf((span - DOOR_WIDTH) * 0.5, 0.8)
 		var wing_x: float = (DOOR_WIDTH + wing_w) * 0.5
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(-wing_x, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0), Vector3(wing_w, WALL_HEIGHT, WALL_THICK * 3.33), 0.0, Vector3(wing_w, WALL_HEIGHT, WALL_THICK))
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(wing_x, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0), Vector3(wing_w, WALL_HEIGHT, WALL_THICK * 3.33), 0.0, Vector3(wing_w, WALL_HEIGHT, WALL_THICK))
-		# Lintel header above doorway (clean flat wall panel, no protruding roof caps)
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(-wing_x, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0)), Vector3(wing_w, WALL_HEIGHT, WALL_THICK * 3.33), Vector3(wing_w, WALL_HEIGHT, WALL_THICK))
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(wing_x, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0)), Vector3(wing_w, WALL_HEIGHT, WALL_THICK * 3.33), Vector3(wing_w, WALL_HEIGHT, WALL_THICK))
 		var lintel_h: float = WALL_HEIGHT - DOOR_HEIGHT
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(0.0, FLOOR_TOP_Y + DOOR_HEIGHT + lintel_h * 0.5, 0.0), Vector3(DOOR_WIDTH + 0.2, lintel_h, WALL_THICK * 3.45), 0.0, Vector3(DOOR_WIDTH + 0.1, lintel_h, WALL_THICK))
-		# Glowing doorway threshold bar
-		var strip_m: BoxMesh = BoxMesh.new()
-		strip_m.size = Vector3(DOOR_WIDTH - 0.15, 0.08, 0.12)
-		var strip_mi: MeshInstance3D = MeshInstance3D.new()
-		strip_mi.mesh = strip_m
-		strip_mi.material_override = _beacon_mat
-		strip_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		strip_mi.position = Vector3(0.0, FLOOR_TOP_Y + DOOR_HEIGHT + 0.02, 0.25)
-		side_node.add_child(strip_mi)
-		# Gentle entry ramp leading from terrain up to floor level
-		_add_ramp(side_node, DOOR_WIDTH + 0.2, 2.2)
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + DOOR_HEIGHT + lintel_h * 0.5, 0.0)), Vector3(DOOR_WIDTH + 0.2, lintel_h, WALL_THICK * 3.45), Vector3(DOOR_WIDTH + 0.1, lintel_h, WALL_THICK))
+		var s_xf: Transform3D = side_xf * Transform3D(Basis.IDENTITY.scaled(Vector3(DOOR_WIDTH - 0.15, 0.08, 0.12)), Vector3(0.0, FLOOR_TOP_Y + DOOR_HEIGHT + 0.02, 0.25))
+		_beacon_st.append_from(_beacon_mesh, 0, s_xf)
+		_add_ramp(side_xf, DOOR_WIDTH + 0.2, 2.2)
 	elif kind == 1:
-		# Wide tactical shooting window (sill 1.18m, open slit 1.18..2.65m, header 2.65..4.20m)
 		var wing_w2: float = maxf((span - WIN_WIDTH) * 0.5, 0.8)
 		var wing_x2: float = (WIN_WIDTH + wing_w2) * 0.5
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(-wing_x2, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0), Vector3(wing_w2, WALL_HEIGHT, WALL_THICK * 3.33), 0.0, Vector3(wing_w2, WALL_HEIGHT, WALL_THICK))
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(wing_x2, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0), Vector3(wing_w2, WALL_HEIGHT, WALL_THICK * 3.33), 0.0, Vector3(wing_w2, WALL_HEIGHT, WALL_THICK))
-		# Lower sill wall
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(0.0, FLOOR_TOP_Y + WIN_SILL_H * 0.5, 0.0), Vector3(WIN_WIDTH + 0.1, WIN_SILL_H, WALL_THICK * 3.33), 0.0, Vector3(WIN_WIDTH + 0.05, WIN_SILL_H, WALL_THICK))
-		# Upper header wall
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(-wing_x2, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0)), Vector3(wing_w2, WALL_HEIGHT, WALL_THICK * 3.33), Vector3(wing_w2, WALL_HEIGHT, WALL_THICK))
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(wing_x2, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0)), Vector3(wing_w2, WALL_HEIGHT, WALL_THICK * 3.33), Vector3(wing_w2, WALL_HEIGHT, WALL_THICK))
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + WIN_SILL_H * 0.5, 0.0)), Vector3(WIN_WIDTH + 0.1, WIN_SILL_H, WALL_THICK * 3.33), Vector3(WIN_WIDTH + 0.05, WIN_SILL_H, WALL_THICK))
 		var top_h: float = WALL_HEIGHT - WIN_TOP_Y
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(0.0, FLOOR_TOP_Y + WIN_TOP_Y + top_h * 0.5, 0.0), Vector3(WIN_WIDTH + 0.1, top_h, WALL_THICK * 3.33), 0.0, Vector3(WIN_WIDTH + 0.05, top_h, WALL_THICK))
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + WIN_TOP_Y + top_h * 0.5, 0.0)), Vector3(WIN_WIDTH + 0.1, top_h, WALL_THICK * 3.33), Vector3(WIN_WIDTH + 0.05, top_h, WALL_THICK))
 	else:
-		_add_solid_part(side_node, SS_WALL_PATH, Vector3(0.0, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0), Vector3(span, WALL_HEIGHT, WALL_THICK * 3.33), 0.0, Vector3(span, WALL_HEIGHT, WALL_THICK))
+		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + WALL_HEIGHT * 0.5, 0.0)), Vector3(span, WALL_HEIGHT, WALL_THICK * 3.33), Vector3(span, WALL_HEIGHT, WALL_THICK))
 
 
-func _add_ramp(side_node: Node3D, width: float, length: float) -> void:
+func _add_ramp(side_xf: Transform3D, width: float, length: float) -> void:
 	var slope_len: float = sqrt(length * length + FLOOR_TOP_Y * FLOOR_TOP_Y)
 	var tilt: float = atan2(FLOOR_TOP_Y, length)
-	var bm: BoxMesh = BoxMesh.new()
-	bm.size = Vector3(width, 0.24, slope_len)
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.mesh = bm
-	mi.material_override = _trim_mat
-	mi.position = Vector3(0.0, FLOOR_TOP_Y * 0.5 - 0.12, length * 0.5 + 0.14)
-	mi.rotation.x = tilt
-	side_node.add_child(mi)
-	if create_colliders:
-		var body: StaticBody3D = StaticBody3D.new()
-		body.collision_layer = 1
-		body.collision_mask = 0
+	var local_xf: Transform3D = side_xf * Transform3D(Basis(Vector3.RIGHT, tilt), Vector3(0.0, FLOOR_TOP_Y * 0.5 - 0.12, length * 0.5 + 0.14))
+	var mesh_xf: Transform3D = Transform3D(local_xf.basis.scaled(Vector3(width, 0.24, slope_len)), local_xf.origin)
+	_trim_st.append_from(_beacon_mesh, 0, mesh_xf)
+	if _cur_body != null:
 		var col: CollisionShape3D = CollisionShape3D.new()
 		var box: BoxShape3D = BoxShape3D.new()
 		box.size = Vector3(width, 0.24, slope_len)
 		col.shape = box
-		body.position = mi.position
-		body.rotation = mi.rotation
-		body.add_child(col)
-		side_node.add_child(body)
+		col.transform = local_xf
+		_cur_body.add_child(col)
 
 
-func _add_solid_part(parent: Node3D, asset_path: String, center_pos: Vector3, scale_v: Vector3, rot_y: float, col_size: Vector3) -> void:
-	_add_visual_part(parent, asset_path, center_pos, scale_v, rot_y)
-	if create_colliders:
-		var body: StaticBody3D = StaticBody3D.new()
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.position = center_pos
-		body.rotation.y = rot_y
+func _append_solid_part(asset_path: String, local_xf: Transform3D, scale_v: Vector3, col_size: Vector3) -> void:
+	_append_visual_part(asset_path, local_xf, scale_v)
+	if _cur_body != null:
 		var col: CollisionShape3D = CollisionShape3D.new()
 		var box: BoxShape3D = BoxShape3D.new()
 		box.size = col_size
 		col.shape = box
-		body.add_child(col)
-		parent.add_child(body)
+		col.transform = local_xf
+		_cur_body.add_child(col)
 
 
-func _add_visual_part(parent: Node3D, asset_path: String, center_pos: Vector3, scale_v: Vector3, rot_y: float) -> void:
+func _append_visual_part(asset_path: String, local_xf: Transform3D, scale_v: Vector3) -> void:
+	var parts: Array = _get_mesh_parts(asset_path)
+	if parts.is_empty():
+		return
+	var is_bk: bool = asset_path.contains("building_kit")
+	var target_st: SurfaceTool = _bk_st if is_bk else _ss_st
+	var raw_h: float = 0.30 if asset_path.ends_with("floor.glb") or asset_path.ends_with("floor-detail.glb") else (0.40 if asset_path.contains("roof-flat") else (0.60 if asset_path.contains("container") or asset_path.contains("computer") else 1.0))
+	var model_xf: Transform3D = local_xf * Transform3D(Basis.IDENTITY.scaled(scale_v), Vector3(0.0, -raw_h * 0.5 * scale_v.y, 0.0))
+
+	for entry_var: Variant in parts:
+		var entry: Dictionary = entry_var as Dictionary
+		var mesh: Mesh = entry["mesh"] as Mesh
+		var sub_xf: Transform3D = entry["xform"] as Transform3D
+		var surf_idx: int = int(entry["surface"])
+		var mat: Material = entry["mat"] as Material
+		if is_bk and _bk_mat_ref == null:
+			_bk_mat_ref = mat
+		elif not is_bk and _ss_mat_ref == null:
+			_ss_mat_ref = mat
+		target_st.append_from(mesh, surf_idx, model_xf * sub_xf)
+
+
+func _get_mesh_parts(asset_path: String) -> Array:
+	if _mesh_parts_cache.has(asset_path):
+		return _mesh_parts_cache[asset_path] as Array
+	var out: Array = []
 	var packed: PackedScene = _get_packed(asset_path)
 	if packed == null:
-		return
+		_mesh_parts_cache[asset_path] = out
+		return out
 	var model: Node3D = packed.instantiate() as Node3D
 	if model == null:
-		return
-	# Center model vertically around center_pos (Kenney GLB origins sit at bottom y=0)
-	var holder: Node3D = Node3D.new()
-	holder.position = center_pos
-	holder.rotation.y = rot_y
-	holder.add_child(model)
-	model.scale = scale_v
-	var raw_h: float = 0.30 if asset_path.ends_with("floor.glb") or asset_path.ends_with("floor-detail.glb") else (0.40 if asset_path.contains("roof-flat") else (0.60 if asset_path.contains("container") or asset_path.contains("computer") else 1.0))
-	model.position.y = -raw_h * 0.5 * scale_v.y
-	_apply_toon_materials(model)
-	parent.add_child(holder)
+		_mesh_parts_cache[asset_path] = out
+		return out
+	var mis: Array[MeshInstance3D] = []
+	_collect_meshes(model, mis)
+	for mi: MeshInstance3D in mis:
+		if mi.mesh == null:
+			continue
+		var rel_xf: Transform3D = _rel_transform(model, mi)
+		for s: int in range(mi.mesh.get_surface_count()):
+			var src_mat: Material = mi.get_active_material(s)
+			var key: String = "bld|" + ("bk" if asset_path.contains("building_kit") else "ss") + "|" + (src_mat.resource_name if src_mat != null and src_mat.resource_name != "" else str(s))
+			var toon_mat: Material = ToonMaterialHelper.create_toon_material(
+				_toon_shader,
+				src_mat,
+				_mat_cache,
+				key,
+				Color.WHITE,
+				Color(0.24, 0.36, 0.54, 1.0),
+				Color(0.95, 0.90, 0.72, 1.0),
+				0.16,
+				3.0,
+				null,
+				0.0,
+				false,
+				0.0
+			)
+			out.append({
+				"mesh": mi.mesh,
+				"surface": s,
+				"xform": rel_xf,
+				"mat": toon_mat,
+			})
+	model.free()
+	_mesh_parts_cache[asset_path] = out
+	return out
 
 
 func _get_packed(path: String) -> PackedScene:
@@ -368,33 +429,21 @@ func _get_packed(path: String) -> PackedScene:
 	return p
 
 
-func _apply_toon_materials(node: Node) -> void:
+func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
 	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.mesh != null:
-			for s: int in range(mi.mesh.get_surface_count()):
-				var src_mat: Material = mi.get_active_material(s)
-				if src_mat == null:
-					continue
-				var key: String = "bld|" + (src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid()))
-				var cached: Material = ToonMaterialHelper.create_toon_material(
-					_toon_shader,
-					src_mat,
-					_mat_cache,
-					key,
-					Color.WHITE,
-					Color(0.24, 0.36, 0.54, 1.0),
-					Color(0.95, 0.90, 0.72, 1.0),
-					0.16,
-					3.0,
-					null,
-					0.0,
-					false,
-					0.0
-				)
-				mi.set_surface_override_material(s, cached)
+		out.append(node as MeshInstance3D)
 	for c: Node in node.get_children():
-		_apply_toon_materials(c)
+		_collect_meshes(c, out)
+
+
+func _rel_transform(ancestor: Node3D, descendant: Node3D) -> Transform3D:
+	var xf: Transform3D = Transform3D.IDENTITY
+	var cur: Node = descendant
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
 
 
 func _random_dir() -> Vector3:

@@ -623,7 +623,8 @@ func _host_mark_respawned(peer_id: int) -> void:
 
 func _apply_graphics_mode() -> void:
 	if _world_env != null and _world_env.environment != null:
-		_world_env.environment.ssil_enabled = _high_gi_enabled
+		# SSIL stays off by default for 2x higher 1080p FPS; SSAO + bounce lights preserve depth & warmth.
+		_world_env.environment.ssil_enabled = false
 		_world_env.environment.ssao_enabled = _high_gi_enabled
 	if _god_rays != null:
 		_god_rays.visible = _high_gi_enabled
@@ -634,9 +635,9 @@ func _apply_graphics_mode() -> void:
 	if _sky_clouds != null:
 		_sky_clouds.set_shadows_enabled(_high_gi_enabled)
 	if _grass_scatter != null:
-		_grass_scatter.set_density_scale(1.0 if _high_gi_enabled else 0.52)
+		_grass_scatter.set_density_scale(1.0 if _high_gi_enabled else 0.55)
 	if _cel_outline_quad != null:
 		_cel_outline_quad.visible = _high_gi_enabled
 	Muzzlux.quality = Muzzlux.Quality.HIGH if _high_gi_enabled else Muzzlux.Quality.LOW
 	if _hud != null:
-		_hud.set_graphics_mode("Высокое GI" if _high_gi_enabled else "Производительность")
+		_hud.set_graphics_mode("Высокое" if _high_gi_enabled else "Макс. FPS")

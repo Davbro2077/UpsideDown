@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, alpha_to_coverage, diffuse_lambert_wrap;
+render_mode cull_disabled, depth_draw_opaque, diffuse_lambert_wrap;
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
 uniform vec4 tint_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);

@@ -19,21 +19,21 @@
 background_mode = 1
 background_color = Color(0.42, 0.76, 0.96, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.34, 0.54, 0.62, 1)
-ambient_light_energy = 0.44
+ambient_light_color = Color(0.56, 0.70, 0.74, 1)
+ambient_light_energy = 0.64
 tonemap_mode = 2
 tonemap_exposure = 0.91
 ssao_enabled = true
 ssao_radius = 1.15
-ssao_intensity = 1.35
-ssao_detail = 0.55
+ssao_intensity = 1.15
+ssao_detail = 0.45
 ssao_light_affect = 0.18
-ssil_enabled = true
+ssil_enabled = false
 ssil_radius = 3.2
 ssil_intensity = 0.82
 ssil_sharpness = 0.92
 ssil_normal_rejection = 1.0
-glow_enabled = true
+glow_enabled = false
 glow_intensity = 0.42
 glow_bloom = 0.02
 glow_hdr_threshold = 1.22
@@ -148,7 +148,7 @@ shadow_blur = 1.75
 shadow_opacity = 0.86
 omni_range = 195.0
 omni_attenuation = 0.0
-omni_shadow_mode = 1
+omni_shadow_mode = 0
 
 [node name="AmbientParticles" type="GPUParticles3D" parent="CentralSun"]
 cast_shadow = 0
@@ -163,6 +163,7 @@ draw_pass_1 = SubResource("SphereMesh_pollen")
 script = ExtResource("11_god_rays")
 
 [node name="SkyBounceLight" type="OmniLight3D" parent="."]
+visible = false
 position = Vector3(-12, -9, 10)
 light_color = Color(0.42, 0.76, 0.96, 1)
 light_energy = 0.46
@@ -170,6 +171,7 @@ omni_range = 190.0
 omni_attenuation = 0.0
 
 [node name="MeadowBounceLight" type="OmniLight3D" parent="."]
+visible = false
 position = Vector3(10, -10, -12)
 light_color = Color(0.58, 0.86, 0.36, 1)
 light_energy = 0.30

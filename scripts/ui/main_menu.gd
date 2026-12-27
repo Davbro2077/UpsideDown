@@ -94,7 +94,7 @@ func _apply_gi_settings() -> void:
 	if gs != null:
 		high_gi = bool(gs.get("high_gi_enabled"))
 	if _world_env != null and _world_env.environment != null:
-		_world_env.environment.ssil_enabled = high_gi
+		_world_env.environment.ssil_enabled = false
 		_world_env.environment.ssao_enabled = high_gi
 	if _god_rays != null:
 		_god_rays.visible = high_gi
@@ -573,12 +573,19 @@ func _build_settings_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 	v_slider.value_changed.connect(_on_volume_changed)
 	vbox.add_child(v_slider)
 
-	# High GI toggle
+	# Quality & V-Sync toggles
 	var gi_check: CheckButton = CheckButton.new()
-	gi_check.text = "Высокое GI (SSIL + Лучи солнца + Обводка)"
+	gi_check.text = "Высокое качество (SSAO + Лучи + Обводка)"
 	gi_check.button_pressed = init_gi
 	gi_check.toggled.connect(_on_gi_toggled)
 	vbox.add_child(gi_check)
+
+	var init_vsync: bool = bool(gs.get("vsync_enabled")) if gs != null else false
+	var vsync_check: CheckButton = CheckButton.new()
+	vsync_check.text = "Вертикальная синхронизация (V-Sync)"
+	vsync_check.button_pressed = init_vsync
+	vsync_check.toggled.connect(_on_vsync_toggled)
+	vbox.add_child(vsync_check)
 
 	var sep: HSeparator = HSeparator.new()
 	vbox.add_child(sep)
@@ -740,3 +747,12 @@ func _on_gi_toggled(pressed: bool) -> void:
 	if gs != null:
 		gs.set("high_gi_enabled", pressed)
 	_apply_gi_settings()
+
+
+func _on_vsync_toggled(pressed: bool) -> void:
+	if _sfx != null:
+		_sfx.play_ui_click()
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	if gs != null:
+		gs.set("vsync_enabled", pressed)
+		gs.call("apply_display")

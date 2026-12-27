@@ -3,7 +3,7 @@ extends Node3D
 
 @export var hollow_sphere_path: NodePath
 @export var central_sun_path: NodePath
-@export_range(4, 6, 1) var subdivisions: int = 6
+@export_range(4, 6, 1) var subdivisions: int = 5
 
 var _hollow_sphere: HollowSphere = null
 var _sun: Node3D = null
