@@ -68,6 +68,7 @@ var custom_ads_fov: float = 54.0
 var overcharge_timer: float = 0.0
 var current_hp: float = 100.0
 var is_dead: bool = false
+var spawn_shield_timer: float = 0.0
 var walk_cycle_phase: float = 0.0
 var last_mouse_delta: Vector2 = Vector2.ZERO
 
@@ -357,10 +358,12 @@ func _physics_process(delta: float) -> void:
 
 	if _hurt_cooldown > 0.0:
 		_hurt_cooldown = maxf(_hurt_cooldown - delta, 0.0)
+	if spawn_shield_timer > 0.0:
+		spawn_shield_timer = maxf(spawn_shield_timer - delta, 0.0)
 	if _regen_delay > 0.0:
 		_regen_delay = maxf(_regen_delay - delta, 0.0)
 	elif current_hp < max_hp:
-		current_hp = minf(max_hp, current_hp + 4.0 * delta)
+		current_hp = minf(max_hp, current_hp + 12.0 * delta)
 		health_changed.emit(current_hp, max_hp)
 
 	var offset: Vector3 = global_position - _sphere_center
@@ -672,10 +675,87 @@ func consume_mouse_delta() -> Vector2:
 	return delta
 
 
+func get_pitch() -> float:
+	return _pitch
+
+
+func has_spawn_shield() -> bool:
+	return spawn_shield_timer > 0.0
+
+
 func activate_overcharge(duration: float = 8.0) -> void:
 	overcharge_timer = maxf(overcharge_timer, duration)
 	overcharge_changed.emit(overcharge_timer)
-	heal(30.0)
+	heal(35.0)
+
+
+func teleport_to_spawn(xf: Transform3D, with_shield_sec: float = 2.0) -> void:
+	current_hp = max_hp
+	is_dead = false
+	is_sliding = false
+	slide_blend = 0.0
+	_slide_timer = 0.0
+	_slide_cooldown_timer = 0.0
+	_slide_speed = 0.0
+	_was_crouch_pressed = false
+	_shake_trauma = 0.0
+	_is_slamming = false
+	_is_grappling = false
+	_grapple_timer = 0.0
+	_grapple_cooldown_timer = 0.0
+	_grapple_stall_timer = 0.0
+	_grapple_contact_timer = 0.0
+	_grapple_prev_pos = Vector3.ZERO
+	spawn_shield_timer = maxf(with_shield_sec, 0.0)
+	if _grapple_beam != null:
+		_grapple_beam.visible = false
+	if _grapple_core_beam != null:
+		_grapple_core_beam.visible = false
+	if _grapple_claw != null:
+		_grapple_claw.visible = false
+	overcharge_timer = 0.0
+	_hurt_cooldown = 0.0
+	_regen_delay = 0.0
+	velocity = Vector3.ZERO
+	_pitch = 0.0
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x = 0.0
+	if _camera != null:
+		_camera.h_offset = 0.0
+		_camera.v_offset = 0.0
+		_camera.rotation.z = 0.0
+	global_position = xf.origin
+	var target_up: Vector3 = (_sphere_center - global_position).normalized()
+	up_direction = target_up
+	global_transform.basis = xf.basis.orthonormalized()
+	_align_basis_immediate(target_up)
+	overcharge_changed.emit(0.0)
+	health_changed.emit(current_hp, max_hp)
+
+
+func apply_network_damage(new_hp: float, dmg_amount: float, attacker_pos: Vector3, knockback_vec: Vector3) -> void:
+	if is_dead:
+		return
+	current_hp = clampf(new_hp, 0.0, max_hp)
+	_regen_delay = 5.0
+	if dmg_amount > 0.0:
+		player_damaged.emit(dmg_amount)
+		add_camera_shake(clampf(dmg_amount / 90.0, 0.08, 0.34))
+		if knockback_vec.length_squared() > 0.01:
+			velocity += knockback_vec
+		else:
+			var away: Vector3 = global_position - attacker_pos
+			var tangent: Vector3 = away - up_direction * away.dot(up_direction)
+			if tangent.length_squared() > 0.01:
+				velocity += tangent.normalized() * 3.8
+		_pitch = clampf(_pitch + 0.028, deg_to_rad(-85.0), deg_to_rad(85.0))
+		if _camera_pivot != null:
+			_camera_pivot.rotation.x = _pitch
+	health_changed.emit(current_hp, max_hp)
+	if current_hp <= 0.0:
+		is_dead = true
+		_is_grappling = false
+		player_died.emit()
 
 
 func apply_impulse(impulse: Vector3) -> void:

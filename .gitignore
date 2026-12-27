@@ -1,6 +1,7 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+/build/
 *.tmp
 .downloads_tmp/
 .DS_Store

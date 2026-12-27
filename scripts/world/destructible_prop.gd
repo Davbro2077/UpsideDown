@@ -14,6 +14,7 @@ var resource_pool: Dictionary = {}
 var target_height: float = 1.05
 var max_hp: float = 50.0
 var blast_radius: float = 7.5
+var last_attacker_peer_id: int = 0
 
 var _hp: float = 50.0
 var _destroyed: bool = false
@@ -30,10 +31,12 @@ func _ready() -> void:
 	_build_prop()
 
 
-func on_hit(damage: float, _hit_pos: Vector3, _hit_normal: Vector3) -> void:
+func on_hit(damage: float, _hit_pos: Vector3, _hit_normal: Vector3, attacker_peer_id: int = 0) -> void:
 	if _destroyed:
 		return
 
+	if attacker_peer_id > 0:
+		last_attacker_peer_id = attacker_peer_id
 	_hp -= damage
 	if _hp <= 0.0:
 		_detonate()
@@ -348,17 +351,27 @@ func _apply_blast_damage(origin: Vector3, up_dir: Vector3) -> void:
 			continue
 		if col is SphereTarget:
 			(col as SphereTarget).on_hit(120.0, origin, up_dir)
-		elif col is ZombieNPC:
-			(col as ZombieNPC).on_hit(180.0, origin + up_dir * 0.8, (origin - (col as ZombieNPC).global_position).normalized())
+		elif col is RemotePlayer:
+			var rp: RemotePlayer = col as RemotePlayer
+			var to_rp: Vector3 = rp.global_position - origin
+			var d_rp: float = to_rp.length()
+			var falloff_rp: float = lerpf(1.0, 0.30, clampf(d_rp / blast_radius, 0.0, 1.0))
+			var push_rp: Vector3 = (origin - rp.global_position).normalized() if d_rp > 0.05 else -up_dir
+			rp.on_hit(85.0 * falloff_rp, rp.global_position + up_dir * 1.1, push_rp, 1.0, 13.5 * falloff_rp, false)
 		elif col is DestructibleProp:
 			(col as DestructibleProp).trigger_chain_detonation(0.14)
 		elif col is PlayerController:
 			var pc: PlayerController = col as PlayerController
 			var to_player: Vector3 = pc.global_position - origin
 			var dist: float = to_player.length()
+			var falloff_p: float = lerpf(1.0, 0.30, clampf(dist / blast_radius, 0.0, 1.0))
 			var push_dir: Vector3 = (to_player.normalized() if dist > 0.05 else up_dir)
 			var force: float = lerpf(13.5, 4.0, clampf(dist / blast_radius, 0.0, 1.0))
 			pc.apply_impulse((push_dir + up_dir * 0.65).normalized() * force)
+			var nm_node: Node = get_node_or_null("/root/NetworkManager")
+			var is_net: bool = nm_node != null and bool(nm_node.call("is_online"))
+			if not is_net:
+				pc.take_damage(32.0 * falloff_p, origin)
 
 
 func _spawn_crate_shards(origin: Vector3, up_dir: Vector3) -> void:

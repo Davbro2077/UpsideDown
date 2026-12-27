@@ -80,7 +80,7 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		push_warning("GrassScatter: No fertile triangles found!")
 		return
 
-	# Keep metallic gravity geyser pads free of grass tufts.
+	# Keep metallic gravity geyser pads and enterable building interiors free of grass tufts.
 	var geyser_positions: Array[Vector3] = []
 	var gs_node: Node = get_parent().get_node_or_null("GravityGeyserSpawner") if get_parent() != null else null
 	if gs_node != null and gs_node.has_method("get_geyser_positions"):
@@ -89,6 +89,15 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 			for item: Variant in (raw_pos as Array):
 				if item is Vector3:
 					geyser_positions.append(item as Vector3)
+
+	var building_footprints: Array[Dictionary] = []
+	var bs_node: Node = get_parent().get_node_or_null("BuildingSpawner") if get_parent() != null else null
+	if bs_node != null and bs_node.has_method("get_building_footprints"):
+		var raw_fp: Variant = bs_node.call("get_building_footprints")
+		if raw_fp is Array:
+			for item: Variant in (raw_fp as Array):
+				if item is Dictionary:
+					building_footprints.append(item as Dictionary)
 
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -133,12 +142,19 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 			continue
 
 		var pos_on_tri: Vector3 = u * verts[f.x] + v * verts[f.y] + w * verts[f.z]
-		var skip_geyser: bool = false
+		var skip_clear: bool = false
 		for gp: Vector3 in geyser_positions:
 			if pos_on_tri.distance_squared_to(gp) < geyser_clear_sq:
-				skip_geyser = true
+				skip_clear = true
 				break
-		if skip_geyser:
+		if not skip_clear:
+			for bf: Dictionary in building_footprints:
+				var bpos: Vector3 = bf["pos"] as Vector3
+				var brad: float = float(bf["radius"]) + 0.55
+				if pos_on_tri.distance_squared_to(bpos) < brad * brad:
+					skip_clear = true
+					break
+		if skip_clear:
 			continue
 
 		var dir: Vector3 = pos_on_tri.normalized()

@@ -2,8 +2,11 @@ extends Node
 
 var mouse_sensitivity_scale: float = 1.0
 var master_volume: float = 0.85
-var max_active_zombies: int = 14
 var high_gi_enabled: bool = true
+var player_nickname: String = "Боец"
+var player_color_index: int = 0
+var last_join_ip: String = "127.0.0.1"
+var network_port: int = 7777
 
 
 func _ready() -> void:

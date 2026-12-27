@@ -60,8 +60,8 @@ var _score_val_label: Label = null
 var _targets_val_label: Label = null
 var _combo_pill: PanelContainer = null
 var _combo_label: Label = null
-var _zombie_val_label: Label = null
-var _kills_val_label: Label = null
+var _mode_val_label: Label = null
+var _kd_val_label: Label = null
 var _weapon_icon_rect: TextureRect = null
 var _weapon_name_label: Label = null
 var _weapon_slot_pills: Array[PanelContainer] = []
@@ -89,8 +89,19 @@ var _player_ref: PlayerController = null
 var _pause_overlay: ColorRect = null
 var _pause_main_card: PanelContainer = null
 var _pause_controls_card: PanelContainer = null
+var _pause_restart_btn: Button = null
+var _pause_ip_label: Label = null
 var _gameover_overlay: ColorRect = null
 var _gameover_stats: Label = null
+var _respawn_overlay: PanelContainer = null
+var _respawn_title: Label = null
+var _respawn_sub: Label = null
+var _killfeed_vbox: VBoxContainer = null
+var _killfeed_entries: Array[Dictionary] = []
+var _scoreboard_card: PanelContainer = null
+var _scoreboard_list: VBoxContainer = null
+var _scoreboard_hdr_info: Label = null
+var _shield_badge_label: Label = null
 
 
 class _CrosshairAccent extends Control:
@@ -171,6 +182,12 @@ func _process(delta: float) -> void:
 	_hp_lag_ratio = lerpf(_hp_lag_ratio, _hp_ratio, clampf(delta * 3.8, 0.0, 1.0))
 	_update_hp_bars()
 	_update_grapple_badge()
+	_update_killfeed(delta)
+	if _shield_badge_label != null and _player_ref != null and is_instance_valid(_player_ref):
+		var sh_rem: float = _player_ref.spawn_shield_timer
+		_shield_badge_label.visible = sh_rem > 0.05 and not _player_ref.is_dead
+		if _shield_badge_label.visible:
+			_shield_badge_label.text = "ЩИТ ВОЗРОЖДЕНИЯ: %.1f С" % sh_rem
 
 	if _overcharge_mat != null and _overcharge_panel != null and _overcharge_panel.visible:
 		var glow_p: float = 0.72 + 0.28 * sin(_pulse_time * 8.0)
@@ -238,11 +255,144 @@ func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
 			_combo_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.34, 1.0) if active_combo else Color(0.75, 0.88, 0.96, 0.82))
 
 
-func set_zombie_stats(active: int, max_cap: int, killed: int) -> void:
-	if _zombie_val_label != null:
-		_zombie_val_label.text = "ОРДА: %d / %d" % [active, max_cap]
-	if _kills_val_label != null:
-		_kills_val_label.text = "УБИТО: %d" % killed
+func set_match_stats(mode_text: String, kills: int, deaths: int) -> void:
+	if _mode_val_label != null:
+		_mode_val_label.text = mode_text
+	if _kd_val_label != null:
+		_kd_val_label.text = "ФРАГИ: %d  •  СМЕРТИ: %d" % [kills, deaths]
+
+
+func add_killfeed_entry(killer_name: String, victim_name: String, weapon_name: String, is_headshot: bool) -> void:
+	if _killfeed_vbox == null:
+		return
+	var star: String = " ★" if is_headshot else ""
+	var card: PanelContainer = PanelContainer.new()
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.08, 0.14, 0.80)
+	sb.border_color = Color(1.0, 0.82, 0.24, 0.72) if is_headshot else Color(0.32, 0.86, 0.98, 0.48)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	card.add_theme_stylebox_override("panel", sb)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lbl: Label = Label.new()
+	lbl.text = "%s  [%s%s]  %s" % [killer_name, weapon_name, star, victim_name]
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.62, 1.0) if is_headshot else Color(0.94, 0.97, 1.0, 0.96))
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(lbl)
+	_killfeed_vbox.add_child(card)
+	_killfeed_entries.append({"node": card, "ttl": 5.5})
+	while _killfeed_entries.size() > 4:
+		var oldest: Dictionary = _killfeed_entries.pop_front() as Dictionary
+		var onode: Node = oldest.get("node") as Node
+		if is_instance_valid(onode):
+			onode.queue_free()
+
+
+func _update_killfeed(delta: float) -> void:
+	for i: int in range(_killfeed_entries.size() - 1, -1, -1):
+		var rec: Dictionary = _killfeed_entries[i]
+		var ttl: float = float(rec["ttl"]) - delta
+		rec["ttl"] = ttl
+		var nd: Control = rec["node"] as Control
+		if not is_instance_valid(nd):
+			_killfeed_entries.remove_at(i)
+		elif ttl <= 0.0:
+			nd.queue_free()
+			_killfeed_entries.remove_at(i)
+		elif ttl < 1.0:
+			nd.modulate.a = clampf(ttl, 0.0, 1.0)
+
+
+func show_respawn_banner(killer_name: String, weapon_name: String, seconds_left: float) -> void:
+	if _respawn_overlay == null:
+		return
+	_respawn_overlay.visible = true
+	if _respawn_title != null:
+		_respawn_title.text = "ВАС УСТРАНИЛ: %s" % killer_name.to_upper()
+	if _respawn_sub != null:
+		_respawn_sub.text = "%s  •  Возрождение в укрытии через %.1f с" % [weapon_name, maxf(seconds_left, 0.0)]
+	if _crosshair_root != null:
+		_crosshair_root.visible = false
+
+
+func hide_respawn_banner() -> void:
+	if _respawn_overlay != null:
+		_respawn_overlay.visible = false
+	if _crosshair_root != null:
+		_crosshair_root.visible = (_pause_overlay == null or not _pause_overlay.visible)
+
+
+func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server_info: String = "") -> void:
+	if _scoreboard_card == null:
+		return
+	_scoreboard_card.visible = visible_state
+	if not visible_state:
+		return
+	if _scoreboard_hdr_info != null:
+		_scoreboard_hdr_info.text = server_info
+	if _scoreboard_list == null:
+		return
+	for c: Node in _scoreboard_list.get_children():
+		c.queue_free()
+	var rows: Array[Dictionary] = []
+	for pid_var: Variant in roster.keys():
+		var rec: Dictionary = roster[pid_var] as Dictionary
+		rows.append({
+			"id": int(pid_var),
+			"name": str(rec.get("name", "Боец")),
+			"kills": int(rec.get("kills", 0)),
+			"deaths": int(rec.get("deaths", 0)),
+			"color_idx": int(rec.get("color_idx", 0)),
+			"dead": bool(rec.get("dead", false)),
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["kills"]) != int(b["kills"]):
+			return int(a["kills"]) > int(b["kills"])
+		return int(a["deaths"]) < int(b["deaths"])
+	)
+	var nm_node: Node = get_node_or_null("/root/NetworkManager")
+	var my_pid: int = int(nm_node.call("get_local_peer_id")) if nm_node != null else 1
+	for r_item: Dictionary in rows:
+		var h: HBoxContainer = HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		var sw: ColorRect = ColorRect.new()
+		sw.custom_minimum_size = Vector2(10.0, 16.0)
+		sw.color = (nm_node.call("get_player_color", int(r_item["color_idx"])) as Color) if nm_node != null else Color(0.2, 0.9, 1.0)
+		h.add_child(sw)
+		var n_lbl: Label = Label.new()
+		var me_tag: String = " (ВЫ)" if int(r_item["id"]) == my_pid else ""
+		n_lbl.text = "%s%s" % [str(r_item["name"]), me_tag]
+		n_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		n_lbl.add_theme_font_size_override("font_size", 14)
+		n_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.98))
+		h.add_child(n_lbl)
+		var k_lbl: Label = Label.new()
+		k_lbl.text = "%d" % int(r_item["kills"])
+		k_lbl.custom_minimum_size = Vector2(56.0, 0.0)
+		k_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		k_lbl.add_theme_font_size_override("font_size", 14)
+		k_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.34, 1.0))
+		h.add_child(k_lbl)
+		var d_lbl: Label = Label.new()
+		d_lbl.text = "%d" % int(r_item["deaths"])
+		d_lbl.custom_minimum_size = Vector2(56.0, 0.0)
+		d_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		d_lbl.add_theme_font_size_override("font_size", 14)
+		d_lbl.add_theme_color_override("font_color", Color(1.0, 0.56, 0.50, 0.96))
+		h.add_child(d_lbl)
+		var s_lbl: Label = Label.new()
+		s_lbl.text = "ВОЗР." if bool(r_item["dead"]) else "В БОЮ"
+		s_lbl.custom_minimum_size = Vector2(64.0, 0.0)
+		s_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		s_lbl.add_theme_font_size_override("font_size", 12)
+		s_lbl.add_theme_color_override("font_color", Color(1.0, 0.58, 0.30, 0.9) if bool(r_item["dead"]) else Color(0.32, 0.96, 0.62, 0.95))
+		h.add_child(s_lbl)
+		_scoreboard_list.add_child(h)
 
 
 func set_weapon_index(index: int, total: int, weapon_name: String = "") -> void:
@@ -280,14 +430,16 @@ func set_graphics_mode(label_text: String) -> void:
 
 func bind_radar_sources(
 	p: PlayerController,
-	zs: ZombieSpawner,
+	bs: BuildingSpawner,
+	rp_root: Node,
 	gs: GravityGeyserSpawner,
 	sp: ShooterPropSpawner
 ) -> void:
 	_player_ref = p
 	if _radar != null:
 		_radar.player = p
-		_radar.zombie_spawner = zs
+		_radar.building_spawner = bs
+		_radar.remote_players_root = rp_root
 		_radar.geyser_spawner = gs
 		_radar.shooter_props = sp
 
@@ -296,19 +448,34 @@ func set_paused_overlay(visible_state: bool) -> void:
 	if _pause_overlay != null:
 		_pause_overlay.visible = visible_state
 	if visible_state:
+		var nm_p: Node = get_node_or_null("/root/NetworkManager")
+		var is_net_p: bool = nm_p != null and bool(nm_p.call("is_online"))
+		var is_host_p: bool = nm_p != null and bool(nm_p.call("is_host"))
+		if _pause_restart_btn != null:
+			_pause_restart_btn.visible = not is_net_p
+		if _pause_ip_label != null:
+			if is_host_p:
+				var ips: PackedStringArray = nm_p.call("get_local_ips") as PackedStringArray
+				_pause_ip_label.text = "IP для друга: %s:%d" % [ips[0], int(nm_p.get("active_port"))]
+				_pause_ip_label.visible = true
+			elif is_net_p:
+				_pause_ip_label.text = "Сервер: %s:%d" % [str(nm_p.get("connected_ip")), int(nm_p.get("active_port"))]
+				_pause_ip_label.visible = true
+			else:
+				_pause_ip_label.visible = false
 		if _pause_main_card != null:
 			_pause_main_card.visible = true
 		if _pause_controls_card != null:
 			_pause_controls_card.visible = false
 	if _crosshair_root != null:
-		_crosshair_root.visible = not visible_state and (_gameover_overlay == null or not _gameover_overlay.visible)
+		_crosshair_root.visible = not visible_state and (_gameover_overlay == null or not _gameover_overlay.visible) and (_respawn_overlay == null or not _respawn_overlay.visible)
 
 
-func show_game_over(final_score: int, zombies_killed: int) -> void:
+func show_game_over(final_score: int, eliminations: int) -> void:
 	if _pause_overlay != null:
 		_pause_overlay.visible = false
 	if _gameover_stats != null:
-		_gameover_stats.text = "СЧЁТ: %d   •   УБИТО ЗОМБИ: %d" % [final_score, zombies_killed]
+		_gameover_stats.text = "СЧЁТ: %d   •   ФРАГОВ: %d" % [final_score, eliminations]
 	if _gameover_overlay != null:
 		_gameover_overlay.visible = true
 	if _crosshair_root != null:
@@ -471,34 +638,34 @@ func _build_ui() -> void:
 	r1.add_child(_combo_pill)
 	stats_vbox.add_child(r1)
 
-	# Row 2: Zombie skull + Active Horde + Kills
+	# Row 2: Elimination skull + Mode/Players + Frags/Deaths
 	var r2: HBoxContainer = HBoxContainer.new()
 	r2.add_theme_constant_override("separation", 8)
 	r2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_zombie_skull.png", Vector2(20.0, 20.0)))
+	r2.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_elim_skull.png", Vector2(20.0, 20.0)))
 
-	_zombie_val_label = Label.new()
-	_zombie_val_label.text = "ОРДА: 0 / 14"
+	_mode_val_label = Label.new()
+	_mode_val_label.text = "СОЛО"
 	if bold_font != null:
-		_zombie_val_label.add_theme_font_override("font", bold_font)
-	_zombie_val_label.add_theme_font_size_override("font_size", 13)
-	_zombie_val_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.50, 0.98))
-	_zombie_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(_zombie_val_label)
+		_mode_val_label.add_theme_font_override("font", bold_font)
+	_mode_val_label.add_theme_font_size_override("font_size", 12)
+	_mode_val_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.98))
+	_mode_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r2.add_child(_mode_val_label)
 
 	var r2_spacer: Control = Control.new()
 	r2_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r2_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	r2.add_child(r2_spacer)
 
-	_kills_val_label = Label.new()
-	_kills_val_label.text = "УБИТО: 0"
+	_kd_val_label = Label.new()
+	_kd_val_label.text = "ФРАГИ: 0  •  СМЕРТИ: 0"
 	if bold_font != null:
-		_kills_val_label.add_theme_font_override("font", bold_font)
-	_kills_val_label.add_theme_font_size_override("font_size", 13)
-	_kills_val_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.68, 0.92))
-	_kills_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(_kills_val_label)
+		_kd_val_label.add_theme_font_override("font", bold_font)
+	_kd_val_label.add_theme_font_size_override("font_size", 12)
+	_kd_val_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.62, 0.95))
+	_kd_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r2.add_child(_kd_val_label)
 	stats_vbox.add_child(r2)
 
 	var sep: HSeparator = HSeparator.new()
@@ -802,6 +969,123 @@ func _build_ui() -> void:
 	_grapple_cd_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gr_track.add_child(_grapple_cd_fill)
 
+	# Top-Left Killfeed stack directly below Stop button
+	_killfeed_vbox = VBoxContainer.new()
+	_killfeed_vbox.anchor_left = 0.0
+	_killfeed_vbox.anchor_top = 0.0
+	_killfeed_vbox.offset_left = 20.0
+	_killfeed_vbox.offset_top = 72.0
+	_killfeed_vbox.offset_right = 360.0
+	_killfeed_vbox.offset_bottom = 220.0
+	_killfeed_vbox.add_theme_constant_override("separation", 4)
+	_killfeed_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_killfeed_vbox)
+
+	# Spawn shield indicator above bottom-left health card
+	_shield_badge_label = Label.new()
+	_shield_badge_label.anchor_left = 0.0
+	_shield_badge_label.anchor_top = 1.0
+	_shield_badge_label.offset_left = 24.0
+	_shield_badge_label.offset_top = -122.0
+	_shield_badge_label.offset_right = 320.0
+	_shield_badge_label.offset_bottom = -98.0
+	_shield_badge_label.text = "ЩИТ ВОЗРОЖДЕНИЯ: 2.0 С"
+	if disp_font != null:
+		_shield_badge_label.add_theme_font_override("font", disp_font)
+	_shield_badge_label.add_theme_font_size_override("font_size", 13)
+	_shield_badge_label.add_theme_color_override("font_color", Color(0.36, 0.96, 1.0, 1.0))
+	_shield_badge_label.visible = false
+	_shield_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_shield_badge_label)
+
+	# Non-pausing PvP Respawn Banner
+	var r_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.11, 0.04, 0.06, 0.90),
+		Color(0.05, 0.02, 0.04, 0.94),
+		Color(1.0, 0.36, 0.28, 0.80),
+		Color(1.0, 0.82, 0.28, 0.96),
+		16.0, 24, 24, 16, 16
+	)
+	_respawn_overlay = r_card["panel"] as PanelContainer
+	_respawn_overlay.anchor_left = 0.5
+	_respawn_overlay.anchor_top = 0.5
+	_respawn_overlay.anchor_right = 0.5
+	_respawn_overlay.anchor_bottom = 0.5
+	_respawn_overlay.offset_left = -250.0
+	_respawn_overlay.offset_right = 250.0
+	_respawn_overlay.offset_top = -54.0
+	_respawn_overlay.offset_bottom = 54.0
+	_respawn_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_respawn_overlay.visible = false
+	_ui_root.add_child(_respawn_overlay)
+	var r_vbox: VBoxContainer = VBoxContainer.new()
+	r_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	r_vbox.add_theme_constant_override("separation", 6)
+	(r_card["margin"] as MarginContainer).add_child(r_vbox)
+	_respawn_title = Label.new()
+	_respawn_title.text = "ВАС УСТРАНИЛ: БОЕЦ"
+	_respawn_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		_respawn_title.add_theme_font_override("font", disp_font)
+	_respawn_title.add_theme_font_size_override("font_size", 22)
+	_respawn_title.add_theme_color_override("font_color", Color(1.0, 0.42, 0.34, 1.0))
+	r_vbox.add_child(_respawn_title)
+	_respawn_sub = Label.new()
+	_respawn_sub.text = "Возрождение в укрытии через 3.0 с"
+	_respawn_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_respawn_sub.add_theme_font_size_override("font_size", 14)
+	_respawn_sub.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62, 0.96))
+	r_vbox.add_child(_respawn_sub)
+
+	# Hold-Tab Live PvP Scoreboard Overlay
+	var sb_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.03, 0.08, 0.15, 0.90),
+		Color(0.02, 0.04, 0.09, 0.94),
+		Color(0.32, 0.88, 0.98, 0.72),
+		Color(1.0, 0.84, 0.28, 0.96),
+		18.0, 22, 22, 16, 16
+	)
+	_scoreboard_card = sb_card["panel"] as PanelContainer
+	_scoreboard_card.anchor_left = 0.5
+	_scoreboard_card.anchor_top = 0.5
+	_scoreboard_card.anchor_right = 0.5
+	_scoreboard_card.anchor_bottom = 0.5
+	_scoreboard_card.offset_left = -260.0
+	_scoreboard_card.offset_right = 260.0
+	_scoreboard_card.offset_top = -150.0
+	_scoreboard_card.offset_bottom = 150.0
+	_scoreboard_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scoreboard_card.visible = false
+	_ui_root.add_child(_scoreboard_card)
+	var sb_vbox: VBoxContainer = VBoxContainer.new()
+	sb_vbox.add_theme_constant_override("separation", 8)
+	(sb_card["margin"] as MarginContainer).add_child(sb_vbox)
+	var sb_title: Label = Label.new()
+	sb_title.text = "ТАБЛИЦА БОЙЦОВ"
+	sb_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		sb_title.add_theme_font_override("font", disp_font)
+	sb_title.add_theme_font_size_override("font_size", 20)
+	sb_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44, 1.0))
+	sb_vbox.add_child(sb_title)
+	_scoreboard_hdr_info = Label.new()
+	_scoreboard_hdr_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_scoreboard_hdr_info.add_theme_font_size_override("font_size", 11)
+	_scoreboard_hdr_info.add_theme_color_override("font_color", Color(0.45, 0.95, 1.0, 0.88))
+	sb_vbox.add_child(_scoreboard_hdr_info)
+	var col_hdr: HBoxContainer = HBoxContainer.new()
+	col_hdr.add_theme_constant_override("separation", 12)
+	var h_nm: Label = Label.new(); h_nm.text = "БОЕЦ"; h_nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h_nm.add_theme_font_size_override("font_size", 11); h_nm.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
+	var h_k: Label = Label.new(); h_k.text = "ФРАГИ"; h_k.custom_minimum_size = Vector2(56.0, 0.0); h_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h_k.add_theme_font_size_override("font_size", 11); h_k.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
+	var h_d: Label = Label.new(); h_d.text = "СМЕРТИ"; h_d.custom_minimum_size = Vector2(56.0, 0.0); h_d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h_d.add_theme_font_size_override("font_size", 11); h_d.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
+	var h_s: Label = Label.new(); h_s.text = "СТАТУС"; h_s.custom_minimum_size = Vector2(64.0, 0.0); h_s.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h_s.add_theme_font_size_override("font_size", 11); h_s.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
+	col_hdr.add_child(h_nm); col_hdr.add_child(h_k); col_hdr.add_child(h_d); col_hdr.add_child(h_s)
+	sb_vbox.add_child(col_hdr)
+	sb_vbox.add_child(HSeparator.new())
+	_scoreboard_list = VBoxContainer.new()
+	_scoreboard_list.add_theme_constant_override("separation", 6)
+	sb_vbox.add_child(_scoreboard_list)
+
 	# Pause ("ИГРА ОСТАНОВЛЕНА") & Game Over ("ВЫ ПОГИБЛИ") overlays
 	_pause_overlay = _build_pause_overlay()
 	_pause_overlay.visible = false
@@ -1017,16 +1301,24 @@ func _build_pause_overlay() -> ColorRect:
 	vbox.add_child(controls_btn)
 
 	var restart_btn: Button = UIThemeHelper.make_scifi_button(
-		"НАЧАТЬ ЗАНОВО",
+		"НАЧАТЬ ЗАНОВО (F5)",
 		Vector2(300.0, 46.0),
-		17,
+		16,
 		Color(0.08, 0.18, 0.30, 0.94),
 		Color(0.13, 0.28, 0.44, 1.0),
 		Color(0.32, 0.84, 0.96, 0.68),
 		Color(0.42, 0.96, 1.0, 1.0)
 	)
 	restart_btn.pressed.connect(func() -> void: restart_pressed.emit())
+	_pause_restart_btn = restart_btn
 	vbox.add_child(restart_btn)
+
+	_pause_ip_label = Label.new()
+	_pause_ip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_ip_label.add_theme_font_size_override("font_size", 12)
+	_pause_ip_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.95))
+	_pause_ip_label.visible = false
+	vbox.add_child(_pause_ip_label)
 
 	var menu_btn: Button = UIThemeHelper.make_scifi_button(
 		"В ГЛАВНОЕ МЕНЮ",
@@ -1100,9 +1392,10 @@ func _build_pause_overlay() -> ColorRect:
 		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
 		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
 		{"icons": ["r_white.png"], "label": "Охлаждение"},
-		{"icons": ["tab_white.png"], "label": "Курсор"},
+		{"icons": ["tab_white.png"], "label": "Счёт (PvP)"},
+		{"icons": ["f5_white.png"], "label": "Сброс (Соло)"},
 		{"icons": ["f3_white.png"], "label": "Графика / GI"},
-		{"icons": ["escape_white.png"], "label": "Пауза / Стоп"},
+		{"icons": ["escape_white.png"], "label": "Пауза / Курсор"},
 	]
 	for kr: Dictionary in key_rows:
 		var row: HBoxContainer = HBoxContainer.new()
@@ -1172,7 +1465,7 @@ func _build_gameover_overlay() -> ColorRect:
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	(g_card["margin"] as MarginContainer).add_child(vbox)
 
-	var skull_top: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_zombie_skull.png", Vector2(46.0, 46.0))
+	var skull_top: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_elim_skull.png", Vector2(46.0, 46.0))
 	skull_top.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	vbox.add_child(skull_top)
 
@@ -1186,7 +1479,7 @@ func _build_gameover_overlay() -> ColorRect:
 	vbox.add_child(title)
 
 	_gameover_stats = Label.new()
-	_gameover_stats.text = "СЧЁТ: 0   •   УБИТО ЗОМБИ: 0"
+	_gameover_stats.text = "СЧЁТ: 0   •   ФРАГОВ: 0"
 	_gameover_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if disp_font != null:
 		_gameover_stats.add_theme_font_override("font", disp_font)

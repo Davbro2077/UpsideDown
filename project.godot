@@ -19,6 +19,7 @@ config/icon="res://icon.svg"
 [autoload]
 
 GameSettings="*res://scripts/core/game_settings.gd"
+NetworkManager="*res://scripts/net/network_manager.gd"
 
 [display]
 

@@ -5,21 +5,25 @@ signal fired
 signal weapon_fired(weapon_idx: int)
 signal hit_target
 signal water_hit
-signal headshot_scored(killed: bool, is_brute: bool)
+signal headshot_scored(killed: bool, is_heavy: bool)
 signal heat_vented(perfect: bool)
 signal overheated_triggered
 signal heavy_kill_hitstop
+signal shot_visual_emitted(weapon_idx: int, muzzle_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, is_rail: bool)
+signal grenade_fired_net(start_pos: Vector3, launch_vel: Vector3)
+signal slam_triggered_net(origin: Vector3, up_dir: Vector3)
+signal remote_player_hit(victim_peer_id: int, damage: float, is_headshot: bool, weapon_idx: int, knockback_vec: Vector3, attacker_pos: Vector3)
 
 const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Карабин",
 		"mode": "hitscan",
-		"damage": 25.0,
+		"damage": 19.0,
 		"interval": 0.145,
 		"pellets": 1,
 		"range": 185.0,
-		"hs_mult": 2.0,
-		"knockback": 4.5,
+		"hs_mult": 1.75,
+		"knockback": 3.4,
 		"hip_base": 1.25,
 		"hip_move": 1.35,
 		"ads_spread": 0.06,
@@ -34,12 +38,14 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Плазменный ПП",
 		"mode": "hitscan",
-		"damage": 15.5,
-		"interval": 0.078,
+		"damage": 11.5,
+		"interval": 0.082,
 		"pellets": 1,
-		"range": 135.0,
-		"hs_mult": 1.85,
-		"knockback": 2.6,
+		"range": 125.0,
+		"falloff_start": 38.0,
+		"falloff_min": 0.65,
+		"hs_mult": 1.55,
+		"knockback": 2.0,
 		"hip_base": 1.40,
 		"hip_move": 0.42,
 		"ads_spread": 0.22,
@@ -54,15 +60,17 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Дробовик-импульс",
 		"mode": "shotgun",
-		"damage": 14.5,
-		"interval": 0.56,
-		"pellets": 7,
-		"range": 54.0,
-		"hs_mult": 1.85,
-		"knockback": 3.4,
-		"hip_base": 4.6,
-		"hip_move": 0.75,
-		"ads_spread": 2.85,
+		"damage": 11.5,
+		"interval": 0.58,
+		"pellets": 8,
+		"range": 50.0,
+		"falloff_start": 16.0,
+		"falloff_min": 0.45,
+		"hs_mult": 1.35,
+		"knockback": 3.0,
+		"hip_base": 4.5,
+		"hip_move": 0.72,
+		"ads_spread": 2.75,
 		"bloom": 0.85,
 		"max_bloom": 2.0,
 		"heat": 0.21,
@@ -74,12 +82,12 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Гранатомёт сферы",
 		"mode": "grenade",
-		"damage": 118.0,
-		"interval": 0.70,
+		"damage": 78.0,
+		"interval": 0.78,
 		"pellets": 1,
 		"range": 160.0,
 		"hs_mult": 1.0,
-		"knockback": 11.5,
+		"knockback": 10.5,
 		"hip_base": 0.9,
 		"hip_move": 0.8,
 		"ads_spread": 0.15,
@@ -94,12 +102,12 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Винтовка DMR",
 		"mode": "hitscan",
-		"damage": 48.0,
-		"interval": 0.33,
+		"damage": 36.0,
+		"interval": 0.35,
 		"pellets": 1,
 		"range": 210.0,
-		"hs_mult": 2.8,
-		"knockback": 7.8,
+		"hs_mult": 1.85,
+		"knockback": 5.8,
 		"hip_base": 2.1,
 		"hip_move": 1.9,
 		"ads_spread": 0.015,
@@ -114,12 +122,12 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Рельсотрон",
 		"mode": "railgun",
-		"damage": 145.0,
-		"interval": 0.48,
+		"damage": 86.0,
+		"interval": 0.55,
 		"pellets": 1,
 		"range": 220.0,
-		"hs_mult": 2.5,
-		"knockback": 13.5,
+		"hs_mult": 1.45,
+		"knockback": 10.5,
 		"hip_base": 0.75,
 		"hip_move": 0.85,
 		"ads_spread": 0.0,
@@ -136,7 +144,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 const MAX_DMG_LABELS: int = 18
 const GRENADE_SPEED: float = 36.0
 const GRENADE_GRAVITY: float = 18.5
-const GRENADE_BLAST_RADIUS: float = 5.2
+const GRENADE_BLAST_RADIUS: float = 5.0
 
 @export var player_path: NodePath
 @export var camera_path: NodePath
@@ -462,9 +470,9 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 	var base_interval: float = float(spec["interval"])
 	var rate_mult: float = 1.0
 	if overcharged:
-		rate_mult *= 0.68
-	if perf_cool:
 		rate_mult *= 0.80
+	if perf_cool:
+		rate_mult *= 0.84
 	_cooldown = base_interval * rate_mult
 
 	if not overcharged and not perf_cool:
@@ -498,11 +506,11 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 	fired.emit()
 	weapon_fired.emit(_weapon_index)
 
-	var dmg_mul: float = (1.55 if overcharged else 1.0) * (lerpf(0.52, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0)
+	var dmg_mul: float = (1.20 if overcharged else 1.0) * (lerpf(0.38, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0)
 	var mode: String = spec["mode"] as String
 
 	if mode == "grenade":
-		_fire_grenade(float(spec["damage"]) * (1.5 if overcharged else 1.0), spread_deg)
+		_fire_grenade(float(spec["damage"]) * (1.20 if overcharged else 1.0), spread_deg)
 	elif mode == "railgun":
 		_fire_railgun(spec, spread_deg, dmg_mul, muzzle_col)
 	else:
@@ -557,8 +565,10 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 	var any_hit: bool = false
 	var any_hs: bool = false
 	var any_kill: bool = false
-	var brute_killed: bool = false
-	var zombie_dmg_sum: Dictionary = {}
+	var heavy_killed: bool = false
+	var target_dmg_sum: Dictionary = {}
+	var falloff_start: float = float(spec.get("falloff_start", 999.0))
+	var falloff_min: float = float(spec.get("falloff_min", 1.0))
 
 	for _p: int in range(pellets):
 		var forward: Vector3 = _sample_spread_direction(cam_basis, spread_deg)
@@ -575,13 +585,18 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 			hit_pos = result["position"] as Vector3
 			hit_normal = result["normal"] as Vector3
 
-		_check_water_ray(origin, forward, origin.distance_to(hit_pos))
+		var hit_dist: float = origin.distance_to(hit_pos)
+		_check_water_ray(origin, forward, hit_dist)
 		_spawn_tracer(muzzle_pos, hit_pos, tracer_col, radius, 0.075)
+		shot_visual_emitted.emit(_weapon_index, muzzle_pos, hit_pos, hit_normal, false)
 
 		if has_hit:
 			var col_obj: Object = result["collider"] as Object
 			_spawn_surface_impact_fx(hit_pos, hit_normal, tracer_col, col_obj, 1.0)
-			var info: Dictionary = _apply_hit_to_collider(col_obj, base_dmg, hit_pos, hit_normal, hs_mult, knockback)
+			var falloff_mul: float = 1.0
+			if hit_dist > falloff_start:
+				falloff_mul = lerpf(1.0, falloff_min, clampf((hit_dist - falloff_start) / maxf(max_r - falloff_start, 1.0), 0.0, 1.0))
+			var info: Dictionary = _apply_hit_to_collider(col_obj, base_dmg * falloff_mul, hit_pos, hit_normal, hs_mult, knockback)
 			if bool(info["hit"]):
 				any_hit = true
 				var is_hs: bool = bool(info["headshot"])
@@ -590,18 +605,18 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 					any_hs = true
 				if killed:
 					any_kill = true
-					if bool(info["is_brute"]):
-						brute_killed = true
+					if bool(info["is_heavy"]):
+						heavy_killed = true
 				var target_id: int = int(info["id"])
 				if target_id != 0 and float(info["damage"]) > 0.0:
-					if not zombie_dmg_sum.has(target_id):
-						zombie_dmg_sum[target_id] = {"dmg": 0.0, "pos": hit_pos, "crit": false}
-					var rec: Dictionary = zombie_dmg_sum[target_id] as Dictionary
+					if not target_dmg_sum.has(target_id):
+						target_dmg_sum[target_id] = {"dmg": 0.0, "pos": hit_pos, "crit": false}
+					var rec: Dictionary = target_dmg_sum[target_id] as Dictionary
 					rec["dmg"] = float(rec["dmg"]) + float(info["damage"])
 					rec["pos"] = hit_pos
 					rec["crit"] = bool(rec["crit"]) or is_hs
 
-	for rec_var: Variant in zombie_dmg_sum.values():
+	for rec_var: Variant in target_dmg_sum.values():
 		var rec: Dictionary = rec_var as Dictionary
 		_spawn_damage_number(rec["pos"] as Vector3, float(rec["dmg"]), bool(rec["crit"]))
 
@@ -610,8 +625,8 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 		if _crosshair_hud != null:
 			_crosshair_hud.flash_hitmarker(any_hs, any_kill)
 		if any_hs:
-			headshot_scored.emit(any_kill, brute_killed)
-		elif brute_killed:
+			headshot_scored.emit(any_kill, heavy_killed)
+		elif heavy_killed:
 			heavy_kill_hitstop.emit()
 
 
@@ -637,7 +652,7 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 	var any_hit: bool = false
 	var any_hs: bool = false
 	var kills: int = 0
-	var brute_killed: bool = false
+	var heavy_killed: bool = false
 
 	for _step: int in range(8):
 		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cur_origin, end_pos)
@@ -660,10 +675,10 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 				any_hs = true
 			if bool(info["killed"]):
 				kills += 1
-				if bool(info["is_brute"]):
-					brute_killed = true
+				if bool(info["is_heavy"]):
+					heavy_killed = true
 			if float(info["damage"]) > 0.0:
-				_spawn_damage_number(hit_pos, float(info["damage"]), bool(info["headshot"]) or float(info["damage"]) >= 95.0)
+				_spawn_damage_number(hit_pos, float(info["damage"]), bool(info["headshot"]) or float(info["damage"]) >= 85.0)
 			if collider is CollisionObject3D:
 				exclude_list.append((collider as CollisionObject3D).get_rid())
 			cur_origin = hit_pos + forward * 0.25
@@ -672,16 +687,16 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 
 	_check_water_ray(origin, forward, origin.distance_to(final_hit_pos))
 	_spawn_tracer(muzzle_pos, final_hit_pos, tracer_col, radius, 0.22)
-	# Bright white core beam for crisp railgun silhouette.
 	_spawn_tracer(muzzle_pos, final_hit_pos, Color(1.0, 0.96, 1.0, 0.95), radius * 0.42, 0.14)
+	shot_visual_emitted.emit(_weapon_index, muzzle_pos, final_hit_pos, -forward, true)
 
 	if any_hit:
 		hit_target.emit()
 		if _crosshair_hud != null:
 			_crosshair_hud.flash_hitmarker(any_hs, kills > 0)
 		if any_hs:
-			headshot_scored.emit(kills > 0, brute_killed)
-		if kills >= 2 or brute_killed:
+			headshot_scored.emit(kills > 0, heavy_killed)
+		if kills >= 2 or heavy_killed:
 			heavy_kill_hitstop.emit()
 
 
@@ -729,7 +744,9 @@ func _fire_grenade(blast_damage: float, spread_deg: float) -> void:
 		"life": 3.2,
 		"damage": blast_damage,
 		"spin": 0.0,
+		"visual_only": false,
 	})
+	grenade_fired_net.emit(start_pos, launch_vel)
 
 
 func _disable_shadows_recursive(node: Node) -> void:
@@ -782,22 +799,34 @@ func _update_grenades(delta: float) -> void:
 		if not hit.is_empty():
 			var hit_pos: Vector3 = hit["position"] as Vector3
 			var hit_up: Vector3 = (center - hit_pos).normalized()
+			var vis_only: bool = bool(g.get("visual_only", false))
 			node.queue_free()
 			_active_grenades.remove_at(i)
-			_detonate_plasma_grenade(hit_pos, hit_up, dmg)
+			if vis_only:
+				_spawn_grenade_blast_fx(hit_pos, hit_up)
+			else:
+				_detonate_plasma_grenade(hit_pos, hit_up, dmg)
 		elif hit_water:
 			var w_up: Vector3 = (center - next_pos).normalized()
+			var vis_only_w: bool = bool(g.get("visual_only", false))
 			if _water_sphere != null:
 				_water_sphere.spawn_splash(next_pos, w_up, 1.35)
 				water_hit.emit()
 			node.queue_free()
 			_active_grenades.remove_at(i)
-			_detonate_plasma_grenade(next_pos, w_up, dmg)
+			if vis_only_w:
+				_spawn_grenade_blast_fx(next_pos, w_up)
+			else:
+				_detonate_plasma_grenade(next_pos, w_up, dmg)
 		elif life <= 0.0:
 			var exp_up: Vector3 = (center - pos).normalized()
+			var vis_only_t: bool = bool(g.get("visual_only", false))
 			node.queue_free()
 			_active_grenades.remove_at(i)
-			_detonate_plasma_grenade(pos, exp_up, dmg)
+			if vis_only_t:
+				_spawn_grenade_blast_fx(pos, exp_up)
+			else:
+				_detonate_plasma_grenade(pos, exp_up, dmg)
 		else:
 			g["pos"] = next_pos
 			g["vel"] = vel
@@ -832,7 +861,7 @@ func _detonate_plasma_grenade(origin: Vector3, up_dir: Vector3, max_dmg: float) 
 	var seen_ids: Dictionary = {}
 	var any_hit: bool = false
 	var any_kill: bool = false
-	var brute_killed: bool = false
+	var heavy_killed: bool = false
 
 	for h: Dictionary in hits:
 		var col: Object = h.get("collider") as Object
@@ -855,24 +884,24 @@ func _detonate_plasma_grenade(origin: Vector3, up_dir: Vector3, max_dmg: float) 
 
 		var target_pos: Vector3 = (col as Node3D).global_position if col is Node3D else origin
 		var dist_t: float = target_pos.distance_to(origin)
-		var falloff: float = lerpf(1.0, 0.35, clampf(dist_t / GRENADE_BLAST_RADIUS, 0.0, 1.0))
+		var falloff: float = lerpf(1.0, 0.32, clampf(dist_t / GRENADE_BLAST_RADIUS, 0.0, 1.0))
 		var blast_dmg: float = max_dmg * falloff
 		var push_n: Vector3 = (origin - target_pos).normalized() if dist_t > 0.05 else -up_dir
-		var info: Dictionary = _apply_hit_to_collider(col, blast_dmg, target_pos + up_dir * 0.8, push_n, 1.0, 11.5 * falloff)
+		var info: Dictionary = _apply_hit_to_collider(col, blast_dmg, target_pos + up_dir * 0.8, push_n, 1.0, 10.5 * falloff)
 		if bool(info["hit"]):
 			any_hit = true
 			if bool(info["killed"]):
 				any_kill = true
-				if bool(info["is_brute"]):
-					brute_killed = true
+				if bool(info["is_heavy"]):
+					heavy_killed = true
 			if float(info["damage"]) > 0.0:
-				_spawn_damage_number(target_pos + up_dir * 1.4, float(info["damage"]), float(info["damage"]) >= 90.0)
+				_spawn_damage_number(target_pos + up_dir * 1.4, float(info["damage"]), float(info["damage"]) >= 68.0)
 
 	if any_hit:
 		hit_target.emit()
 		if _crosshair_hud != null:
 			_crosshair_hud.flash_hitmarker(any_kill, any_kill)
-		if brute_killed:
+		if heavy_killed:
 			heavy_kill_hitstop.emit()
 
 	if _player != null:
@@ -956,8 +985,9 @@ func trigger_gravity_slam(origin: Vector3, up_dir: Vector3) -> void:
 		seen_ids[cid] = true
 		var t_pos: Vector3 = (col as Node3D).global_position if col is Node3D else origin
 		var dist_t: float = t_pos.distance_to(origin)
+		var falloff_s: float = lerpf(1.0, 0.41, clampf(dist_t / SLAM_RADIUS, 0.0, 1.0))
 		var push_n: Vector3 = (origin - t_pos).normalized() if dist_t > 0.05 else -up_dir
-		var info: Dictionary = _apply_hit_to_collider(col, 88.0, t_pos + up_dir * 0.8, push_n, 1.0, 15.5)
+		var info: Dictionary = _apply_hit_to_collider(col, 68.0 * falloff_s, t_pos + up_dir * 0.8, push_n, 1.0, 14.5 * falloff_s)
 		if bool(info["hit"]):
 			any_hit = true
 			if bool(info["killed"]):
@@ -968,6 +998,12 @@ func trigger_gravity_slam(origin: Vector3, up_dir: Vector3) -> void:
 	if any_hit and _crosshair_hud != null:
 		_crosshair_hud.flash_hitmarker(true, any_kill)
 
+	slam_triggered_net.emit(origin, up_dir)
+	spawn_remote_slam_fx(origin, up_dir)
+
+
+func spawn_remote_slam_fx(origin: Vector3, up_dir: Vector3) -> void:
+	const SLAM_RADIUS: float = 6.8
 	var scene_root: Node = get_tree().current_scene
 	if scene_root == null:
 		return
@@ -1009,11 +1045,51 @@ func _spawn_impact_pool(preset_path: String, node_name: String) -> Node:
 	return node
 
 
+func spawn_remote_tracer_fx(weapon_idx: int, muzzle_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, is_rail: bool) -> void:
+	var idx: int = clampi(weapon_idx, 0, WEAPON_SPECS.size() - 1)
+	var spec: Dictionary = WEAPON_SPECS[idx]
+	var col: Color = spec["color"] as Color
+	var rad: float = float(spec["radius"])
+	_spawn_tracer(muzzle_pos, hit_pos, col, rad, 0.22 if is_rail else 0.075)
+	if is_rail:
+		_spawn_tracer(muzzle_pos, hit_pos, Color(1.0, 0.96, 1.0, 0.95), rad * 0.42, 0.14)
+	_spawn_impact_spark(hit_pos, hit_normal, col)
+
+
+func spawn_remote_grenade_fx(start_pos: Vector3, launch_vel: Vector3) -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+	var g_root: Node3D = Node3D.new()
+	g_root.name = "RemotePlasmaGrenade"
+	if _grenade_packed != null:
+		var gm: Node3D = _grenade_packed.instantiate() as Node3D
+		if gm != null:
+			_disable_shadows_recursive(gm)
+			g_root.add_child(gm)
+	var halo: MeshInstance3D = MeshInstance3D.new()
+	halo.mesh = _grenade_halo_mesh
+	halo.material_override = _grenade_halo_mat
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g_root.add_child(halo)
+	scene_root.add_child(g_root)
+	g_root.global_position = start_pos
+	_active_grenades.append({
+		"node": g_root,
+		"pos": start_pos,
+		"vel": launch_vel,
+		"life": 3.2,
+		"damage": 0.0,
+		"spin": 0.0,
+		"visual_only": true,
+	})
+
+
 func _resolve_surface_type(collider: Object) -> StringName:
 	if collider is SphereTarget:
 		return &"metal"
-	if collider is ZombieNPC:
-		return &"metal" if (collider as ZombieNPC).archetype == ZombieNPC.Archetype.BRUTE else &""
+	if collider is RemotePlayer or collider is RemotePlayer.RemoteHeadHitbox:
+		return &"metal"
 	if collider is DestructibleProp:
 		return &"metal" if (collider as DestructibleProp).kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL else &"wood"
 	if collider is Node:
@@ -1062,21 +1138,28 @@ func _apply_hit_to_collider(
 				target = parent
 
 	if target == null:
-		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_brute": false, "id": 0}
+		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_heavy": false, "id": 0}
 
-	if target is ZombieNPC:
-		var res: Dictionary = (target as ZombieNPC).on_hit(dmg, hit_pos, hit_normal, hs_mult, knockback)
+	if target is RemotePlayer or target is RemotePlayer.RemoteHeadHitbox:
+		var res: Dictionary = target.call("on_hit", dmg, hit_pos, hit_normal, hs_mult, knockback) as Dictionary
+		var final_d: float = float(res.get("damage", dmg))
+		var is_hs: bool = bool(res.get("headshot", false))
+		var victim_id: int = int(res.get("peer_id", 0))
+		if victim_id > 0:
+			var push_dir: Vector3 = (hit_pos - (_player.global_position if _player != null else hit_pos)).normalized()
+			var kb_vec: Vector3 = push_dir * knockback
+			remote_player_hit.emit(victim_id, final_d, is_hs, _weapon_index, kb_vec, _player.global_position if _player != null else hit_pos)
 		return {
-			"hit": true,
-			"damage": float(res.get("damage", dmg)),
-			"headshot": bool(res.get("headshot", false)),
+			"hit": bool(res.get("hit", true)),
+			"damage": final_d,
+			"headshot": is_hs,
 			"killed": bool(res.get("killed", false)),
-			"is_brute": bool(res.get("is_brute", false)),
+			"is_heavy": false,
 			"id": target.get_instance_id(),
 		}
 
 	target.call("on_hit", dmg, hit_pos, hit_normal)
-	return {"hit": true, "damage": dmg, "headshot": false, "killed": false, "is_brute": false, "id": target.get_instance_id()}
+	return {"hit": true, "damage": dmg, "headshot": false, "killed": false, "is_heavy": false, "id": target.get_instance_id()}
 
 
 func _spawn_damage_number(world_pos: Vector3, amount: float, is_crit: bool) -> void:

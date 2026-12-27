@@ -40,13 +40,6 @@ func _process(delta: float) -> void:
 			score_changed.emit(_score, _destroyed_count, _combo)
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		var ke: InputEventKey = event as InputEventKey
-		if ke.pressed and not ke.echo and ke.keycode == KEY_R:
-			reset_round()
-
-
 func reset_round() -> void:
 	for child: Node in get_children():
 		child.queue_free()

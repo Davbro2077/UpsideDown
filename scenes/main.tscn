@@ -12,7 +12,7 @@
 [ext_resource type="Script" path="res://scripts/world/water_sphere.gd" id="10_water"]
 [ext_resource type="Script" path="res://scripts/world/sun_god_rays.gd" id="11_god_rays"]
 [ext_resource type="Script" path="res://scripts/world/sky_clouds.gd" id="12_clouds"]
-[ext_resource type="Script" path="res://scripts/world/zombie_spawner.gd" id="13_zombies"]
+[ext_resource type="Script" path="res://scripts/world/building_spawner.gd" id="13_buildings"]
 [ext_resource type="Script" path="res://scripts/world/gravity_geyser_spawner.gd" id="14_geysers"]
 
 [sub_resource type="Environment" id="Environment_main"]
@@ -189,14 +189,18 @@ visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
 process_material = SubResource("ParticleProcessMaterial_wind")
 draw_pass_1 = SubResource("BoxMesh_wind")
 
-[node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
-script = ExtResource("2_grass")
-hollow_sphere_path = NodePath("../HollowSphere")
-
 [node name="GravityGeyserSpawner" type="Node3D" parent="."]
 script = ExtResource("14_geysers")
 hollow_sphere_path = NodePath("../HollowSphere")
 player_path = NodePath("../Player")
+
+[node name="BuildingSpawner" type="Node3D" parent="."]
+script = ExtResource("13_buildings")
+hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
+script = ExtResource("2_grass")
+hollow_sphere_path = NodePath("../HollowSphere")
 
 [node name="PropScatter" type="Node3D" parent="." unique_id=1313950082]
 script = ExtResource("3_props")
@@ -213,11 +217,7 @@ hollow_sphere_path = NodePath("../HollowSphere")
 script = ExtResource("6_targets")
 hollow_sphere_path = NodePath("../HollowSphere")
 
-[node name="ZombieSpawner" type="Node3D" parent="."]
-script = ExtResource("13_zombies")
-hollow_sphere_path = NodePath("../HollowSphere")
-player_path = NodePath("../Player")
-water_sphere_path = NodePath("../WaterSphere")
+[node name="RemotePlayers" type="Node3D" parent="."]
 
 [node name="SFXManager" type="Node" parent="."]
 script = ExtResource("7_sfx")

@@ -366,3 +366,22 @@ UpsideDown/
 - **Мягкая гамма (`scenes/main.tscn`, `scenes/ui/main_menu.tscn`):** `SunLight = 1.68`, `tonemap_exposure = 0.91`, `ambient_light_energy = 0.44`, `glow_intensity = 0.42`, `glow_hdr_threshold = 1.22`, `adjustment_brightness = 0.95`, `adjustment_contrast = 1.05`, `adjustment_saturation = 1.08`.
 - **Спокойные блики воды (`shaders/ghibli_water.gdshader`):** `ROUGHNESS = 0.34`, `SPECULAR = 0.24`, `fresnel * 0.32` (`pow 3.4`), `caustic * 0.36`, `glint = smoothstep(0.974, 0.994, ndh) * 0.52`, `EMISSION = glint * 0.26 + caustic * 0.08`.
 - **Проверки:** `--headless` (`0` ошибок) и визуальный осмотр 2 Vulkan GPU-скриншотов (`GTX 1660 SUPER`, `1280×720`) — чистые бочки без ряби и пересвета, комфортная гамма и мягкие блики озёр.
+
+
+## 31. Полный переход на сетевой PvP-мультиплеер (ENet), проходимые здания, баланс оружия и Windows `.exe` (Шаг 29)
+- **Полное удаление зомби и синхронное переименование (Правило 15):** удалены `scripts/world/zombie_spawner.gd`, `scripts/world/zombie_npc.gd`, `assets/models/characters/kenney_graveyard/`, `assets/models/blender/brute_armor.glb`; переименованы `icon_zombie_skull.*` → `icon_elim_skull.*` (`.png`, `.aseprite`, концепт); удалена настройка `max_active_zombies` из `GameSettings` (заменена на `player_nickname`, `player_color_index`, `last_join_ip`, `network_port = 7777`); из `SFXManager` удалены звуки зомби и добавлены `play_elim_confirm()`, `play_respawn()` и 3D-позиционный `play_remote_shot_3d()`. Проверка grep по `scripts/` и `scenes/` вернула `0` совпадений.
+- **Проходимые тактические здания (`BuildingSpawner`, `assets/models/buildings/`):** добавлены CC0-ассеты Kenney **Space Station Kit** (`19` GLB) и **Building Kit** (`11` GLB). `BuildingSpawner` детерминированно (`scatter_seed = 505`) ставит **`10` зданий** (3 архетипа: бункер `7.6×7.6`, павильон `8.4×6.8`, форпост-склад `7.6×7.6`) с заглублённым фундаментом, широкими открытыми проёмами (`2.8×3.15 м`), бойницами, пандусами, крышей против кросс-сферных снайперов, точными раздельными `BoxShape3D`-коллайдерами и интерьерным укрытием. `GrassScatter` очищает траву внутри площадок зданий.
+- **ENet-мультиплеер (`scripts/net/network_manager.gd`, `scripts/net/remote_player.gd`, `scripts/main.gd`):**
+  - Автозагрузка `NetworkManager` (`SOLO`, `HOST`, `CLIENT`, порт `7777` UDP, до `8` игроков, 6 цветов брони, автоопределение LAN/VPN IP).
+  - `RemotePlayer` (слой коллизий `16`): полная 3D-модель `scifi_hero.glb` (и `HeroLowerBody`, и `HeroUpperShadow` с `SHADOW_CASTING_SETTING_ON`), визор и акценты цвета команды, активный 3D-бластер на кости `hand_r`, луч крюка-кошки, никнейм и полоска HP над головой, раздельные хитбоксы тела и головы (`HeadHitbox`).
+  - Синхронизация поз/оружия/крюка (`30 Hz`, с проверкой `CONNECTION_CONNECTED`), RPC трассеров/гранат/грави-ударов, хост-валидированный урон, киллфид, автоматическое возрождение через `3.0 с` внутри случайного безопасного здания со щитом `2.0 с`.
+- **Удаление рестарта с `R`:** убран скрытый обработчик `KEY_R` из `TargetSpawner` и `Ctrl+R` из `main.gd`. `R` отвечает исключительно за активное охлаждение; перезапуск раунда перенесён на `F5` (`assets/ui/controls/f5_white.png`) и полностью заблокирован в сетевых матчах (кнопка рестарта в паузе скрывается).
+- **PvP-баланс оружия (база `100 HP`, `WeaponShooter.WEAPON_SPECS`):**
+  - `#1 Карабин`: `19.0` тело / `×1.75` голова (`33.25`).
+  - `#2 Плазменный ПП`: `11.5` тело / `×1.55` голова, затухание `1.0 → 0.65` после `38 м`.
+  - `#3 Дробовик-импульс`: `8 × 11.5` (`92` тело) / `×1.35` голова (`124` в упор).
+  - `#4 Гранатомёт сферы`: `78.0` взрыв (`5.0 м`, безопасный rocket-jump).
+  - `#5 Винтовка DMR`: `36.0` тело / `×1.85` голова (`66.6`).
+  - `#6 Рельсотрон`: `86.0` тело / `×1.45` голова (`124.7` — ваншот **только** в голову при полном заряде).
+  - Грави-удар: `68.0` макс.; взрывная бочка: `85.0` макс.; энергозаряд: `+35 HP`, интервал `×0.80`; регенерация вне боя `12 HP/с` через `5 с`.
+- **UI и Windows `.exe` сборка:** в `MainMenu` добавлено PvP-лобби (ник, цвет, порт, IP с кнопкой `КОПИР.`, хост/подключение); в `CrosshairHUD` — киллфид, таблица бойцов по `Tab`, баннер возрождения, IP в паузе и индикатор щита; в `SphericalRadar` — квадраты зданий и точки соперников. Извлечён официальный шаблон `windows_release_x86_64.exe` Godot `4.8.stable` на диск `D:`, настроены `export_presets.cfg`, `build/.gdignore` и `.gitignore` (`/build/`), собраны `build/win64/UpsideDown.exe`, `UpsideDown.pck`, инструкция `КАК_ИГРАТЬ_ПО_СЕТИ.txt` и архив `build/UpsideDown_Win64_Multiplayer.zip`.

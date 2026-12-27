@@ -5,7 +5,8 @@ const RADAR_RANGE: float = 68.0
 const RADAR_RADIUS: float = 58.0
 
 var player: PlayerController = null
-var zombie_spawner: ZombieSpawner = null
+var building_spawner: BuildingSpawner = null
+var remote_players_root: Node = null
 var geyser_spawner: GravityGeyserSpawner = null
 var shooter_props: ShooterPropSpawner = null
 
@@ -99,6 +100,13 @@ func _draw() -> void:
 	var p_right: Vector3 = player.global_transform.basis.x.normalized()
 	var p_fwd: Vector3 = -player.global_transform.basis.z.normalized()
 
+	# Enterable tactical buildings (steel-blue hollow squares)
+	if building_spawner != null and is_instance_valid(building_spawner):
+		for b_pos: Vector3 in building_spawner.get_building_positions():
+			var pt_b: Vector2 = _project_point(b_pos, p_pos, p_right, p_fwd, c, r)
+			draw_rect(Rect2(pt_b - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), Color(0.16, 0.36, 0.56, 0.45), true)
+			draw_rect(Rect2(pt_b - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), Color(0.45, 0.85, 1.0, 0.78), false, 1.1)
+
 	# Gravity geysers (cyan double rings)
 	if geyser_spawner != null and is_instance_valid(geyser_spawner):
 		for g_pos: Vector3 in geyser_spawner.get_geyser_positions():
@@ -107,48 +115,31 @@ func _draw() -> void:
 			draw_circle(pt, 1.5, Color(0.75, 1.0, 1.0, 0.92))
 
 	# Energy pickups (emerald diamonds)
-	var pickup_roots: Array[Node] = []
 	if shooter_props != null and is_instance_valid(shooter_props):
 		var pr1: Node = shooter_props.get_node_or_null("EnergyPickups")
 		if pr1 != null:
-			pickup_roots.append(pr1)
-	if zombie_spawner != null and is_instance_valid(zombie_spawner):
-		var pr2: Node = zombie_spawner.get_node_or_null("ZombiePickups")
-		if pr2 != null:
-			pickup_roots.append(pr2)
-	for pr: Node in pickup_roots:
-		for child: Node in pr.get_children():
-			if child is Node3D and is_instance_valid(child):
-				var pt_p: Vector2 = _project_point((child as Node3D).global_position, p_pos, p_right, p_fwd, c, r)
-				_draw_diamond(pt_p, 3.6, Color(0.28, 1.0, 0.56, 0.98), Color(0.02, 0.14, 0.08, 0.9))
+			for child: Node in pr1.get_children():
+				if child is Node3D and is_instance_valid(child):
+					var pt_p: Vector2 = _project_point((child as Node3D).global_position, p_pos, p_right, p_fwd, c, r)
+					_draw_diamond(pt_p, 3.6, Color(0.28, 1.0, 0.56, 0.98), Color(0.02, 0.14, 0.08, 0.9))
 
-	# Active zombies (solid on floor hemisphere, hollow ring on upper/ceiling hemisphere)
-	if zombie_spawner != null and is_instance_valid(zombie_spawner):
-		var zombies: Array[ZombieNPC] = zombie_spawner.get_active_zombies()
-		for z: ZombieNPC in zombies:
-			if not is_instance_valid(z):
+	# Live opponent players (solid dot on floor hemisphere, hollow ring on upper/ceiling hemisphere)
+	if remote_players_root != null and is_instance_valid(remote_players_root):
+		for node: Node in remote_players_root.get_children():
+			if not (node is RemotePlayer) or not is_instance_valid(node):
 				continue
-			var z_pos: Vector3 = z.global_position
-			var overhead: bool = (z_pos - p_pos).dot(p_up) > 22.0
-			var pt_z: Vector2 = _project_point(z_pos, p_pos, p_right, p_fwd, c, r)
+			var rp: RemotePlayer = node as RemotePlayer
+			if rp.is_dead:
+				continue
+			var r_pos: Vector3 = rp.global_position
+			var overhead: bool = (r_pos - p_pos).dot(p_up) > 22.0
+			var pt_r: Vector2 = _project_point(r_pos, p_pos, p_right, p_fwd, c, r)
 			var col: Color = Color(1.0, 0.30, 0.24, 0.98)
-			var dot_r: float = 3.4
-			if z.archetype == ZombieNPC.Archetype.BRUTE:
-				col = Color(1.0, 0.18, 0.22, 1.0)
-				dot_r = 5.0
-				if overhead:
-					draw_arc(pt_z, dot_r + 0.5, 0.0, TAU, 4, col, 1.8)
-				else:
-					_draw_diamond(pt_z, dot_r, col, Color(0.2, 0.02, 0.04, 0.85))
-				continue
-			elif z.archetype == ZombieNPC.Archetype.RUNNER:
-				col = Color(1.0, 0.76, 0.22, 0.98)
-				dot_r = 3.2
 			if overhead:
-				draw_arc(pt_z, dot_r + 0.7, 0.0, TAU, 12, col, 1.7, true)
+				draw_arc(pt_r, 4.8, 0.0, TAU, 12, col, 1.8, true)
 			else:
-				draw_circle(pt_z, dot_r + 0.8, Color(0.08, 0.02, 0.02, 0.65))
-				draw_circle(pt_z, dot_r, col)
+				draw_circle(pt_r, 4.6, Color(0.08, 0.02, 0.02, 0.72))
+				draw_circle(pt_r, 3.6, col)
 
 	# Player center chevron
 	_draw_player_chevron(c)

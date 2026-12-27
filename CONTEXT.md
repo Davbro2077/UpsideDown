@@ -1,31 +1,28 @@
 # CONTEXT — UpsideDown
 
 - **Проект:** `d:\Work\Projects\UpsideDown` (`https://github.com/Davbro2077/UpsideDown`, ветка `main`)
-- **Движок:** Godot 4.8 (`Forward Plus`, Vulkan 1.4.357, `Jolt Physics`, `GTX 1660 SUPER`)
-- **Актуальный завершённый этап:** **Шаг 28 — Исправление ряби шейдеров на бочках, мягкая гамма и спокойные блики воды** (выполнено и отправлено в `origin/main`)
+- **Движок:** Godot 4.8 (`Forward Plus`, Vulkan 1.4.357, `Jolt Physics`, `ENetMultiplayerPeer`, `GTX 1660 SUPER`)
+- **Актуальный завершённый этап:** **Шаг 29 — Сетевой PvP-режим (ENet), проходимые здания, удаление зомби, баланс оружия и Windows `.exe` сборка** (выполнено и отправлено в `origin/main`)
 
-## Что сделано в Шаге 24
-1. **Шрифты и готовые UI-ассеты:**
-   - `assets/ui/fonts/RussoOne-Regular.ttf` и `Exo2-Variable.ttf` (SIL OFL, полная кириллица + `OFL_*.txt`).
-   - Kenney `UI Pack: Sci-Fi` (CC0) в `assets/ui/scifi/`.
-   - `assets/ui/controls/q_white.png` (`56×56`, в стиле RhosGFX; удалён fallback `__badge:Q__`).
-2. **Blender 5.3.1 MCP (`assets/ui/weapons/`):**
-   - `blaster_icon_0..5.png` (6 бластеров 1:1 к viewmodel), `grapple_claw_icon.png`, `hollow_planet_emblem.png` (гладкий Boolean-срез сферы с солнцем и орбитальными кольцами).
-3. **Aseprite 1.3.17 MCP (`image-generator` → `assets/concepts/` → `aseprite_source/` → `assets/ui/icons/`):**
-   - `icon_hp_shield.png`, `icon_zombie_skull.png`, `icon_score_star.png`, `icon_overcharge_bolt.png` (`64×64` RGBA, чистая альфа, `.gdignore` в `assets/concepts/` и `aseprite_source/`).
-4. **Шейдеры, тема и экраны:**
-   - `shaders/ui_scifi_panel.gdshader` (`fwidth(UV)` для идеальных 45° скошенных углов на любом разрешении).
-   - `scripts/ui/ui_theme_helper.gd` (`UIThemeHelper`: `Theme`, `HSlider`, 9-patch кнопки, пропорциональные иконки клавиш).
-   - `scripts/ui/spherical_radar.gd` (`136×136`, sweep-луч, безель, деления, индикация пол/потолок/громилы/гейзеры/энергопаки).
-   - `scripts/ui/crosshair_hud.gd` (4 изолированных угла, 3D-иконка оружия и слоты `1..6`, сегментированный HP, энергозаряд, модуль крюка `Q`, прицел по архетипам оружия, модальные экраны паузы/управления/смерти; низ-центр пуст).
-   - `scripts/ui/main_menu.gd` (бренд-карточка с эмблемой полой планеты + правая панель настроек и управления).
-   - `scripts/player/weapon_shooter.gd` (`RussoOne-Regular.ttf` для 3D-цифр урона).
-   - `project.godot`: `[display]` `1280×720`, `canvas_items`, `expand`.
+## Ключевые системы после Шага 29
+1. **Сеть и персонажи:**
+   - `scripts/net/network_manager.gd` (autoload `NetworkManager`): `SOLO` / `HOST` / `CLIENT`, UDP порт `7777`, до `8` игроков, 6 цветов брони, автоопределение LAN/Radmin VPN IP.
+   - `scripts/net/remote_player.gd` (`RemotePlayer`, слой `16`): полная 3D-модель `scifi_hero.glb` (обе части тела видимы с тенями), активный бластер на `hand_r`, крюк-кошка, ник + HP-бар, раздельные `HeadHitbox` и капсула тела.
+   - `scripts/main.gd`: `30 Hz` синхронизация, RPC трассеров/гранат/грави-ударов, хост-валидированный урон, киллфид, таблица бойцов по `Tab`, автовозрождение через `3.0 с` внутри случайного здания со щитом `2.0 с`.
+2. **Мир и здания:**
+   - `assets/models/buildings/` (CC0 Kenney **Space Station Kit** + **Building Kit**).
+   - `scripts/world/building_spawner.gd`: `10` детерминированных проходимых аванпостов (3 архетипа, проёмы `2.8×3.15 м`, бойницы, пандусы, крыши, раздельные `BoxShape3D`-коллайдеры). `GrassScatter` очищает траву внутри зданий.
+3. **Удаление зомби и ребинд рестарта:**
+   - Зомби полностью удалены (`ZOMBIE_REFS=0`); `icon_zombie_skull.*` → `icon_elim_skull.*`.
+   - `R` — только активное охлаждение; сброс раунда перенесён на `F5` (`assets/ui/controls/f5_white.png`) только в Соло-режиме (в PvP отключён).
+4. **Баланс PvP (`100 HP`):** Карабин `19 / ×1.75`, ПП `11.5 / ×1.55`, Дробовик `8×11.5 / ×1.35`, Гранатомёт `78`, DMR `36 / ×1.85`, Рельсотрон `86 / ×1.45` (ваншот только в голову при полном заряде).
+5. **Готовая сборка (диск `D:`, в `.gitignore`):**
+   - `d:\Work\Projects\UpsideDown\build\win64\UpsideDown.exe` + `UpsideDown.pck` + `КАК_ИГРАТЬ_ПО_СЕТИ.txt`
+   - `d:\Work\Projects\UpsideDown\build\UpsideDown_Win64_Multiplayer.zip`
+   - Шаблон экспорта: `D:\Work\Godot\editor_data\export_templates\4.8.stable\windows_release_x86_64.exe`
 
 ## Проверки
-- `--headless --import` и `_tmp_verify_ui_headless.gd`: `16/16` ресурсов OK, `0` ошибок.
-- GPU-проверка 4 скриншотов на `GTX 1660 SUPER` (`1280×720`): `OVERLAPS=0 OUT_OF_BOUNDS=0` в `main_menu.tscn` и `main.tscn`, визуально проверены прозрачность иконок, углы панелей и кириллица.
-- Все временные файлы `_tmp_*` удалены.
-
-## Что можно делать дальше
-- Ожидание одобрения пользователя на следующий шаг (например, правки по балансу/геймплею, звуки UI hover, волны/босс, либо оптимизация draw calls / FPS).
+- Zero-zombie grep: `0` совпадений.
+- `--headless` и реальный 2-процессный ENet E2E-тест: `16/16 PASS`.
+- Vulkan GPU-скриншоты: лобби PvP, проходимое здание, полный `RemotePlayer` с рельсотроном, киллфид, радар со зданиями и врагами.
+- Дымовой запуск `UpsideDown.exe --headless --quit-after 3`: exit `0`, без ошибок.

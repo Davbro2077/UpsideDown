@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://scripts/world/grass_scatter.gd" id="7_grass"]
 [ext_resource type="Script" path="res://scripts/world/prop_scatter.gd" id="8_props"]
 [ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="9_sfx"]
+[ext_resource type="Script" path="res://scripts/world/building_spawner.gd" id="10_buildings"]
 
 [sub_resource type="Environment" id="Environment_menu"]
 background_mode = 1
@@ -157,6 +158,12 @@ omni_attenuation = 0.0
 script = ExtResource("6_clouds")
 central_sun_path = NodePath("../CentralSun")
 cloud_count = 14
+
+[node name="BuildingSpawner" type="Node3D" parent="."]
+script = ExtResource("10_buildings")
+hollow_sphere_path = NodePath("../HollowSphere")
+create_colliders = false
+building_count = 8
 
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
 script = ExtResource("7_grass")

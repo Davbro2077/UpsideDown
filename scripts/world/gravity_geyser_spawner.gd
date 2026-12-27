@@ -260,9 +260,6 @@ func _on_body_entered_geyser(body: Node3D, geyser_up: Vector3) -> void:
 	if body is PlayerController:
 		(body as PlayerController).launch_from_geyser(geyser_up, launch_speed)
 		geyser_launched.emit()
-	elif body is ZombieNPC:
-		var z: ZombieNPC = body as ZombieNPC
-		z.velocity += geyser_up * 31.5
 
 
 func _style_geyser_node(node: Node, toon_sh: Shader, mat_cache: Dictionary, glow_mat: Material) -> void:
