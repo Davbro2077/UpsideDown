@@ -6,6 +6,7 @@
 script = ExtResource("1_sphere")
 
 [node name="SphereMeshInstance" type="MeshInstance3D" parent="." unique_id=397253444]
+cast_shadow = 0
 
 [node name="SphereCollider" type="StaticBody3D" parent="." unique_id=1619066423]
 

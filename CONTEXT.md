@@ -2,7 +2,7 @@
 
 - **Проект:** `d:\Work\Projects\UpsideDown` (`https://github.com/Davbro2077/UpsideDown`, ветка `main`)
 - **Движок:** Godot 4.8 (`Forward Plus`, Vulkan 1.4.357, `Jolt Physics`, `ENetMultiplayerPeer`, `GTX 1660 SUPER`)
-- **Актуальный завершённый этап:** **Шаг 30 — Глубокая GPU/CPU оптимизация (`~70 FPS → 159 FPS` на `1920×1080`, `DC ~616 → 380–420`)** (выполнено и отправлено в `origin/main`)
+- **Актуальный завершённый этап:** **Шаг 31 — Исправление ряби (shadow acne) и теней без потери FPS (`1080p` спавн `163 FPS`, `720p` `236 FPS`, чистые `4096` Cube Map тени)** (выполнено и отправлено в `origin/main`)
 
 ## Ключевые системы после Шага 29
 1. **Сеть и персонажи:**

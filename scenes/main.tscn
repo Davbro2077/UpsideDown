@@ -142,13 +142,13 @@ mesh = SubResource("SphereMesh_halo")
 light_color = Color(1, 0.92, 0.74, 1)
 light_energy = 1.68
 shadow_enabled = true
-shadow_bias = 0.05
-shadow_normal_bias = 1.25
-shadow_blur = 1.75
-shadow_opacity = 0.86
+shadow_bias = 0.06
+shadow_normal_bias = 1.45
+shadow_blur = 1.65
+shadow_opacity = 0.85
 omni_range = 195.0
 omni_attenuation = 0.0
-omni_shadow_mode = 0
+omni_shadow_mode = 1
 
 [node name="AmbientParticles" type="GPUParticles3D" parent="CentralSun"]
 cast_shadow = 0
