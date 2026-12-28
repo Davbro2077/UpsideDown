@@ -6,6 +6,10 @@ signal local_hit_reported(victim_peer_id: int, damage: float, is_headshot: bool,
 const HERO_GLB_PATH: String = "res://assets/models/characters/player/scifi_hero.glb"
 const STANDING_HEIGHT: float = 2.35
 const CAPSULE_RADIUS: float = 0.44
+const OUTLINE_SHADER_PATH: String = "res://shaders/enemy_outline.gdshader"
+const OUTLINE_ENEMY_COLOR: Color = Color(1.0, 0.14, 0.14, 1.0)
+const OUTLINE_SHIELD_COLOR: Color = Color(0.28, 0.92, 1.0, 1.0)
+const OUTLINE_HIT_COLOR: Color = Color(1.0, 0.92, 0.80, 1.0)
 
 
 class RemoteHeadHitbox extends StaticBody3D:
@@ -52,6 +56,8 @@ var _all_meshes: Array[MeshInstance3D] = []
 var _visor_mat: StandardMaterial3D = null
 var _shield_shell: MeshInstance3D = null
 var _hit_flash_timer: float = 0.0
+var _outline_mat: ShaderMaterial = null
+var _outline_state: int = -1
 
 var _label_root: Node3D = null
 var _name_label: Label3D = null
@@ -188,6 +194,7 @@ func _process(delta: float) -> void:
 	_update_hitboxes()
 	_update_animation()
 	_update_hit_flash(delta)
+	_update_outline_color()
 	_update_grapple_visual()
 	_apply_alive_visuals()
 
@@ -330,6 +337,41 @@ func _build_full_hero_model() -> void:
 	_equip_weapon_visual(0)
 
 
+func _get_outline_mat() -> ShaderMaterial:
+	if _outline_mat != null:
+		return _outline_mat
+	if not ResourceLoader.exists(OUTLINE_SHADER_PATH):
+		return null
+	var sh: Shader = load(OUTLINE_SHADER_PATH) as Shader
+	if sh == null:
+		return null
+	_outline_mat = ShaderMaterial.new()
+	_outline_mat.shader = sh
+	_outline_mat.set_shader_parameter("outline_color", OUTLINE_ENEMY_COLOR)
+	_outline_state = 0
+	return _outline_mat
+
+
+func _update_outline_color() -> void:
+	if _outline_mat == null:
+		return
+	# 0 = enemy red, 1 = spawn shield cyan, 2 = hit flash.
+	var state: int = 0
+	if _hit_flash_timer > 0.0:
+		state = 2
+	elif spawn_shield_active:
+		state = 1
+	if state == _outline_state:
+		return
+	_outline_state = state
+	var col: Color = OUTLINE_ENEMY_COLOR
+	if state == 1:
+		col = OUTLINE_SHIELD_COLOR
+	elif state == 2:
+		col = OUTLINE_HIT_COLOR
+	_outline_mat.set_shader_parameter("outline_color", col)
+
+
 func _build_fallback_hero() -> void:
 	var bm: CapsuleMesh = CapsuleMesh.new()
 	bm.radius = 0.36
@@ -339,6 +381,7 @@ func _build_fallback_hero() -> void:
 	mi.position.y = STANDING_HEIGHT * 0.5
 	var m: StandardMaterial3D = StandardMaterial3D.new()
 	m.albedo_color = accent_color
+	m.next_pass = _get_outline_mat()
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_accent_mats.append(m)
@@ -370,6 +413,7 @@ func _configure_full_body_meshes(node: Node, toon_sh: Shader, cache: Dictionary)
 					amat.emission_energy_multiplier = 1.0
 					amat.roughness = 0.35
 					_accent_mats.append(amat)
+					amat.next_pass = _get_outline_mat()
 					mi.set_surface_override_material(s, amat)
 				elif toon_sh != null:
 					var key: String = "rp|%s|%d" % [rname, peer_id]
@@ -388,7 +432,15 @@ func _configure_full_body_meshes(node: Node, toon_sh: Shader, cache: Dictionary)
 						false,
 						0.0
 					)
+					if tmat == src_mat:
+						# Never mutate shared GLB materials (the local PlayerBody uses them too).
+						tmat = src_mat.duplicate() as Material
+					tmat.next_pass = _get_outline_mat()
 					mi.set_surface_override_material(s, tmat)
+				else:
+					var dmat: Material = src_mat.duplicate() as Material
+					dmat.next_pass = _get_outline_mat()
+					mi.set_surface_override_material(s, dmat)
 	for c: Node in node.get_children():
 		_configure_full_body_meshes(c, toon_sh, cache)
 

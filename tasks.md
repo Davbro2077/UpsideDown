@@ -202,3 +202,9 @@
 - [x] `31.1` Отключено самозатенение террайна (`cast_shadow = 0` на `HollowSphere/SphereMeshInstance` в `scenes/world/hollow_sphere.tscn` — убраны `491 520` теневых вершин/кадр и shadow-acne)
 - [x] `31.2` Возвращены `omni_shadow_mode = 1` (Cube Map) с `shadow_bias = 0.06`, `shadow_normal_bias = 1.45`, `shadow_blur = 1.65`, `shadow_opacity = 0.85` в `main.tscn`/`main_menu.tscn`, а также `atlas_size = 4096` и `soft_shadow_filter_quality = 2` в `project.godot`
 - [x] `31.3` Подтверждено на 2 GPU-скриншотах `1920×1080` (чистая засушливая земля без ряби и ровные мягкие тени) и замерах (`1080p` спавн **`163 FPS`**, открытый вид **`102.4 FPS`**, `720p` **`236 FPS`**); пересобраны `UpsideDown.exe` и `UpsideDown_Win64_Multiplayer.zip`, обновлена документация и `git push`
+
+
+## Шаг 32. Красная обводка соперников в PvP
+- [x] `32.1` Шейдер `shaders/enemy_outline.gdshader` (inverted-hull, толщина зависит от дистанции до камеры)
+- [x] `32.2` Подключение в `RemotePlayer` через `next_pass` на дубликатах материалов: красный в бою, голубой при щите возрождения, вспышка при попадании
+- [x] `32.3` Проверка `--headless --import` и Vulkan-скриншотов на 6 / 40 / 95 м, пересборка `UpsideDown.exe` / `.zip`, документация и `git push`
