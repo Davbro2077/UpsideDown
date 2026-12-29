@@ -2,9 +2,9 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap;
 
 // Exact 3-stop palette from Binbun Godot Grass (palette_01.tres).
-uniform vec3 binbun_light_color : source_color = vec3(0.46, 0.64, 0.21);
-uniform vec3 binbun_mid_color : source_color = vec3(0.27, 0.49, 0.16);
-uniform vec3 binbun_dark_color : source_color = vec3(0.14, 0.34, 0.11);
+uniform vec3 binbun_light_color : source_color = vec3(0.40, 0.57, 0.21);
+uniform vec3 binbun_mid_color : source_color = vec3(0.25, 0.45, 0.17);
+uniform vec3 binbun_dark_color : source_color = vec3(0.14, 0.32, 0.12);
 
 uniform vec3 arid_edge_color : source_color = vec3(0.56, 0.52, 0.27);
 uniform vec3 arid_soil_color : source_color = vec3(0.68, 0.51, 0.28);

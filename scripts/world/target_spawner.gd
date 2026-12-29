@@ -27,8 +27,10 @@ func _ready() -> void:
 		push_warning("TargetSpawner: HollowSphere node not found at path %s" % hollow_sphere_path)
 		return
 
-	_rng.seed = spawn_seed
-	_spawn_point = _hollow_sphere.get_surface_point_at(Vector3.DOWN)
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	var is_night_map: bool = nm != null and int(nm.call("get_active_map_index")) == 1
+	_rng.seed = (spawn_seed + 1907) if is_night_map else spawn_seed
+	_spawn_point = _hollow_sphere.get_pole_spawn_point()
 	reset_round()
 
 

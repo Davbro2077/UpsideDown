@@ -7,6 +7,14 @@ extends Node3D
 @onready var _god_rays: Node3D = $CentralSun/GodRays
 @onready var _ambient_particles: GPUParticles3D = $CentralSun/AmbientParticles
 @onready var _sfx: SFXManager = $SFXManager
+@onready var _sun_light: OmniLight3D = get_node_or_null("CentralSun/SunLight") as OmniLight3D
+@onready var _grass_scatter: GrassScatter = get_node_or_null("GrassScatter") as GrassScatter
+@onready var _prop_scatter: PropScatter = get_node_or_null("PropScatter") as PropScatter
+@onready var _sky_clouds: SkyClouds = get_node_or_null("SkyClouds") as SkyClouds
+@onready var _central_sun: CentralSun = get_node_or_null("CentralSun") as CentralSun
+@onready var _water_sphere: WaterSphere = get_node_or_null("WaterSphere") as WaterSphere
+@onready var _building_spawner: BuildingSpawner = get_node_or_null("BuildingSpawner") as BuildingSpawner
+@onready var _lamp_spawner: LampSpawner = get_node_or_null("LampSpawner") as LampSpawner
 
 var _orbit_angle: float = 0.35
 var _mouse_offset: Vector2 = Vector2.ZERO
@@ -22,9 +30,16 @@ var _ip_edit: LineEdit = null
 var _port_edit: SpinBox = null
 var _mp_status_label: Label = null
 var _selected_color_idx: int = 0
+var _selected_map_idx: int = 0
+var _built_map_idx: int = 0
+var _selected_game_mode: int = 0
+var _selected_team_pref: int = 0
+var _map_opt_hero: OptionButton = null
+var _map_opt_lobby: OptionButton = null
+var _mode_opt_lobby: OptionButton = null
+var _team_opt_lobby: OptionButton = null
 var _color_buttons: Array[Button] = []
-var _sens_val_label: Label = null
-var _vol_val_label: Label = null
+var _env_duplicated: bool = false
 var _cel_outline_quad: MeshInstance3D = null
 
 
@@ -35,10 +50,17 @@ func _ready() -> void:
 	var gs: Node = get_node_or_null("/root/GameSettings")
 	if gs != null:
 		_selected_color_idx = clampi(int(gs.get("player_color_index")), 0, NetworkManager.PLAYER_COLORS.size() - 1)
+		_selected_map_idx = clampi(int(gs.get("selected_map_index")), 0, 1)
+		_selected_game_mode = clampi(int(gs.get("selected_game_mode")), 0, 1)
+		_selected_team_pref = clampi(int(gs.get("selected_team_pref")), 0, 2)
+		if gs.has_signal("settings_changed") and not gs.is_connected("settings_changed", _apply_gi_settings):
+			gs.connect("settings_changed", _apply_gi_settings)
 	NetworkManager.connected_ok.connect(_on_net_connected)
 	NetworkManager.connection_failed_msg.connect(_on_net_error)
 	NetworkManager.server_closed_msg.connect(_on_net_error)
 	_apply_gi_settings()
+	_built_map_idx = _selected_map_idx
+	_apply_map_atmosphere(_selected_map_idx == 1)
 	_build_ui()
 	_update_camera(0.0)
 
@@ -50,6 +72,9 @@ func _exit_tree() -> void:
 		NetworkManager.connection_failed_msg.disconnect(_on_net_error)
 	if NetworkManager.server_closed_msg.is_connected(_on_net_error):
 		NetworkManager.server_closed_msg.disconnect(_on_net_error)
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_signal("settings_changed") and gs.is_connected("settings_changed", _apply_gi_settings):
+		gs.disconnect("settings_changed", _apply_gi_settings)
 
 
 func _process(delta: float) -> void:
@@ -89,19 +114,103 @@ func _update_camera(_delta: float) -> void:
 
 
 func _apply_gi_settings() -> void:
-	var high_gi: bool = true
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	var shadow_q: int = int(gs.get("shadow_quality")) if gs != null else 3
+	var ssao_on: bool = bool(gs.get("ssao_enabled")) if gs != null else true
+	var rays_on: bool = bool(gs.get("rays_enabled")) if gs != null else true
+	var outline_on: bool = bool(gs.get("outline_enabled")) if gs != null else true
+	var cloud_sh_on: bool = bool(gs.get("cloud_shadows_enabled")) if gs != null else true
+	var grass_density: float = float(gs.call("get_grass_density")) if gs != null else 1.0
+	var view_dist: float = float(gs.call("get_view_distance_scale")) if gs != null else 1.0
+
+	if _sun_light != null:
+		_sun_light.shadow_enabled = (shadow_q > 0)
+	if _world_env != null and _world_env.environment != null:
+		if not _env_duplicated:
+			_world_env.environment = _world_env.environment.duplicate() as Environment
+			_env_duplicated = true
+		_world_env.environment.ssil_enabled = false
+		_world_env.environment.ssao_enabled = ssao_on
+		if gs != null:
+			gs.call("apply_color_adjustments_to_env", _world_env.environment, _selected_map_idx == 1)
+	if _god_rays != null:
+		_god_rays.visible = rays_on
+	if _ambient_particles != null:
+		_ambient_particles.visible = rays_on
+	if _sky_clouds != null:
+		_sky_clouds.set_shadows_enabled(cloud_sh_on and shadow_q > 0)
+	if _grass_scatter != null:
+		_grass_scatter.set_density_scale(grass_density)
+		_grass_scatter.set_view_distance_scale(view_dist)
+	if _prop_scatter != null:
+		_prop_scatter.set_view_distance_scale(view_dist)
+	if _cel_outline_quad != null:
+		_cel_outline_quad.visible = outline_on
+
+
+func _apply_map_atmosphere(is_night: bool) -> void:
+	if _world_env != null and _world_env.environment != null:
+		if not _env_duplicated:
+			_world_env.environment = _world_env.environment.duplicate() as Environment
+			_env_duplicated = true
+		var env: Environment = _world_env.environment
+		if is_night:
+			env.background_color = Color(0.04, 0.07, 0.14, 1.0)
+			env.ambient_light_color = Color(0.16, 0.23, 0.36, 1.0)
+			env.ambient_light_energy = 0.23
+			env.fog_light_color = Color(0.06, 0.10, 0.19, 1.0)
+			env.fog_density = 0.15
+		else:
+			env.background_color = Color(0.40, 0.70, 0.90, 1.0)
+			env.ambient_light_color = Color(0.54, 0.67, 0.72, 1.0)
+			env.ambient_light_energy = 0.68
+			env.fog_light_color = Color(0.70, 0.84, 0.90, 1.0)
+			env.fog_density = 0.18
+		var gs_env: Node = get_node_or_null("/root/GameSettings")
+		if gs_env != null:
+			gs_env.call("apply_color_adjustments_to_env", env, is_night)
+		else:
+			env.tonemap_exposure = 0.81 if is_night else 0.80
+			env.adjustment_brightness = 0.88
+			env.adjustment_contrast = 0.91 if is_night else 0.90
+			env.adjustment_saturation = 0.93
+	if _central_sun != null:
+		_central_sun.set_night_mode(is_night)
+	if _sky_clouds != null:
+		_sky_clouds.set_night_mode(is_night)
+	if _water_sphere != null:
+		_water_sphere.set_night_mode(is_night)
+	if _lamp_spawner != null:
+		_lamp_spawner.set_night_mode(is_night)
+
+
+func set_selected_map(idx: int) -> void:
+	_selected_map_idx = clampi(idx, 0, 1)
 	var gs: Node = get_node_or_null("/root/GameSettings")
 	if gs != null:
-		high_gi = bool(gs.get("high_gi_enabled"))
-	if _world_env != null and _world_env.environment != null:
-		_world_env.environment.ssil_enabled = false
-		_world_env.environment.ssao_enabled = high_gi
-	if _god_rays != null:
-		_god_rays.visible = high_gi
-	if _ambient_particles != null:
-		_ambient_particles.visible = high_gi
-	if _cel_outline_quad != null:
-		_cel_outline_quad.visible = high_gi
+		gs.set("selected_map_index", _selected_map_idx)
+		gs.call("save_settings")
+	NetworkManager.active_map_index = _selected_map_idx
+	if _map_opt_hero != null and _map_opt_hero.selected != _selected_map_idx:
+		_map_opt_hero.select(_selected_map_idx)
+	if _map_opt_lobby != null and _map_opt_lobby.selected != _selected_map_idx:
+		_map_opt_lobby.select(_selected_map_idx)
+	if _selected_map_idx != _built_map_idx:
+		_built_map_idx = _selected_map_idx
+		if _hollow_sphere != null:
+			_hollow_sphere.apply_map_profile(_selected_map_idx)
+			_hollow_sphere.rebuild()
+		if _water_sphere != null:
+			_water_sphere.rebuild()
+		if _building_spawner != null:
+			_building_spawner.rebuild_buildings()
+		if _prop_scatter != null:
+			_prop_scatter.rebuild_props()
+		if _grass_scatter != null:
+			_grass_scatter.rebuild_grass()
+		if _lamp_spawner != null:
+			_lamp_spawner.rebuild_lamps()
+	_apply_map_atmosphere(_selected_map_idx == 1)
 
 
 func get_menu_bounds_report() -> Dictionary:
@@ -225,6 +334,22 @@ func _build_ui() -> void:
 	var sep: HSeparator = HSeparator.new()
 	vbox.add_child(sep)
 
+	var map_row_h: HBoxContainer = HBoxContainer.new()
+	map_row_h.add_theme_constant_override("separation", 8)
+	var map_lbl_h: Label = Label.new()
+	map_lbl_h.text = "Карта:"
+	map_lbl_h.add_theme_font_size_override("font_size", 13)
+	map_lbl_h.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0, 0.95))
+	map_row_h.add_child(map_lbl_h)
+	_map_opt_hero = OptionButton.new()
+	_map_opt_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_opt_hero.add_item("1 • Солнечная (День)")
+	_map_opt_hero.add_item("2 • Лунная (Ночь)")
+	_map_opt_hero.select(_selected_map_idx)
+	_map_opt_hero.item_selected.connect(set_selected_map)
+	map_row_h.add_child(_map_opt_hero)
+	vbox.add_child(map_row_h)
+
 	var mp_btn: Button = UIThemeHelper.make_scifi_button(
 		"СЕТЕВАЯ ИГРА (PVP)",
 		Vector2(300.0, 52.0),
@@ -330,11 +455,11 @@ func _build_mp_lobby_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -526.0
 	panel.offset_right = -48.0
-	panel.offset_top = -258.0
-	panel.offset_bottom = 258.0
+	panel.offset_top = -304.0
+	panel.offset_bottom = 304.0
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 9)
+	vbox.add_theme_constant_override("separation", 7)
 	(m_card["margin"] as MarginContainer).add_child(vbox)
 
 	var hdr: Label = Label.new()
@@ -402,6 +527,29 @@ func _build_mp_lobby_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 	port_row.add_child(_port_edit)
 	vbox.add_child(port_row)
 
+	var team_row: HBoxContainer = HBoxContainer.new()
+	team_row.add_theme_constant_override("separation", 10)
+	var team_lbl: Label = Label.new()
+	team_lbl.text = "Команда (TDM):"
+	team_lbl.custom_minimum_size = Vector2(96.0, 0.0)
+	team_lbl.add_theme_font_size_override("font_size", 12)
+	team_row.add_child(team_lbl)
+	_team_opt_lobby = OptionButton.new()
+	_team_opt_lobby.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_opt_lobby.add_item("Автобаланс")
+	_team_opt_lobby.add_item("Синие")
+	_team_opt_lobby.add_item("Красные")
+	_team_opt_lobby.select(_selected_team_pref)
+	_team_opt_lobby.item_selected.connect(func(idx: int) -> void:
+		_selected_team_pref = clampi(idx, 0, 2)
+		var gs_t: Node = get_node_or_null("/root/GameSettings")
+		if gs_t != null:
+			gs_t.set("selected_team_pref", _selected_team_pref)
+			gs_t.call("save_settings")
+	)
+	team_row.add_child(_team_opt_lobby)
+	vbox.add_child(team_row)
+
 	vbox.add_child(HSeparator.new())
 
 	# HOST SECTION
@@ -412,6 +560,44 @@ func _build_mp_lobby_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 	host_hdr.add_theme_font_size_override("font_size", 13)
 	host_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42, 1.0))
 	vbox.add_child(host_hdr)
+
+	var mode_row_l: HBoxContainer = HBoxContainer.new()
+	mode_row_l.add_theme_constant_override("separation", 10)
+	var mode_lbl_l: Label = Label.new()
+	mode_lbl_l.text = "Режим:"
+	mode_lbl_l.custom_minimum_size = Vector2(96.0, 0.0)
+	mode_lbl_l.add_theme_font_size_override("font_size", 13)
+	mode_row_l.add_child(mode_lbl_l)
+	_mode_opt_lobby = OptionButton.new()
+	_mode_opt_lobby.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mode_opt_lobby.add_item("1 • Бой насмерть (Каждый за себя • до 40)")
+	_mode_opt_lobby.add_item("2 • Командный бой (Синие vs Красные • до 40)")
+	_mode_opt_lobby.select(_selected_game_mode)
+	_mode_opt_lobby.item_selected.connect(func(idx: int) -> void:
+		_selected_game_mode = clampi(idx, 0, 1)
+		var gs_m: Node = get_node_or_null("/root/GameSettings")
+		if gs_m != null:
+			gs_m.set("selected_game_mode", _selected_game_mode)
+			gs_m.call("save_settings")
+	)
+	mode_row_l.add_child(_mode_opt_lobby)
+	vbox.add_child(mode_row_l)
+
+	var map_row_l: HBoxContainer = HBoxContainer.new()
+	map_row_l.add_theme_constant_override("separation", 10)
+	var map_lbl_l: Label = Label.new()
+	map_lbl_l.text = "Карта:"
+	map_lbl_l.custom_minimum_size = Vector2(96.0, 0.0)
+	map_lbl_l.add_theme_font_size_override("font_size", 13)
+	map_row_l.add_child(map_lbl_l)
+	_map_opt_lobby = OptionButton.new()
+	_map_opt_lobby.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_opt_lobby.add_item("1 • Солнечная (День)")
+	_map_opt_lobby.add_item("2 • Лунная (Ночь)")
+	_map_opt_lobby.select(_selected_map_idx)
+	_map_opt_lobby.item_selected.connect(set_selected_map)
+	map_row_l.add_child(_map_opt_lobby)
+	vbox.add_child(map_row_l)
 
 	var ips: PackedStringArray = NetworkManager.get_local_ips()
 	var ip_info_row: HBoxContainer = HBoxContainer.new()
@@ -436,7 +622,7 @@ func _build_mp_lobby_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 
 	var host_btn: Button = UIThemeHelper.make_scifi_button(
 		"СОЗДАТЬ СЕРВЕР",
-		Vector2(300.0, 44.0),
+		Vector2(300.0, 40.0),
 		16,
 		Color(0.08, 0.42, 0.34, 0.95),
 		Color(0.12, 0.58, 0.46, 1.0),
@@ -473,7 +659,7 @@ func _build_mp_lobby_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 
 	var join_btn: Button = UIThemeHelper.make_scifi_button(
 		"ПОДКЛЮЧИТЬСЯ",
-		Vector2(300.0, 44.0),
+		Vector2(300.0, 40.0),
 		16,
 		Color(0.09, 0.24, 0.40, 0.95),
 		Color(0.14, 0.36, 0.56, 1.0),
@@ -525,10 +711,10 @@ func _build_settings_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 	panel.anchor_top = 0.5
 	panel.anchor_right = 1.0
 	panel.anchor_bottom = 0.5
-	panel.offset_left = -516.0
+	panel.offset_left = -540.0
 	panel.offset_right = -48.0
-	panel.offset_top = -260.0
-	panel.offset_bottom = 260.0
+	panel.offset_top = -300.0
+	panel.offset_bottom = 300.0
 
 	var vbox: VBoxContainer = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 8)
@@ -542,97 +728,8 @@ func _build_settings_panel(disp_font: Font, bold_font: Font) -> PanelContainer:
 	hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
 	vbox.add_child(hdr)
 
-	var gs: Node = get_node_or_null("/root/GameSettings")
-	var init_sens: float = float(gs.get("mouse_sensitivity_scale")) if gs != null else 1.0
-	var init_vol: float = float(gs.get("master_volume")) if gs != null else 0.85
-	var init_gi: bool = bool(gs.get("high_gi_enabled")) if gs != null else true
-
-	# Sensitivity slider
-	_sens_val_label = Label.new()
-	_sens_val_label.text = "Чувствительность мыши: %.2f×" % init_sens
-	_sens_val_label.add_theme_font_size_override("font_size", 13)
-	vbox.add_child(_sens_val_label)
-	var s_slider: HSlider = HSlider.new()
-	s_slider.min_value = 0.4
-	s_slider.max_value = 2.0
-	s_slider.step = 0.05
-	s_slider.value = init_sens
-	s_slider.value_changed.connect(_on_sensitivity_changed)
-	vbox.add_child(s_slider)
-
-	# Volume slider
-	_vol_val_label = Label.new()
-	_vol_val_label.text = "Громкость звука: %d%%" % int(roundf(init_vol * 100.0))
-	_vol_val_label.add_theme_font_size_override("font_size", 13)
-	vbox.add_child(_vol_val_label)
-	var v_slider: HSlider = HSlider.new()
-	v_slider.min_value = 0.0
-	v_slider.max_value = 1.0
-	v_slider.step = 0.05
-	v_slider.value = init_vol
-	v_slider.value_changed.connect(_on_volume_changed)
-	vbox.add_child(v_slider)
-
-	# Quality & V-Sync toggles
-	var gi_check: CheckButton = CheckButton.new()
-	gi_check.text = "Высокое качество (SSAO + Лучи + Обводка)"
-	gi_check.button_pressed = init_gi
-	gi_check.toggled.connect(_on_gi_toggled)
-	vbox.add_child(gi_check)
-
-	var init_vsync: bool = bool(gs.get("vsync_enabled")) if gs != null else false
-	var vsync_check: CheckButton = CheckButton.new()
-	vsync_check.text = "Вертикальная синхронизация (V-Sync)"
-	vsync_check.button_pressed = init_vsync
-	vsync_check.toggled.connect(_on_vsync_toggled)
-	vbox.add_child(vsync_check)
-
-	var sep: HSeparator = HSeparator.new()
-	vbox.add_child(sep)
-
-	var ctrl_hdr: Label = Label.new()
-	ctrl_hdr.text = "УПРАВЛЕНИЕ"
-	if bold_font != null:
-		ctrl_hdr.add_theme_font_override("font", bold_font)
-	ctrl_hdr.add_theme_font_size_override("font_size", 14)
-	ctrl_hdr.add_theme_color_override("font_color", Color(0.42, 0.94, 1.0))
-	vbox.add_child(ctrl_hdr)
-
-	var ctrl_grid: GridContainer = GridContainer.new()
-	ctrl_grid.columns = 2
-	ctrl_grid.add_theme_constant_override("h_separation", 14)
-	ctrl_grid.add_theme_constant_override("v_separation", 7)
-	vbox.add_child(ctrl_grid)
-
-	var menu_keys: Array[Dictionary] = [
-		{"icons": ["w_white.png", "a_white.png", "s_white.png", "d_white.png"], "label": "Бег"},
-		{"icons": ["shift_white.png"], "label": "Спринт"},
-		{"icons": ["space_md_white.png"], "label": "Прыжок"},
-		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
-		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
-		{"icons": ["c_white.png"], "label": "Грави-удар (возд.)"},
-		{"icons": ["q_white.png"], "label": "Крюк-кошка"},
-		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
-		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
-		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
-		{"icons": ["r_white.png"], "label": "Охлаждение"},
-		{"icons": ["tab_white.png"], "label": "Счёт (PvP)"},
-		{"icons": ["f5_white.png"], "label": "Сброс (Соло)"},
-		{"icons": ["f3_white.png"], "label": "Графика / GI"},
-		{"icons": ["escape_white.png"], "label": "Пауза / Курсор"},
-	]
-	for mk: Dictionary in menu_keys:
-		var row: HBoxContainer = HBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 4)
-		for icon_name: String in (mk["icons"] as Array):
-			row.add_child(UIThemeHelper.make_keycap_icon(icon_name, 17.0))
-		var lbl: Label = Label.new()
-		lbl.text = mk["label"] as String
-		lbl.add_theme_font_size_override("font_size", 12)
-		lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 0.94))
-		row.add_child(lbl)
-		ctrl_grid.add_child(row)
+	var tabs_panel: SettingsPanel = SettingsPanel.new()
+	vbox.add_child(tabs_panel)
 
 	return panel
 
@@ -647,7 +744,7 @@ func _on_mp_lobby_pressed() -> void:
 func _on_solo_pressed() -> void:
 	if _transitioning:
 		return
-	NetworkManager.start_solo()
+	NetworkManager.start_solo(_selected_map_idx)
 	_launch_match_scene()
 
 
@@ -658,7 +755,15 @@ func _on_host_pressed() -> void:
 		_sfx.play_ui_click()
 	var nick: String = _nick_edit.text.strip_edges() if _nick_edit != null else "Хост"
 	var port: int = int(_port_edit.value) if _port_edit != null else NetworkManager.DEFAULT_PORT
-	var err: Error = NetworkManager.host_game(port, nick, _selected_color_idx)
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	if gs != null:
+		gs.set("player_nickname", nick)
+		gs.set("player_color_index", _selected_color_idx)
+		gs.set("network_port", port)
+		gs.set("selected_game_mode", _selected_game_mode)
+		gs.set("selected_team_pref", _selected_team_pref)
+		gs.call("save_settings")
+	var err: Error = NetworkManager.host_game(port, nick, _selected_color_idx, _selected_map_idx, _selected_game_mode, _selected_team_pref)
 	if err != OK:
 		if _mp_status_label != null:
 			_mp_status_label.text = "Ошибка создания сервера на порту %d (%s)" % [port, error_string(err)]
@@ -678,7 +783,15 @@ func _on_join_pressed() -> void:
 	if _mp_status_label != null:
 		_mp_status_label.text = "Подключение к %s:%d..." % [ip, port]
 		_mp_status_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38, 1.0))
-	NetworkManager.join_game(ip, port, nick, _selected_color_idx)
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	if gs != null:
+		gs.set("player_nickname", nick)
+		gs.set("player_color_index", _selected_color_idx)
+		gs.set("last_join_ip", ip)
+		gs.set("network_port", port)
+		gs.set("selected_team_pref", _selected_team_pref)
+		gs.call("save_settings")
+	NetworkManager.join_game(ip, port, nick, _selected_color_idx, _selected_team_pref)
 
 
 func _on_net_connected() -> void:
@@ -721,38 +834,3 @@ func _on_quit_pressed() -> void:
 		_sfx.play_ui_click()
 	NetworkManager.leave_game()
 	get_tree().quit()
-
-
-func _on_sensitivity_changed(val: float) -> void:
-	var gs: Node = get_node_or_null("/root/GameSettings")
-	if gs != null:
-		gs.set("mouse_sensitivity_scale", val)
-	if _sens_val_label != null:
-		_sens_val_label.text = "Чувствительность мыши: %.2f×" % val
-
-
-func _on_volume_changed(val: float) -> void:
-	var gs: Node = get_node_or_null("/root/GameSettings")
-	if gs != null:
-		gs.set("master_volume", val)
-		gs.call("apply_audio")
-	if _vol_val_label != null:
-		_vol_val_label.text = "Громкость звука: %d%%" % int(roundf(val * 100.0))
-
-
-func _on_gi_toggled(pressed: bool) -> void:
-	if _sfx != null:
-		_sfx.play_ui_click()
-	var gs: Node = get_node_or_null("/root/GameSettings")
-	if gs != null:
-		gs.set("high_gi_enabled", pressed)
-	_apply_gi_settings()
-
-
-func _on_vsync_toggled(pressed: bool) -> void:
-	if _sfx != null:
-		_sfx.play_ui_click()
-	var gs: Node = get_node_or_null("/root/GameSettings")
-	if gs != null:
-		gs.set("vsync_enabled", pressed)
-		gs.call("apply_display")

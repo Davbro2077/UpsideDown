@@ -28,9 +28,9 @@ var _sfx_grenade_launch: AudioStreamWAV = null
 var _sfx_dmr: AudioStreamWAV = null
 var _sfx_railgun: AudioStreamWAV = null
 var _sfx_headshot: AudioStreamWAV = null
-var _sfx_vent_ok: AudioStreamWAV = null
-var _sfx_vent_perfect: AudioStreamWAV = null
-var _sfx_overheat: AudioStreamWAV = null
+var _sfx_reload_start: AudioStreamWAV = null
+var _sfx_reload_finish: AudioStreamWAV = null
+var _sfx_dry_fire: AudioStreamWAV = null
 var _sfx_slide: AudioStreamWAV = null
 var _sfx_geyser: AudioStreamWAV = null
 var _sfx_slam: AudioStreamWAV = null
@@ -66,9 +66,9 @@ func _ready() -> void:
 	_sfx_dmr = _build_dmr_wav()
 	_sfx_railgun = _build_railgun_wav()
 	_sfx_headshot = _build_headshot_wav()
-	_sfx_vent_ok = _build_vent_wav(false)
-	_sfx_vent_perfect = _build_vent_wav(true)
-	_sfx_overheat = _build_overheat_wav()
+	_sfx_reload_start = _build_reload_start_wav()
+	_sfx_reload_finish = _build_reload_finish_wav()
+	_sfx_dry_fire = _build_dry_fire_wav()
 	_sfx_slide = _build_slide_wav()
 	_sfx_geyser = _build_geyser_wav()
 	_sfx_slam = _build_slam_wav()
@@ -99,15 +99,16 @@ func play_headshot() -> void:
 	_play(_sfx_headshot, -4.5, _rng.randf_range(0.98, 1.04))
 
 
-func play_vent(perfect: bool) -> void:
-	if perfect:
-		_play(_sfx_vent_perfect, -5.5, 1.0)
-	else:
-		_play(_sfx_vent_ok, -6.5, _rng.randf_range(0.94, 1.06))
+func play_reload_start() -> void:
+	_play(_sfx_reload_start, -5.5, _rng.randf_range(0.95, 1.05))
 
 
-func play_overheat() -> void:
-	_play(_sfx_overheat, -5.5, 1.0)
+func play_reload_finish() -> void:
+	_play(_sfx_reload_finish, -5.0, _rng.randf_range(0.96, 1.04))
+
+
+func play_dry_fire() -> void:
+	_play(_sfx_dry_fire, -7.5, _rng.randf_range(0.95, 1.08))
 
 
 func play_slide() -> void:
@@ -605,7 +606,7 @@ func _build_headshot_wav() -> AudioStreamWAV:
 	return _make_wav(samples)
 
 
-func _build_vent_wav(perfect: bool) -> AudioStreamWAV:
+func _build_reload_start_wav() -> AudioStreamWAV:
 	var duration: float = 0.18
 	var count: int = int(duration * float(MIX_RATE))
 	var samples: PackedFloat32Array = PackedFloat32Array()
@@ -615,37 +616,54 @@ func _build_vent_wav(perfect: bool) -> AudioStreamWAV:
 	var phase: float = 0.0
 	for i: int in range(count):
 		var t: float = float(i) / float(count)
-		var env: float = sin(t * PI) * pow(1.0 - t, 0.85)
+		var freq: float = lerpf(780.0, 340.0, pow(t, 0.7))
+		phase += TAU * freq / float(MIX_RATE)
+		var click_env: float = exp(-t * 36.0)
+		var slide_env: float = sin(t * PI) * pow(1.0 - t, 0.6)
 		var raw: float = _rng.randf_range(-1.0, 1.0)
-		var hiss: float = raw - lerpf(prev, raw, 0.35)
+		var click: float = (raw - prev) * 0.75 * click_env
 		prev = lerpf(prev, raw, 0.35)
-		var chime: float = 0.0
-		if perfect:
-			var freq: float = lerpf(740.0, 1180.0, clampf(t * 1.4, 0.0, 1.0))
-			phase += TAU * freq / float(MIX_RATE)
-			chime = sin(phase) * 0.55 * pow(1.0 - t, 0.9)
-		samples[i] = clampf((hiss * 0.55 + chime) * env, -1.0, 1.0)
+		var servo: float = (sin(phase) * 0.42 + prev * 0.25) * slide_env
+		samples[i] = clampf(click + servo, -1.0, 1.0)
 	return _make_wav(samples)
 
 
-func _build_overheat_wav() -> AudioStreamWAV:
-	var duration: float = 0.22
+func _build_reload_finish_wav() -> AudioStreamWAV:
+	var duration: float = 0.20
 	var count: int = int(duration * float(MIX_RATE))
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(count)
 
+	var prev: float = 0.0
 	var phase: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(620.0, 1240.0, clampf((t - 0.25) * 1.4, 0.0, 1.0))
+		phase += TAU * freq / float(MIX_RATE)
+		var lock_env: float = exp(-pow((t - 0.12) * 18.0, 2.0))
+		var chirp_env: float = pow(maxf(t - 0.22, 0.0), 0.35) * pow(1.0 - t, 1.1)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.42)
+		var thump: float = (sin(TAU * 180.0 * (float(i) / float(MIX_RATE))) * 0.65 + prev * 0.45) * lock_env
+		var chirp: float = (sin(phase) * 0.48 + sin(phase * 1.5) * 0.18) * chirp_env
+		samples[i] = clampf(thump + chirp, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_dry_fire_wav() -> AudioStreamWAV:
+	var duration: float = 0.065
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
 	var prev: float = 0.0
 	for i: int in range(count):
 		var t: float = float(i) / float(count)
-		var freq: float = lerpf(520.0, 260.0, t)
-		phase += TAU * freq / float(MIX_RATE)
-		var env: float = pow(1.0 - t, 1.15) * clampf(t * 30.0, 0.0, 1.0)
-		var buzz: float = (sin(phase) + sin(phase * 2.0) * 0.35) * 0.48
+		var env: float = exp(-t * 28.0) * clampf(t * 90.0, 0.0, 1.0)
 		var raw: float = _rng.randf_range(-1.0, 1.0)
-		var hiss: float = (raw - prev) * 0.35
-		prev = lerpf(prev, raw, 0.38)
-		samples[i] = clampf((buzz + hiss) * env, -1.0, 1.0)
+		var snap: float = (raw - prev) * 0.72 + sin(TAU * 1450.0 * (float(i) / float(MIX_RATE))) * 0.38
+		prev = lerpf(prev, raw, 0.45)
+		samples[i] = clampf(snap * env, -1.0, 1.0)
 	return _make_wav(samples)
 
 

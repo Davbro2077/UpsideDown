@@ -7,7 +7,10 @@ enum PropKind {
 }
 
 signal destroyed(prop: DestructibleProp, kind: int, world_pos: Vector3, up_dir: Vector3)
+signal hit_reported(prop_id: int, damage: float)
 
+var prop_id: int = 0
+var network_controlled: bool = false
 var kind: int = PropKind.SUPPLY_CRATE
 var asset_path: String = ""
 var resource_pool: Dictionary = {}
@@ -37,17 +40,40 @@ func on_hit(damage: float, _hit_pos: Vector3, _hit_normal: Vector3, attacker_pee
 
 	if attacker_peer_id > 0:
 		last_attacker_peer_id = attacker_peer_id
-	_hp -= damage
-	if _hp <= 0.0:
-		_detonate()
-	elif _visual_root != null:
+	if _visual_root != null:
 		_visual_root.scale = Vector3(1.08, 0.92, 1.08)
 		var tween: Tween = create_tween()
 		tween.tween_property(_visual_root, "scale", Vector3.ONE, 0.11)
+	if network_controlled:
+		hit_reported.emit(prop_id, damage)
+		return
+	_hp -= damage
+	if _hp <= 0.0:
+		_detonate()
+
+
+func force_detonate_visual(apply_local_blast: bool = false) -> void:
+	if _destroyed:
+		return
+	_destroyed = true
+
+	var origin: Vector3 = global_position
+	var up_dir: Vector3 = global_transform.basis.y.normalized()
+
+	if kind == PropKind.EXPLOSIVE_BARREL:
+		_spawn_explosion_fx(origin, up_dir)
+		if apply_local_blast:
+			_apply_blast_damage(origin, up_dir)
+	else:
+		_spawn_crate_shards(origin, up_dir)
+
+	if apply_local_blast:
+		destroyed.emit(self, kind, origin, up_dir)
+	queue_free()
 
 
 func trigger_chain_detonation(delay: float = 0.14) -> void:
-	if _destroyed or _chain_queued:
+	if _destroyed or _chain_queued or network_controlled:
 		return
 	_chain_queued = true
 	var timer: SceneTreeTimer = get_tree().create_timer(delay)
@@ -353,6 +379,8 @@ func _apply_blast_damage(origin: Vector3, up_dir: Vector3) -> void:
 			(col as SphereTarget).on_hit(120.0, origin, up_dir)
 		elif col is RemotePlayer:
 			var rp: RemotePlayer = col as RemotePlayer
+			if rp.is_ally:
+				continue
 			var to_rp: Vector3 = rp.global_position - origin
 			var d_rp: float = to_rp.length()
 			var falloff_rp: float = lerpf(1.0, 0.30, clampf(d_rp / blast_radius, 0.0, 1.0))

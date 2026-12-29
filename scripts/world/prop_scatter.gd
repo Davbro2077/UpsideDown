@@ -32,6 +32,34 @@ var _baked_colliders: Dictionary = {}
 var _rock_normal_tex: Texture2D = null
 var _bark_normal_fallbacks: Dictionary = {}
 var _world_aabb: AABB = AABB(Vector3(-90.0, -90.0, -90.0), Vector3(180.0, 180.0, 180.0))
+var _faded_mmis: Array[Dictionary] = []
+var _view_dist_scale: float = 1.0
+var _is_night_map: bool = false
+
+
+func _get_map_index() -> int:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	if nm != null:
+		return clampi(int(nm.call("get_active_map_index")), 0, 1)
+	return 0
+
+
+func rebuild_props() -> void:
+	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
+	if hollow_sphere == null:
+		return
+	for c: Node in get_children():
+		c.queue_free()
+	_faded_mmis.clear()
+	_populate(hollow_sphere)
+
+
+func set_view_distance_scale(ratio: float) -> void:
+	_view_dist_scale = clampf(ratio, 0.4, 1.2)
+	for item: Dictionary in _faded_mmis:
+		var mmi: MultiMeshInstance3D = item.get("node") as MultiMeshInstance3D
+		if is_instance_valid(mmi):
+			mmi.visibility_range_end = float(item.get("base_end", 96.0)) * _view_dist_scale
 
 
 func _ready() -> void:
@@ -71,10 +99,11 @@ func _load_normal_maps() -> void:
 
 
 func _populate(hollow_sphere: HollowSphere) -> void:
+	_is_night_map = (_get_map_index() == 1)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = scatter_seed
+	rng.seed = (scatter_seed + 6103) if _is_night_map else scatter_seed
 
-	var spawn_point: Vector3 = hollow_sphere.get_surface_point_at(Vector3.DOWN)
+	var spawn_point: Vector3 = hollow_sphere.get_pole_spawn_point()
 	var anchor_dirs: Array[Vector3] = []
 	var trail_dirs: Array[Vector3] = []
 
@@ -112,11 +141,18 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	var autumn_anchors: Array[Vector3] = []
 	var meadow_anchors: Array[Vector3] = []
 
+	var eff_cliff: int = int(roundf(float(cliff_count) * 1.35)) if _is_night_map else cliff_count
+	var eff_rock: int = int(roundf(float(rock_count) * 1.20)) if _is_night_map else rock_count
+	var eff_pine: int = int(roundf(float(pine_count) * 1.25)) if _is_night_map else pine_count
+	var eff_dead: int = (dead_tree_count * 2) if _is_night_map else dead_tree_count
+	var eff_mush: int = int(roundf(float(mushroom_count) * 1.5)) if _is_night_map else mushroom_count
+	var eff_flower: int = int(roundf(float(flower_count) * 0.55)) if _is_night_map else flower_count
+
 	# Tier 4 — Cliff outcrops (3.40 .. 5.80 m height, exact 1:1 convex hull collider).
-	_spawn_solid_group(rocks_root, hollow_sphere, cliff_count, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.10, "convex", true, 0.0, 0.0, cliff_anchors, [], 0.0, true, true, 0.5, 99.0, 0.45, 48.0, 0.28, 0.42, -1)
+	_spawn_solid_group(rocks_root, hollow_sphere, eff_cliff, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.10, "convex", true, 0.0, 0.0, cliff_anchors, [], 0.0, true, true, 0.5, 99.0, 0.45, 48.0, 0.28, 0.42, -1)
 
 	# Tier 3 — Tactical boulders / cover rocks (1.15 .. 1.85 m height, exact 1:1 convex hull collider, no omni-cubemap shadow spam).
-	_spawn_solid_group(rocks_root, hollow_sphere, rock_count, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.08, "convex", false, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.25, true, true, -99.0, 99.0, 0.65, 38.0, 0.34, 0.45, -1)
+	_spawn_solid_group(rocks_root, hollow_sphere, eff_rock, rocks, spawn_point, rng, Vector2(1.15, 1.85), false, 0.08, "convex", false, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.25, true, true, -99.0, 99.0, 0.65, 38.0, 0.34, 0.45, -1)
 
 	# Tier 0 — Stepping-stone path plates batched via MultiMesh flush along trail slope.
 	if not trail_dirs.is_empty():
@@ -126,13 +162,13 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(13.50, 18.00), false, 0.03, "bark_model", true, 0.14, 0.92, autumn_anchors, [], 0.0, true, true, 0.4, 99.0, 0.18, 33.0, 0.052, 0.14, 1)
 
 	# Tier 5 — Tall pine groves concentrated in Biome 0 conifer highlands (10.00 .. 15.00 m tall, compound bark convex).
-	_spawn_solid_group(trees_root, hollow_sphere, pine_count, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.03, "bark_model", true, 0.11, 0.0, pine_anchors, pine_anchors, 0.52, true, true, -99.0, 99.0, 0.18, 33.0, 0.050, 0.14, 0)
+	_spawn_solid_group(trees_root, hollow_sphere, eff_pine, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.03, "bark_model", true, 0.11, 0.0, pine_anchors, pine_anchors, 0.52, true, true, -99.0, 99.0, 0.18, 33.0, 0.050, 0.14, 0)
 
 	# Tier 5 — Forest canopy deciduous groves in Biome 2 emerald glades (8.50 .. 12.50 m tall, golden autumn on ridges).
 	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(8.50, 12.50), false, 0.03, "bark_model", true, 0.15, -1.0, meadow_anchors, meadow_anchors, 0.48, true, true, -99.0, 99.0, 0.18, 33.0, 0.052, 0.14, 2)
 
 	# Tier 5 — Dead contrast trees near cliffs/ridges (8.50 .. 12.00 m tall, compound bark convex).
-	_spawn_solid_group(trees_root, hollow_sphere, dead_tree_count, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.03, "bark_model", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.55, true, true, 0.0, 99.0, 0.18, 35.0, 0.052, 0.15, -1)
+	_spawn_solid_group(trees_root, hollow_sphere, eff_dead, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.03, "bark_model", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.55, true, true, 0.0, 99.0, 0.18, 35.0, 0.052, 0.15, -1)
 
 	for ad: Vector3 in autumn_anchors:
 		anchor_dirs.append(ad)
@@ -152,9 +188,9 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	_spawn_multimesh_group(flora_root, hollow_sphere, rosette_count, rosettes, rng, Vector2(0.60, 1.05), true, 0.02, 0.05, 0.0, true, anchor_dirs, 0.65, false, true, [], true, 0.85)
 
 	# Tier 1 — Low flora (always below knee < 0.62 m).
-	_spawn_multimesh_group(flora_root, hollow_sphere, flower_count, flowers, rng, Vector2(0.35, 0.60), false, 0.02, 0.06, 0.0, true, autumn_anchors if not autumn_anchors.is_empty() else anchor_dirs, 0.58, false, true, [], true, 0.85)
+	_spawn_multimesh_group(flora_root, hollow_sphere, eff_flower, flowers, rng, Vector2(0.35, 0.60), false, 0.02, 0.06, 0.0, true, autumn_anchors if not autumn_anchors.is_empty() else anchor_dirs, 0.58, false, true, [], true, 0.85)
 	_spawn_multimesh_group(flora_root, hollow_sphere, clover_count, clovers, rng, Vector2(0.18, 0.32), false, 0.02, 0.05, 0.0, true, anchor_dirs, 0.55, false, true, [], true, 0.85)
-	_spawn_multimesh_group(flora_root, hollow_sphere, mushroom_count, mushrooms, rng, Vector2(0.20, 0.42), false, 0.02, 0.0, 0.0, true, pine_anchors if not pine_anchors.is_empty() else anchor_dirs, 0.88, false, false, [], true, 0.85)
+	_spawn_multimesh_group(flora_root, hollow_sphere, eff_mush, mushrooms, rng, Vector2(0.20, 0.42), false, 0.02, 0.0, 0.0, true, pine_anchors if not pine_anchors.is_empty() else anchor_dirs, 0.88, false, false, [], true, 0.85)
 
 	# Tier 0 — Small pebbles (0.22 .. 0.48 m wide, ~0.05–0.12 m tall).
 	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.22, 0.48), true, 0.02, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs, true, 0.85)
@@ -504,8 +540,9 @@ func _spawn_solid_group(
 
 
 func _biome_weight(dir: Vector3, biome_id: int) -> float:
-	var conifer_score: float = dir.x * 0.6 + dir.y * 0.8
-	var autumn_score: float = dir.z * 0.8 - dir.x * 0.5
+	var d: Vector3 = Vector3(-dir.z, -dir.x, dir.y) if _is_night_map else dir
+	var conifer_score: float = d.x * 0.6 + d.y * 0.8
+	var autumn_score: float = d.z * 0.8 - d.x * 0.5
 	match biome_id:
 		0:
 			return 0.96 if conifer_score > 0.10 else 0.18
@@ -664,9 +701,13 @@ func _spawn_chunked_multimesh(
 		mmi.custom_aabb = group_aabbs[gi].grow(aabb_pad)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if base_name.contains("Pebble") or base_name.contains("Clover") or base_name.contains("Mushroom") or base_name.contains("Flower"):
-			mmi.visibility_range_end = 74.0
+			var base_end: float = 74.0
+			mmi.visibility_range_end = base_end * _view_dist_scale
+			_faded_mmis.append({"node": mmi, "base_end": base_end})
 		elif base_name.contains("Bush") or base_name.contains("Fern") or base_name.contains("Shore"):
-			mmi.visibility_range_end = 96.0
+			var base_end_b: float = 96.0
+			mmi.visibility_range_end = base_end_b * _view_dist_scale
+			_faded_mmis.append({"node": mmi, "base_end": base_end_b})
 		parent.add_child(mmi)
 
 

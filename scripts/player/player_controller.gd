@@ -57,12 +57,14 @@ const CAPSULE_RADIUS: float = 0.44
 var horizontal_speed_ratio: float = 0.0
 var vertical_velocity_local: float = 0.0
 var is_grounded: bool = false
+var is_sprinting: bool = false
 var is_crouching: bool = false
 var is_sliding: bool = false
 var slide_blend: float = 0.0
 var is_in_water: bool = false
 var water_submerged_depth: float = 0.0
 var is_aiming: bool = false
+var is_weapon_reloading: bool = false
 var ads_blend: float = 0.0
 var custom_ads_fov: float = 54.0
 var overcharge_timer: float = 0.0
@@ -86,8 +88,23 @@ var _slide_cooldown_timer: float = 0.0
 var _slide_dir: Vector3 = Vector3.ZERO
 var _slide_speed: float = 0.0
 var _was_crouch_pressed: bool = false
+var _sprint_toggled: bool = false
+var _was_sprint_key_down: bool = false
+var _awaiting_grapple_landing: bool = false
+var _held_crouch_in_grapple: bool = false
+var _post_grapple_ground_window: float = 0.0
+var _grapple_slide_buffer: float = 0.0
+var _last_grapple_tangent_dir: Vector3 = Vector3.ZERO
 var _shake_trauma: float = 0.0
 var _shake_time: float = 0.0
+var _recoil_pitch_kick: float = 0.0
+var _recoil_pitch_target: float = 0.0
+var _recoil_yaw_kick: float = 0.0
+var _recoil_yaw_target: float = 0.0
+var _recoil_fov_kick: float = 0.0
+var _recoil_roll_kick: float = 0.0
+var _recoil_climb_recoverable: float = 0.0
+var _recoil_recover_delay: float = 0.0
 var _is_slamming: bool = false
 var _is_grappling: bool = false
 var _grapple_point: Vector3 = Vector3.ZERO
@@ -286,6 +303,10 @@ func try_grapple() -> bool:
 	_grapple_contact_timer = 0.0
 	_grapple_prev_pos = global_position
 	_grapple_cooldown_timer = GRAPPLE_COOLDOWN
+	_awaiting_grapple_landing = true
+	_held_crouch_in_grapple = false
+	_post_grapple_ground_window = 0.0
+	_grapple_slide_buffer = 0.0
 	grapple_fired.emit(_grapple_point)
 	return true
 
@@ -341,8 +362,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var gs: Node = get_node_or_null("/root/GameSettings")
 		if gs != null:
 			gs_scale = float(gs.get("mouse_sensitivity_scale"))
-		var sens: float = mouse_sensitivity * gs_scale * lerpf(1.0, ads_sensitivity_scale, ads_blend)
+		var sens: float = mouse_sensitivity * gs_scale * lerpf(1.0, get_effective_ads_sensitivity_scale(), ads_blend)
 		rotate_object_local(Vector3.UP, -mm.relative.x * sens)
+		if mm.relative.y > 0.0 and _recoil_climb_recoverable > 0.0:
+			_recoil_climb_recoverable = maxf(_recoil_climb_recoverable - mm.relative.y * sens, 0.0)
 		_pitch = clampf(
 			_pitch - mm.relative.y * sens,
 			deg_to_rad(-85.0),
@@ -406,29 +429,79 @@ func _physics_process(delta: float) -> void:
 	_was_crouch_pressed = want_crouch
 	_slide_cooldown_timer = maxf(_slide_cooldown_timer - delta, 0.0)
 	_grapple_cooldown_timer = maxf(_grapple_cooldown_timer - delta, 0.0)
+	_grapple_slide_buffer = maxf(_grapple_slide_buffer - delta, 0.0)
+
+	# Sprint evaluation: hold vs toggle mode from GameSettings.
+	var toggle_mode: bool = false
+	var gs_node: Node = get_node_or_null("/root/GameSettings")
+	if gs_node != null:
+		toggle_mode = bool(gs_node.get("sprint_toggle_mode"))
+	var sprint_raw_down: bool = Input.is_action_pressed("sprint")
+	var sprint_just_pressed: bool = sprint_raw_down and not _was_sprint_key_down
+	_was_sprint_key_down = sprint_raw_down
+	if toggle_mode:
+		if sprint_just_pressed:
+			_sprint_toggled = not _sprint_toggled
+		if (input_vec.length_squared() < 0.04 and not sprint_raw_down) or input_vec.y > 0.25:
+			_sprint_toggled = false
+	else:
+		_sprint_toggled = false
+	var want_sprint: bool = _sprint_toggled if toggle_mode else sprint_raw_down
 
 	# Gravity Slam activation when high above the sphere interior wall.
 	var radial_dir_cur: Vector3 = offset.normalized()
 	var cur_alt: float = 0.0
 	if _hollow_sphere != null:
 		cur_alt = maxf(0.0, _hollow_sphere.get_surface_radius_at(radial_dir_cur) - offset.length())
-	if not _is_slamming and not _is_grappling and not is_on_floor() and crouch_just_pressed and cur_alt >= 3.6:
+
+	# Track grapple landing window and pre-held crouch buffer for instant post-grapple slide.
+	if _is_grappling:
+		if want_crouch:
+			_held_crouch_in_grapple = true
+			_grapple_slide_buffer = 0.45
+	else:
+		if _awaiting_grapple_landing:
+			if is_on_floor():
+				_awaiting_grapple_landing = false
+				_post_grapple_ground_window = 0.45
+			elif crouch_just_pressed and cur_alt < 5.5:
+				_grapple_slide_buffer = 0.45
+			elif want_crouch and _held_crouch_in_grapple:
+				_grapple_slide_buffer = 0.45
+		elif _post_grapple_ground_window > 0.0:
+			_post_grapple_ground_window = maxf(_post_grapple_ground_window - delta, 0.0)
+			if not is_on_floor() and _post_grapple_ground_window <= 0.0:
+				_held_crouch_in_grapple = false
+
+	var slam_alt_min: float = 5.5 if _awaiting_grapple_landing else 3.6
+	if not _is_slamming and not _is_grappling and not _held_crouch_in_grapple and not is_on_floor() and crouch_just_pressed and cur_alt >= slam_alt_min:
 		_is_slamming = true
 		_is_grappling = false
+		_awaiting_grapple_landing = false
+		_post_grapple_ground_window = 0.0
+		_grapple_slide_buffer = 0.0
 		is_sliding = false
 		vertical_speed = -33.0
 		_slide_timer = 0.0
 		_slide_speed = 0.0
 
-	if not is_sliding and not _is_grappling and is_on_floor() and crouch_just_pressed and _slide_cooldown_timer <= 0.0 and (Input.is_action_pressed("sprint") or horizontal_speed_ratio > 1.05) and horizontal_vel.length() > 4.5:
-		is_sliding = true
-		is_crouching = true
-		_slide_timer = SLIDE_DURATION
-		_slide_cooldown_timer = SLIDE_COOLDOWN
-		_slide_dir = horizontal_vel.normalized()
-		var base_boost: float = sprint_speed * (1.70 if overcharge_timer > 0.0 else 1.52)
-		_slide_speed = clampf(maxf(horizontal_vel.length() * 1.18, base_boost), base_boost, 34.0)
-		slide_started.emit()
+	if not is_sliding and not _is_grappling and is_on_floor():
+		var in_grapple_land_window: bool = (_post_grapple_ground_window > 0.0)
+		var want_grapple_slide: bool = in_grapple_land_window and (want_crouch or crouch_just_pressed or _grapple_slide_buffer > 0.0)
+		if want_grapple_slide:
+			var s_dir: Vector3 = Vector3.ZERO
+			if horizontal_vel.length() >= 4.0:
+				s_dir = horizontal_vel.normalized()
+			elif wish_dir.length_squared() > 0.01:
+				s_dir = wish_dir
+			elif _last_grapple_tangent_dir.length_squared() > 0.01:
+				s_dir = _last_grapple_tangent_dir
+			else:
+				var fwd_proj: Vector3 = -global_transform.basis.z - target_up * (-global_transform.basis.z).dot(target_up)
+				s_dir = fwd_proj.normalized() if fwd_proj.length_squared() > 0.0001 else global_transform.basis.z
+			_start_slide(s_dir, maxf(horizontal_vel.length(), sprint_speed))
+		elif crouch_just_pressed and _slide_cooldown_timer <= 0.0 and (want_sprint or horizontal_speed_ratio > 1.05) and horizontal_vel.length() > 4.5:
+			_start_slide(horizontal_vel.normalized(), horizontal_vel.length())
 	elif is_sliding:
 		_slide_timer -= delta
 		var elapsed_check: float = SLIDE_DURATION - _slide_timer
@@ -437,6 +510,9 @@ func _physics_process(delta: float) -> void:
 		if _slide_timer <= 0.0 or stalled_out or manual_brake:
 			is_sliding = false
 			_slide_speed = 0.0
+
+	if want_crouch and not is_sliding and is_on_floor():
+		_sprint_toggled = false
 
 	if want_crouch or is_sliding:
 		is_crouching = true
@@ -453,13 +529,14 @@ func _physics_process(delta: float) -> void:
 	var eye_y: float = lerpf(_camera_pivot.position.y if _camera_pivot != null else target_eye, target_eye, clampf(delta * eye_rate, 0.0, 1.0))
 	_apply_height(_current_height, eye_y)
 
-	var want_aim: bool = (not _is_grappling) and Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var want_aim: bool = (not _is_grappling) and (not is_weapon_reloading) and Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if want_aim != is_aiming:
 		is_aiming = want_aim
 		aim_toggled.emit(is_aiming)
 	ads_blend = lerpf(ads_blend, 1.0 if is_aiming else 0.0, clampf(delta * 13.0, 0.0, 1.0))
 
-	var sprinting: bool = (not is_crouching) and (not is_sliding) and (not is_aiming) and Input.is_action_pressed("sprint")
+	var sprinting: bool = (not is_crouching) and (not is_sliding) and (not is_aiming) and want_sprint and wish_dir.length_squared() > 0.0001
+	is_sprinting = sprinting
 	var speed: float = crouch_speed if is_crouching else (sprint_speed if sprinting else walk_speed)
 	if is_aiming:
 		speed *= ads_walk_speed_scale
@@ -558,7 +635,9 @@ func _physics_process(delta: float) -> void:
 			vertical_velocity_local = velocity.dot(target_up)
 			horizontal_speed_ratio = (velocity - target_up * vertical_velocity_local).length() / maxf(walk_speed, 0.01)
 			if _camera != null:
-				_camera.fov = lerpf(_camera.fov, lerpf(92.0, custom_ads_fov, ads_blend), clampf(delta * 10.0, 0.0, 1.0))
+				_camera.fov = lerpf(_camera.fov, lerpf(92.0, custom_ads_fov, ads_blend) + _recoil_fov_kick, clampf(delta * 10.0, 0.0, 1.0))
+				_camera.rotation.x = _recoil_pitch_kick
+				_camera.rotation.y = _recoil_yaw_kick
 
 			var post_info: Dictionary = _compute_capsule_surface_dist(_grapple_point, target_up)
 			var surf_dist_after: float = float(post_info["surf_dist"])
@@ -639,17 +718,36 @@ func _physics_process(delta: float) -> void:
 	else:
 		_step_timer = minf(_step_timer, 0.14)
 
+	# Smooth camera recoil kick & aim-climb recovery.
+	if _recoil_recover_delay > 0.0:
+		_recoil_recover_delay = maxf(_recoil_recover_delay - delta, 0.0)
+	elif _recoil_climb_recoverable > 0.0001:
+		var rec_step: float = minf(_recoil_climb_recoverable, _recoil_climb_recoverable * clampf(delta * 7.5, 0.0, 1.0) + deg_to_rad(0.4) * delta)
+		_recoil_climb_recoverable -= rec_step
+		_pitch = clampf(_pitch - rec_step, deg_to_rad(-85.0), deg_to_rad(85.0))
+		if _camera_pivot != null:
+			_camera_pivot.rotation.x = _pitch
+	_recoil_pitch_target = lerpf(_recoil_pitch_target, 0.0, clampf(delta * 11.5, 0.0, 1.0))
+	_recoil_pitch_kick = lerpf(_recoil_pitch_kick, _recoil_pitch_target, clampf(delta * 38.0, 0.0, 1.0))
+	_recoil_yaw_target = lerpf(_recoil_yaw_target, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+	_recoil_yaw_kick = lerpf(_recoil_yaw_kick, _recoil_yaw_target, clampf(delta * 36.0, 0.0, 1.0))
+	_recoil_fov_kick = lerpf(_recoil_fov_kick, 0.0, clampf(delta * 10.5, 0.0, 1.0))
+	_recoil_roll_kick = lerpf(_recoil_roll_kick, 0.0, clampf(delta * 13.0, 0.0, 1.0))
+
 	if _camera != null:
 		var hip_fov: float = 87.0 if (sprinting and horizontal_speed_ratio > 0.8) else 80.0
 		hip_fov = lerpf(hip_fov, 93.0, slide_blend)
-		var target_fov: float = lerpf(hip_fov, custom_ads_fov, ads_blend)
-		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 12.0, 0.0, 1.0))
+		var target_fov: float = lerpf(hip_fov, custom_ads_fov, ads_blend) + _recoil_fov_kick
+		var fov_rate: float = 18.0 if _recoil_fov_kick > 0.05 else 12.0
+		_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * fov_rate, 0.0, 1.0))
 		_shake_time += delta * 34.0
 		_shake_trauma = maxf(_shake_trauma - delta * 2.8, 0.0)
 		var shake_mag: float = _shake_trauma * _shake_trauma
 		_camera.h_offset = sin(_shake_time * 1.7) * 0.055 * shake_mag
 		_camera.v_offset = cos(_shake_time * 2.3) * 0.045 * shake_mag
-		_camera.rotation.z = deg_to_rad(-4.2) * slide_blend * (1.0 - ads_blend * 0.6) + sin(_shake_time * 1.9) * 0.025 * shake_mag
+		_camera.rotation.x = _recoil_pitch_kick
+		_camera.rotation.y = _recoil_yaw_kick
+		_camera.rotation.z = deg_to_rad(-4.2) * slide_blend * (1.0 - ads_blend * 0.6) + sin(_shake_time * 1.9) * 0.025 * shake_mag + _recoil_roll_kick
 
 
 func _compute_capsule_surface_dist(point: Vector3, up_dir: Vector3) -> Dictionary:
@@ -662,17 +760,56 @@ func _compute_capsule_surface_dist(point: Vector3, up_dir: Vector3) -> Dictionar
 	return {"axis_to_pt": axis_to_pt, "axis_dist": axis_dist, "surf_dist": surf_dist}
 
 
+func _start_slide(dir_vec: Vector3, current_h_speed: float) -> void:
+	is_sliding = true
+	is_crouching = true
+	_slide_timer = SLIDE_DURATION
+	_slide_cooldown_timer = SLIDE_COOLDOWN
+	_slide_dir = dir_vec.normalized()
+	var base_boost: float = sprint_speed * (1.70 if overcharge_timer > 0.0 else 1.52)
+	_slide_speed = clampf(maxf(current_h_speed * 1.18, base_boost), base_boost, 34.0)
+	_awaiting_grapple_landing = false
+	_held_crouch_in_grapple = false
+	_post_grapple_ground_window = 0.0
+	_grapple_slide_buffer = 0.0
+	slide_started.emit()
+
+
 func _finish_grapple() -> void:
 	_is_grappling = false
 	_grapple_stall_timer = 0.0
 	_grapple_contact_timer = 0.0
-	velocity *= 0.32
+	_slide_cooldown_timer = 0.0
+	_awaiting_grapple_landing = true
+	_post_grapple_ground_window = 0.45
+	var up_n: Vector3 = (_sphere_center - global_position).normalized()
+	var v_up: float = velocity.dot(up_n)
+	var v_tan: Vector3 = velocity - up_n * v_up
+	if v_tan.length_squared() > 0.25:
+		_last_grapple_tangent_dir = v_tan.normalized()
+	elif _camera != null:
+		var cam_f: Vector3 = -_camera.global_transform.basis.z
+		cam_f -= up_n * cam_f.dot(up_n)
+		if cam_f.length_squared() > 0.001:
+			_last_grapple_tangent_dir = cam_f.normalized()
+	var kept_tan: Vector3 = v_tan * 0.72
+	if kept_tan.length() > 24.0:
+		kept_tan = kept_tan.normalized() * 24.0
+	var kept_up: float = clampf(v_up * 0.30, -14.0, 7.5)
+	velocity = kept_tan + up_n * kept_up
 
 
 func consume_mouse_delta() -> Vector2:
 	var delta: Vector2 = last_mouse_delta
 	last_mouse_delta = Vector2.ZERO
 	return delta
+
+
+func get_effective_ads_sensitivity_scale() -> float:
+	var ref_tan: float = tan(deg_to_rad(55.0 * 0.5))
+	var cur_ads_tan: float = tan(deg_to_rad(clampf(custom_ads_fov, 12.0, 80.0) * 0.5))
+	var focal_scale: float = clampf(cur_ads_tan / maxf(ref_tan, 0.001), 0.22, 1.25)
+	return ads_sensitivity_scale * focal_scale
 
 
 func get_pitch() -> float:
@@ -692,6 +829,15 @@ func activate_overcharge(duration: float = 8.0) -> void:
 func teleport_to_spawn(xf: Transform3D, with_shield_sec: float = 2.0) -> void:
 	current_hp = max_hp
 	is_dead = false
+	is_sprinting = false
+	is_weapon_reloading = false
+	_sprint_toggled = false
+	_was_sprint_key_down = false
+	_awaiting_grapple_landing = false
+	_held_crouch_in_grapple = false
+	_post_grapple_ground_window = 0.0
+	_grapple_slide_buffer = 0.0
+	_last_grapple_tangent_dir = Vector3.ZERO
 	is_sliding = false
 	slide_blend = 0.0
 	_slide_timer = 0.0
@@ -699,6 +845,16 @@ func teleport_to_spawn(xf: Transform3D, with_shield_sec: float = 2.0) -> void:
 	_slide_speed = 0.0
 	_was_crouch_pressed = false
 	_shake_trauma = 0.0
+	_recoil_pitch_kick = 0.0
+	_recoil_pitch_target = 0.0
+	_recoil_yaw_kick = 0.0
+	_recoil_yaw_target = 0.0
+	_recoil_fov_kick = 0.0
+	_recoil_roll_kick = 0.0
+	_recoil_climb_recoverable = 0.0
+	_recoil_recover_delay = 0.0
+	if _camera != null:
+		_camera.rotation = Vector3.ZERO
 	_is_slamming = false
 	_is_grappling = false
 	_grapple_timer = 0.0
@@ -762,6 +918,21 @@ func apply_impulse(impulse: Vector3) -> void:
 	velocity += impulse
 
 
+func apply_weapon_recoil(pitch_climb_deg: float, pitch_snap_deg: float, yaw_deg: float, fov_punch_deg: float, roll_deg: float) -> void:
+	var climb_rad: float = deg_to_rad(pitch_climb_deg)
+	_pitch = clampf(_pitch + climb_rad, deg_to_rad(-85.0), deg_to_rad(85.0))
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x = _pitch
+	_recoil_climb_recoverable = minf(_recoil_climb_recoverable + climb_rad * 0.65, deg_to_rad(6.0))
+	_recoil_recover_delay = 0.11
+	if absf(yaw_deg) > 0.001:
+		rotate_object_local(Vector3.UP, deg_to_rad(yaw_deg * 0.45))
+	_recoil_pitch_target = minf(_recoil_pitch_target + deg_to_rad(pitch_snap_deg), deg_to_rad(5.5))
+	_recoil_yaw_target = clampf(_recoil_yaw_target + deg_to_rad(yaw_deg * 0.55), deg_to_rad(-2.5), deg_to_rad(2.5))
+	_recoil_fov_kick = minf(_recoil_fov_kick + fov_punch_deg, 4.5)
+	_recoil_roll_kick = clampf(_recoil_roll_kick + deg_to_rad(roll_deg), deg_to_rad(-3.5), deg_to_rad(3.5))
+
+
 func add_camera_shake(amount: float) -> void:
 	_shake_trauma = clampf(_shake_trauma + amount, 0.0, 1.0)
 
@@ -802,6 +973,15 @@ func heal(amount: float) -> void:
 func reset_vitality() -> void:
 	current_hp = max_hp
 	is_dead = false
+	is_sprinting = false
+	is_weapon_reloading = false
+	_sprint_toggled = false
+	_was_sprint_key_down = false
+	_awaiting_grapple_landing = false
+	_held_crouch_in_grapple = false
+	_post_grapple_ground_window = 0.0
+	_grapple_slide_buffer = 0.0
+	_last_grapple_tangent_dir = Vector3.ZERO
 	is_sliding = false
 	slide_blend = 0.0
 	_slide_timer = 0.0
@@ -809,6 +989,16 @@ func reset_vitality() -> void:
 	_slide_speed = 0.0
 	_was_crouch_pressed = false
 	_shake_trauma = 0.0
+	_recoil_pitch_kick = 0.0
+	_recoil_pitch_target = 0.0
+	_recoil_yaw_kick = 0.0
+	_recoil_yaw_target = 0.0
+	_recoil_fov_kick = 0.0
+	_recoil_roll_kick = 0.0
+	_recoil_climb_recoverable = 0.0
+	_recoil_recover_delay = 0.0
+	if _camera != null:
+		_camera.rotation = Vector3.ZERO
 	_is_slamming = false
 	_is_grappling = false
 	_grapple_timer = 0.0

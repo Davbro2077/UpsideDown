@@ -14,6 +14,7 @@ var _offsets: Array[Vector3] = []
 var _axes: Array[Vector3] = []
 var _speeds: PackedFloat32Array = PackedFloat32Array()
 var _shadows_enabled: bool = true
+var _speed_scale: float = 1.0
 
 
 func _ready() -> void:
@@ -28,6 +29,22 @@ func _ready() -> void:
 			_cloud_mat.set_shader_parameter("sun_world_pos", _sun.global_position)
 
 	_build_clouds()
+
+
+func set_night_mode(is_night: bool) -> void:
+	_speed_scale = 0.30 if is_night else 1.0
+	if _cloud_mat == null:
+		return
+	if is_night:
+		_cloud_mat.set_shader_parameter("lit_color", Color(0.36, 0.46, 0.64))
+		_cloud_mat.set_shader_parameter("shadow_color", Color(0.09, 0.14, 0.25))
+		_cloud_mat.set_shader_parameter("rim_color", Color(0.62, 0.78, 1.0))
+		_cloud_mat.set_shader_parameter("emission_scale", 0.18)
+	else:
+		_cloud_mat.set_shader_parameter("lit_color", Color(1.03, 0.98, 0.90))
+		_cloud_mat.set_shader_parameter("shadow_color", Color(0.60, 0.76, 0.93))
+		_cloud_mat.set_shader_parameter("rim_color", Color(1.08, 0.96, 0.78))
+		_cloud_mat.set_shader_parameter("emission_scale", 1.0)
 
 
 func set_shadows_enabled(enabled: bool) -> void:
@@ -50,7 +67,7 @@ func _process(delta: float) -> void:
 	for i: int in range(_clusters.size()):
 		var c: Node3D = _clusters[i]
 		var axis: Vector3 = _axes[i]
-		var angle: float = _speeds[i] * delta
+		var angle: float = _speeds[i] * _speed_scale * delta
 		var q: Quaternion = Quaternion(axis, angle)
 		var rel_pos: Vector3 = q * _offsets[i]
 		_offsets[i] = rel_pos

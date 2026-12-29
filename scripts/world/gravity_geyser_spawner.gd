@@ -13,6 +13,7 @@ var _hollow_sphere: HollowSphere = null
 var _player: PlayerController = null
 var _geyser_positions: Array[Vector3] = []
 var _geyser_rings: Array[Dictionary] = []
+var _trigger_areas: Array[Dictionary] = []
 var _cooldowns: Dictionary = {}
 var _anim_time: float = 0.0
 
@@ -28,6 +29,17 @@ func _ready() -> void:
 
 func get_geyser_positions() -> Array[Vector3]:
 	return _geyser_positions
+
+
+func _physics_process(_delta: float) -> void:
+	# Continuous overlap check guarantees launch even if entered during cooldown or from a steep edge.
+	for entry: Dictionary in _trigger_areas:
+		var area: Area3D = entry.get("area") as Area3D
+		if not is_instance_valid(area) or not area.monitoring:
+			continue
+		var up_dir: Vector3 = entry.get("up") as Vector3
+		for body: Node3D in area.get_overlapping_bodies():
+			_on_body_entered_geyser(body, up_dir)
 
 
 func _process(delta: float) -> void:
@@ -58,10 +70,20 @@ func _process(delta: float) -> void:
 			r_node.scale = Vector3(sc, 1.0, sc)
 
 
+func _get_map_index() -> int:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	if nm != null:
+		return clampi(int(nm.call("get_active_map_index")), 0, 1)
+	return 0
+
+
 func _spawn_geysers() -> void:
+	var map_idx: int = _get_map_index()
+	var is_night_map: bool = (map_idx == 1)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = scatter_seed
-	var spawn_pt: Vector3 = _hollow_sphere.get_surface_point_at(Vector3.DOWN)
+	rng.seed = (scatter_seed + 4409) if is_night_map else scatter_seed
+	var eff_count: int = (geyser_count + 2) if is_night_map else geyser_count
+	var spawn_pt: Vector3 = _hollow_sphere.get_pole_spawn_point()
 
 	# Shared meshes & materials across all 8 geysers (zero duplicate allocations).
 	var base_mesh: CylinderMesh = CylinderMesh.new()
@@ -111,10 +133,6 @@ func _spawn_geysers() -> void:
 	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	beam_mat.albedo_color = Color(0.22, 0.92, 1.0, 0.16)
 
-	var base_col_shape: CylinderShape3D = CylinderShape3D.new()
-	base_col_shape.radius = 1.72
-	base_col_shape.height = 0.28
-
 	var pad_packed: PackedScene = null
 	const PAD_GLB: String = "res://assets/models/blender/gravity_geyser_pad.glb"
 	if ResourceLoader.exists(PAD_GLB):
@@ -128,30 +146,34 @@ func _spawn_geysers() -> void:
 	var toon_sh: Shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH) else null
 	var mat_cache: Dictionary = {}
 
+	# Expanded & buried trigger volume catches uphill, downhill, and edge approaches reliably.
 	var trigger_shape: CylinderShape3D = CylinderShape3D.new()
-	trigger_shape.radius = 1.45
-	trigger_shape.height = 3.2
+	trigger_shape.radius = 2.05
+	trigger_shape.height = 4.0
 
 	var golden_angle: float = PI * (3.0 - sqrt(5.0))
 	var placed: int = 0
 	var attempts: int = 0
 
 	# Place the first geyser close in front of player spawn so it is immediately discoverable.
-	var candidate_dirs: Array[Vector3] = [Vector3(0.0, -0.96, -0.28).normalized()]
+	var map_rot: Basis = (Basis(Vector3.UP, 2.24) * Basis(Vector3.RIGHT, 1.18)) if is_night_map else Basis.IDENTITY
+	var first_cand: Vector3 = (map_rot * Vector3(0.32, -0.88, 0.35)).normalized() if is_night_map else Vector3(0.0, -0.96, -0.28).normalized()
+	var candidate_dirs: Array[Vector3] = [first_cand]
 	for i: int in range(64):
 		var y: float = 1.0 - (float(i) / 63.0) * 2.0
 		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
 		var theta: float = golden_angle * float(i) + rng.randf_range(-0.18, 0.18)
-		candidate_dirs.append(Vector3(cos(theta) * r, y, sin(theta) * r).normalized())
+		var base_d: Vector3 = Vector3(cos(theta) * r, y, sin(theta) * r).normalized()
+		candidate_dirs.append((map_rot * base_d).normalized())
 
 	for dir: Vector3 in candidate_dirs:
-		if placed >= geyser_count:
+		if placed >= eff_count:
 			break
 		attempts += 1
 		if _hollow_sphere.is_underwater_at(dir, 0.35):
 			continue
 		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
-		if float(hit["slope_deg"]) > 26.0:
+		if float(hit["slope_deg"]) > 18.5:
 			continue
 		var surf_pos: Vector3 = hit["pos"] as Vector3
 		if surf_pos.distance_to(spawn_pt) < 12.0:
@@ -162,27 +184,23 @@ func _spawn_geysers() -> void:
 		var up_dir: Vector3 = -dir
 		var g_node: Node3D = Node3D.new()
 		g_node.name = "GravityGeyser_%d" % placed
-		g_node.transform = _hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3.ONE, 0.85, 1.45, 0.08)
+		g_node.transform = _hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3.ONE, 0.85, 1.45, 0.15)
 
-		# Solid pedestal rim (custom Blender pad with fallback)
-		var body: StaticBody3D = StaticBody3D.new()
-		body.collision_layer = 2
-		body.collision_mask = 0
-		var b_col: CollisionShape3D = CollisionShape3D.new()
-		b_col.shape = base_col_shape
-		b_col.position = Vector3(0.0, 0.14, 0.0)
-		body.add_child(b_col)
+		# Purely visual pad without blocking StaticBody3D rim collider so nothing can ever snag the player.
+		var pad_visual: Node3D = Node3D.new()
+		pad_visual.name = "PadVisual"
+		pad_visual.scale = Vector3(1.0, 0.58, 1.0)
 		if pad_packed != null:
 			var pad_node: Node3D = pad_packed.instantiate() as Node3D
 			if pad_node != null:
 				_style_geyser_node(pad_node, toon_sh, mat_cache, core_mat)
-				body.add_child(pad_node)
+				pad_visual.add_child(pad_node)
 		else:
 			var b_mi: MeshInstance3D = MeshInstance3D.new()
 			b_mi.mesh = base_mesh
 			b_mi.material_override = base_mat
 			b_mi.position = Vector3(0.0, 0.14, 0.0)
-			body.add_child(b_mi)
+			pad_visual.add_child(b_mi)
 
 			var c_mi: MeshInstance3D = MeshInstance3D.new()
 			c_mi.mesh = core_mesh
@@ -199,7 +217,7 @@ func _spawn_geysers() -> void:
 				pylon.position = Vector3(cos(ang) * 1.48, 0.45, sin(ang) * 1.48)
 				pylon.rotation = Vector3(0.0, -ang, -0.32)
 				g_node.add_child(pylon)
-		g_node.add_child(body)
+		g_node.add_child(pad_visual)
 
 		# Translucent vertical updraft column
 		var beam: MeshInstance3D = MeshInstance3D.new()
@@ -231,12 +249,15 @@ func _spawn_geysers() -> void:
 		var area: Area3D = Area3D.new()
 		area.collision_layer = 0
 		area.collision_mask = 4 | 16
+		area.monitoring = true
+		area.monitorable = false
 		var a_col: CollisionShape3D = CollisionShape3D.new()
 		a_col.shape = trigger_shape
-		a_col.position = Vector3(0.0, 1.65, 0.0)
+		a_col.position = Vector3(0.0, 1.35, 0.0)
 		area.add_child(a_col)
 		area.body_entered.connect(func(entered: Node3D) -> void: _on_body_entered_geyser(entered, up_dir))
 		g_node.add_child(area)
+		_trigger_areas.append({"area": area, "up": up_dir})
 
 		add_child(g_node)
 		_hollow_sphere.register_obstacle(dir, 2.25)
@@ -255,7 +276,7 @@ func _on_body_entered_geyser(body: Node3D, geyser_up: Vector3) -> void:
 	var id_key: int = body.get_instance_id()
 	if _cooldowns.has(id_key):
 		return
-	_cooldowns[id_key] = 0.85
+	_cooldowns[id_key] = 0.50
 
 	if body is PlayerController:
 		(body as PlayerController).launch_from_geyser(geyser_up, launch_speed)

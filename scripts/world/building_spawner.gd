@@ -37,6 +37,9 @@ var _beacon_mesh: BoxMesh = null
 var _building_footprints: Array[Dictionary] = []
 var _building_positions: Array[Vector3] = []
 var _spawn_transforms: Array[Transform3D] = []
+var _entrance_lamp_anchors: Array[Dictionary] = []
+var _cur_building_has_lamp: bool = false
+var _cur_building_xf: Transform3D = Transform3D.IDENTITY
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 # Per-building merge accumulators (eliminates ~160 redundant draw calls and ~150 StaticBody3D nodes).
@@ -84,6 +87,10 @@ func get_spawn_count() -> int:
 	return _spawn_transforms.size()
 
 
+func get_entrance_lamp_anchors() -> Array[Dictionary]:
+	return _entrance_lamp_anchors
+
+
 func pick_spawn_transform(avoid_positions: Array[Vector3], deterministic_seed: int = -1) -> Transform3D:
 	if _spawn_transforms.is_empty():
 		if _hollow_sphere != null:
@@ -119,15 +126,37 @@ func pick_spawn_transform(avoid_positions: Array[Vector3], deterministic_seed: i
 	return _spawn_transforms[pick_idx]
 
 
+func _get_map_index() -> int:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	if nm != null:
+		return clampi(int(nm.call("get_active_map_index")), 0, 1)
+	return 0
+
+
+func rebuild_buildings() -> void:
+	for c: Node in get_children():
+		c.queue_free()
+	_building_footprints.clear()
+	_building_positions.clear()
+	_spawn_transforms.clear()
+	_entrance_lamp_anchors.clear()
+	if _hollow_sphere != null:
+		_spawn_buildings()
+
+
 func _spawn_buildings() -> void:
 	_building_footprints.clear()
 	_building_positions.clear()
 	_spawn_transforms.clear()
-	_rng.seed = scatter_seed
+	_entrance_lamp_anchors.clear()
+	var is_night_map: bool = (_get_map_index() == 1)
+	_rng.seed = (scatter_seed + 3701) if is_night_map else scatter_seed
+	var eff_count: int = (building_count + 1) if (is_night_map and create_colliders) else building_count
+	var eff_spacing: float = (min_spacing - 1.5) if is_night_map else min_spacing
 
 	var placed: int = 0
 	var attempts: int = 0
-	var max_attempts: int = 520
+	var max_attempts: int = 560
 
 	var geyser_positions: Array[Vector3] = []
 	var gs_node: Node = get_parent().get_node_or_null("GravityGeyserSpawner") if get_parent() != null else null
@@ -138,10 +167,10 @@ func _spawn_buildings() -> void:
 				if g_var is Vector3:
 					geyser_positions.append(g_var as Vector3)
 
-	while placed < building_count and attempts < max_attempts:
+	while placed < eff_count and attempts < max_attempts:
 		attempts += 1
 		var dir: Vector3 = _random_dir()
-		if placed == 0 and attempts <= 18:
+		if not is_night_map and placed == 0 and attempts <= 18:
 			var jitter: Vector3 = Vector3(_rng.randf_range(-0.22, 0.22), 0.0, _rng.randf_range(-0.22, 0.22))
 			dir = (Vector3.DOWN + jitter).normalized()
 
@@ -155,7 +184,7 @@ func _spawn_buildings() -> void:
 
 		var too_close: bool = false
 		for bp: Vector3 in _building_positions:
-			if surf_pos.distance_to(bp) < min_spacing:
+			if surf_pos.distance_to(bp) < eff_spacing:
 				too_close = true
 				break
 		if not too_close:
@@ -166,7 +195,7 @@ func _spawn_buildings() -> void:
 		if too_close:
 			continue
 
-		var archetype: int = placed % 3
+		var archetype: int = ((placed + 1) % 3) if is_night_map else (placed % 3)
 		var w_len: float = 8.4 if archetype == 1 else 7.6
 		var d_len: float = 6.8 if archetype == 1 else 7.6
 		var fp_radius: float = sqrt(w_len * w_len + d_len * d_len) * 0.5 + 1.6
@@ -211,6 +240,8 @@ func _assemble_building_merged(root: Node3D, w: float, d: float, archetype: int)
 		root.add_child(_cur_body)
 	else:
 		_cur_body = null
+	_cur_building_has_lamp = false
+	_cur_building_xf = root.transform
 
 	var hw: float = w * 0.5
 	var hd: float = d * 0.5
@@ -310,7 +341,14 @@ func _build_wall_side(span: float, rot_y: float, offset: Vector3, kind: int) -> 
 		_append_solid_part(SS_WALL_PATH, side_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, FLOOR_TOP_Y + DOOR_HEIGHT + lintel_h * 0.5, 0.0)), Vector3(DOOR_WIDTH + 0.2, lintel_h, WALL_THICK * 3.45), Vector3(DOOR_WIDTH + 0.1, lintel_h, WALL_THICK))
 		var s_xf: Transform3D = side_xf * Transform3D(Basis.IDENTITY.scaled(Vector3(DOOR_WIDTH - 0.15, 0.08, 0.12)), Vector3(0.0, FLOOR_TOP_Y + DOOR_HEIGHT + 0.02, 0.25))
 		_beacon_st.append_from(_beacon_mesh, 0, s_xf)
-		_add_ramp(side_xf, DOOR_WIDTH + 0.2, 2.2)
+		_add_ramp(side_xf, DOOR_WIDTH + 0.3, 2.85)
+		if not _cur_building_has_lamp:
+			_cur_building_has_lamp = true
+			var lamp_local: Vector3 = side_xf * Vector3(2.15, 0.0, 2.35)
+			var lamp_world: Vector3 = _cur_building_xf * lamp_local
+			var lamp_dir: Vector3 = lamp_world.normalized()
+			var face_world: Vector3 = (_cur_building_xf.basis * side_xf.basis * Vector3(-0.7, 0.0, -0.7)).normalized()
+			_entrance_lamp_anchors.append({"dir": lamp_dir, "face_dir": face_world})
 	elif kind == 1:
 		var wing_w2: float = maxf((span - WIN_WIDTH) * 0.5, 0.8)
 		var wing_x2: float = (WIN_WIDTH + wing_w2) * 0.5
@@ -326,7 +364,7 @@ func _build_wall_side(span: float, rot_y: float, offset: Vector3, kind: int) -> 
 func _add_ramp(side_xf: Transform3D, width: float, length: float) -> void:
 	var slope_len: float = sqrt(length * length + FLOOR_TOP_Y * FLOOR_TOP_Y)
 	var tilt: float = atan2(FLOOR_TOP_Y, length)
-	var local_xf: Transform3D = side_xf * Transform3D(Basis(Vector3.RIGHT, tilt), Vector3(0.0, FLOOR_TOP_Y * 0.5 - 0.12, length * 0.5 + 0.14))
+	var local_xf: Transform3D = side_xf * Transform3D(Basis(Vector3.RIGHT, tilt), Vector3(0.0, FLOOR_TOP_Y * 0.5 - 0.15, length * 0.5 + 0.14))
 	var mesh_xf: Transform3D = Transform3D(local_xf.basis.scaled(Vector3(width, 0.24, slope_len)), local_xf.origin)
 	_trim_st.append_from(_beacon_mesh, 0, mesh_xf)
 	if _cur_body != null:

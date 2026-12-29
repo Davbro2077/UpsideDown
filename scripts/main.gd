@@ -2,6 +2,7 @@ extends Node3D
 
 const STATE_SYNC_INTERVAL: float = 0.033
 const RESPAWN_DURATION: float = 3.0
+const MATCH_VICTORY_DURATION: float = 8.0
 
 @onready var _target_spawner: TargetSpawner = $TargetSpawner
 @onready var _shooter_props: ShooterPropSpawner = $ShooterPropSpawner
@@ -20,13 +21,19 @@ const RESPAWN_DURATION: float = 3.0
 @onready var _wind_streams: GPUParticles3D = $WindStreams
 @onready var _sky_clouds: SkyClouds = $SkyClouds
 @onready var _grass_scatter: GrassScatter = $GrassScatter
+@onready var _sun_light: OmniLight3D = get_node_or_null("CentralSun/SunLight") as OmniLight3D
+@onready var _prop_scatter: PropScatter = get_node_or_null("PropScatter") as PropScatter
+@onready var _central_sun: CentralSun = get_node_or_null("CentralSun") as CentralSun
+@onready var _lamp_spawner: LampSpawner = get_node_or_null("LampSpawner") as LampSpawner
 
 var _high_gi_enabled: bool = true
+var _env_duplicated: bool = false
 var _cel_outline_quad: MeshInstance3D = null
 var _hitstop_end_usec: int = 0
 var _sync_accum: float = 0.0
 var _remote_players: Dictionary = {}
 var _respawn_timer: float = 0.0
+var _match_victory_timer: float = 0.0
 var _last_killer_name: String = ""
 var _last_killer_weapon: String = ""
 var _scoreboard_open: bool = false
@@ -38,7 +45,14 @@ func _process(delta: float) -> void:
 		_hitstop_end_usec = 0
 		Engine.time_scale = 1.0
 
-	if _respawn_timer > 0.0:
+	if _match_victory_timer > 0.0:
+		_match_victory_timer = maxf(_match_victory_timer - delta, 0.0)
+		if _hud != null:
+			_hud.update_match_victory_timer(_match_victory_timer)
+		if _match_victory_timer <= 0.0 and NetworkManager.is_host():
+			_host_start_new_match()
+
+	if _respawn_timer > 0.0 and not NetworkManager.match_over:
 		_respawn_timer = maxf(_respawn_timer - delta, 0.0)
 		if _hud != null:
 			_hud.show_respawn_banner(_last_killer_name, _last_killer_weapon, _respawn_timer)
@@ -67,6 +81,9 @@ func _exit_tree() -> void:
 		NetworkManager.peer_left.disconnect(_on_peer_left)
 	if NetworkManager.server_closed_msg.is_connected(_on_server_closed):
 		NetworkManager.server_closed_msg.disconnect(_on_server_closed)
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	if gs != null and gs.has_signal("settings_changed") and gs.is_connected("settings_changed", _apply_graphics_mode):
+		gs.disconnect("settings_changed", _apply_graphics_mode)
 
 
 func _trigger_hitstop(duration_sec: float = 0.028) -> void:
@@ -100,7 +117,10 @@ func _ready() -> void:
 	var gs: Node = get_node_or_null("/root/GameSettings")
 	if gs != null:
 		_high_gi_enabled = bool(gs.get("high_gi_enabled"))
+		if gs.has_signal("settings_changed") and not gs.is_connected("settings_changed", _apply_graphics_mode):
+			gs.connect("settings_changed", _apply_graphics_mode)
 	_apply_graphics_mode()
+	_apply_map_atmosphere(NetworkManager.get_active_map_index() == 1)
 
 	if _target_spawner != null:
 		if NetworkManager.is_online():
@@ -161,8 +181,9 @@ func _ready() -> void:
 			_weapon_shooter.weapon_fired.connect(_sfx.play_weapon_shoot)
 			_weapon_shooter.hit_target.connect(_sfx.play_hit)
 			_weapon_shooter.water_hit.connect(_sfx.play_water_step)
-			_weapon_shooter.heat_vented.connect(_sfx.play_vent)
-			_weapon_shooter.overheated_triggered.connect(_sfx.play_overheat)
+			_weapon_shooter.reload_started.connect(func(_w: int, _d: float) -> void: _sfx.play_reload_start())
+			_weapon_shooter.reload_finished.connect(func(_w: int) -> void: _sfx.play_reload_finish())
+			_weapon_shooter.dry_fire_triggered.connect(_sfx.play_dry_fire)
 
 	if _shooter_props != null:
 		if _sfx != null:
@@ -173,6 +194,12 @@ func _ready() -> void:
 					_player.add_camera_shake(0.32)
 			)
 			_shooter_props.pickup_collected.connect(func(_pts: int) -> void: _sfx.play_pickup())
+			_shooter_props.weapon_picked_up.connect(func(w_idx: int) -> void:
+				if _weapon_shooter != null:
+					_weapon_shooter.grant_ground_weapon(w_idx, true)
+				_sfx.play_pickup()
+			)
+		_shooter_props.authoritative_barrel_exploded.connect(_on_authoritative_barrel_exploded)
 		if _target_spawner != null:
 			_shooter_props.pickup_collected.connect(_target_spawner.add_bonus_score)
 
@@ -189,6 +216,8 @@ func _ready() -> void:
 		_hud.resume_pressed.connect(_resume_game)
 		_hud.restart_pressed.connect(_restart_round)
 		_hud.main_menu_pressed.connect(_go_to_main_menu)
+		_hud.switch_team_pressed.connect(func() -> void: NetworkManager.request_switch_team())
+		_hud.new_match_pressed.connect(_on_new_match_requested)
 
 	NetworkManager.roster_updated.connect(_on_roster_updated)
 	NetworkManager.peer_left.connect(_on_peer_left)
@@ -205,19 +234,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _player == null or not _player.is_dead or NetworkManager.is_online():
 					_toggle_pause()
 			elif ke.keycode == KEY_R and not get_tree().paused:
-				# KEY_R strictly vents active weapon heat — NEVER restarts rounds!
+				# KEY_R strictly reloads the active weapon magazine — NEVER restarts rounds!
 				if _weapon_shooter != null:
-					_weapon_shooter.try_active_vent()
+					_weapon_shooter.try_reload()
 			elif ke.keycode == KEY_F5 and not get_tree().paused:
 				# Round restart moved to F5 and completely disabled in online PvP matches.
 				if not NetworkManager.is_online():
 					_restart_round()
 			elif ke.keycode == KEY_F3:
-				_high_gi_enabled = not _high_gi_enabled
 				var gs: Node = get_node_or_null("/root/GameSettings")
 				if gs != null:
-					gs.set("high_gi_enabled", _high_gi_enabled)
-				_apply_graphics_mode()
+					var cur_p: int = int(gs.get("graphics_preset"))
+					gs.call("apply_preset", 0 if cur_p != 0 else 2)
+				else:
+					_high_gi_enabled = not _high_gi_enabled
+					_apply_graphics_mode()
+	_apply_map_atmosphere(NetworkManager.get_active_map_index() == 1)
 
 
 func _toggle_pause() -> void:
@@ -340,10 +372,29 @@ func _refresh_match_hud() -> void:
 		my_kills = int(rec.get("kills", 0))
 		my_deaths = int(rec.get("deaths", 0))
 	if NetworkManager.is_online():
-		var role: String = "ХОСТ :%d" % NetworkManager.active_port if NetworkManager.is_host() else "СЕТЬ"
-		_hud.set_match_stats("%s  •  ИГРОКОВ: %d" % [role, NetworkManager.players.size()], my_kills, my_deaths)
+		var lim: int = NetworkManager.score_limit
+		if NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM:
+			var my_team: int = NetworkManager.get_player_team(my_id)
+			var t_name: String = NetworkManager.get_team_name(my_team)
+			var b_k: int = int(NetworkManager.team_kills[0]) if NetworkManager.team_kills.size() > 0 else 0
+			var r_k: int = int(NetworkManager.team_kills[1]) if NetworkManager.team_kills.size() > 1 else 0
+			_hud.set_match_stats(
+				"TDM (ДО %d) • СИНИЕ %d : %d КРАСНЫЕ" % [lim, b_k, r_k],
+				my_kills,
+				my_deaths,
+				"%s • ФРАГИ: %d • СМЕРТИ: %d" % [t_name, my_kills, my_deaths]
+			)
+		else:
+			var lead_k: int = NetworkManager.get_leader_kills()
+			_hud.set_match_stats(
+				"FFA (ДО %d) • ЛИДЕР: %d/%d" % [lim, lead_k, lim],
+				my_kills,
+				my_deaths,
+				"ВЫ: %d/%d • СМЕРТИ: %d" % [my_kills, lim, my_deaths]
+			)
 	else:
-		_hud.set_match_stats("РЕЖИМ: СОЛО (F5 СБРОС)", my_kills, my_deaths)
+		var solo_tag: String = "ЛУННАЯ НОЧЬ" if NetworkManager.get_active_map_index() == 1 else "СОЛНЕЧНАЯ"
+		_hud.set_match_stats("%s (F5 СБРОС)" % solo_tag, my_kills, my_deaths)
 
 
 func _on_roster_updated() -> void:
@@ -367,6 +418,7 @@ func _sync_remote_player_nodes() -> void:
 	if _remote_players_root == null or not NetworkManager.is_online():
 		return
 	var my_id: int = NetworkManager.get_local_peer_id()
+	var is_tdm: bool = (NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM)
 	for pid_var: Variant in NetworkManager.players.keys():
 		var pid: int = int(pid_var)
 		if pid == my_id:
@@ -374,17 +426,21 @@ func _sync_remote_player_nodes() -> void:
 		var rec: Dictionary = NetworkManager.players[pid_var] as Dictionary
 		var p_name: String = str(rec.get("name", "Боец #%d" % pid))
 		var p_col: Color = NetworkManager.get_player_color(int(rec.get("color_idx", 0)))
+		var p_team: int = NetworkManager.get_player_team(pid)
+		var ally_flag: bool = NetworkManager.are_teammates(my_id, pid)
 		if not _remote_players.has(pid):
 			var rp: RemotePlayer = RemotePlayer.new()
 			rp.name = "RemotePlayer_%d" % pid
 			_remote_players_root.add_child(rp)
 			rp.setup_identity(pid, p_name, p_col)
+			rp.set_team_affiliation(p_team, ally_flag, is_tdm)
 			rp.set_hp_state(float(rec.get("hp", 100.0)), bool(rec.get("dead", false)))
 			_remote_players[pid] = rp
 		else:
 			var existing: RemotePlayer = _remote_players[pid] as RemotePlayer
 			if is_instance_valid(existing):
 				existing.setup_identity(pid, p_name, p_col)
+				existing.set_team_affiliation(p_team, ally_flag, is_tdm)
 				existing.set_hp_state(float(rec.get("hp", 100.0)), bool(rec.get("dead", false)))
 
 
@@ -438,6 +494,8 @@ func _rpc_sync_player_state(
 		rp_new.name = "RemotePlayer_%d" % sender_id
 		_remote_players_root.add_child(rp_new)
 		rp_new.setup_identity(sender_id, NetworkManager.get_player_name(sender_id), NetworkManager.get_player_color(sender_id % NetworkManager.PLAYER_COLORS.size()))
+		var is_tdm_r: bool = (NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM)
+		rp_new.set_team_affiliation(NetworkManager.get_player_team(sender_id), NetworkManager.are_teammates(NetworkManager.get_local_peer_id(), sender_id), is_tdm_r)
 		_remote_players[sender_id] = rp_new
 	var rp: RemotePlayer = _remote_players[sender_id] as RemotePlayer
 	if is_instance_valid(rp):
@@ -519,6 +577,10 @@ func _host_process_pvp_damage(
 	knockback_vec: Vector3,
 	attacker_pos: Vector3
 ) -> void:
+	if NetworkManager.match_over:
+		return
+	if NetworkManager.are_teammates(attacker_id, victim_id):
+		return
 	if not NetworkManager.players.has(victim_id):
 		return
 	var v_rec: Dictionary = NetworkManager.players[victim_id] as Dictionary
@@ -536,7 +598,7 @@ func _host_process_pvp_damage(
 
 	if victim_id == 1:
 		_apply_damage_locally(new_hp, damage, attacker_pos, knockback_vec, attacker_id, weapon_idx, is_headshot)
-	else:
+	elif multiplayer.multiplayer_peer != null and multiplayer.get_peers().has(victim_id):
 		_rpc_apply_damage_to_victim.rpc_id(victim_id, new_hp, damage, attacker_pos, knockback_vec, attacker_id, weapon_idx, is_headshot)
 
 	_update_peer_hp_visual(victim_id, new_hp, killed)
@@ -545,13 +607,116 @@ func _host_process_pvp_damage(
 	if killed:
 		v_rec["deaths"] = int(v_rec.get("deaths", 0)) + 1
 		NetworkManager.players[victim_id] = v_rec
+		var a_kills_after: int = 0
 		if attacker_id != victim_id and NetworkManager.players.has(attacker_id):
 			var a_rec: Dictionary = NetworkManager.players[attacker_id] as Dictionary
-			a_rec["kills"] = int(a_rec.get("kills", 0)) + 1
+			a_kills_after = int(a_rec.get("kills", 0)) + 1
+			a_rec["kills"] = a_kills_after
 			NetworkManager.players[attacker_id] = a_rec
+			if NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM:
+				var a_team: int = NetworkManager.get_player_team(attacker_id)
+				NetworkManager.team_kills[a_team] = int(NetworkManager.team_kills[a_team]) + 1
 		_announce_kill_local(attacker_id, victim_id, weapon_idx, is_headshot)
 		_rpc_announce_kill.rpc(attacker_id, victim_id, weapon_idx, is_headshot)
 		NetworkManager.broadcast_roster_from_host()
+
+		if attacker_id != victim_id:
+			if NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM:
+				var atk_team: int = NetworkManager.get_player_team(attacker_id)
+				if int(NetworkManager.team_kills[atk_team]) >= NetworkManager.score_limit:
+					_host_declare_match_victory(atk_team, attacker_id)
+			elif a_kills_after >= NetworkManager.score_limit:
+				_host_declare_match_victory(-1, attacker_id)
+
+
+func _host_declare_match_victory(winner_team: int, top_peer_id: int) -> void:
+	if NetworkManager.match_over:
+		return
+	var win_title: String = ""
+	var win_sub: String = ""
+	if winner_team == NetworkManager.Team.BLUE:
+		win_title = "ПОБЕДА КОМАНДЫ СИНИХ!"
+		win_sub = "СИНИЕ %d : %d КРАСНЫЕ (ЛИМИТ %d)" % [int(NetworkManager.team_kills[0]), int(NetworkManager.team_kills[1]), NetworkManager.score_limit]
+	elif winner_team == NetworkManager.Team.RED:
+		win_title = "ПОБЕДА КОМАНДЫ КРАСНЫХ!"
+		win_sub = "КРАСНЫЕ %d : %d СИНИЕ (ЛИМИТ %d)" % [int(NetworkManager.team_kills[1]), int(NetworkManager.team_kills[0]), NetworkManager.score_limit]
+	else:
+		var winner_name: String = NetworkManager.get_player_name(top_peer_id)
+		win_title = "ПОБЕДИТЕЛЬ: %s!" % winner_name.to_upper()
+		win_sub = "БОЙ НАСМЕРТЬ • %d ФРАГОВ (ЛИМИТ %d)" % [NetworkManager.get_leader_kills(), NetworkManager.score_limit]
+
+	NetworkManager.match_over = true
+	NetworkManager.match_winner_title = win_title
+	NetworkManager.match_winner_sub = win_sub
+	NetworkManager.match_winner_team = winner_team
+	_apply_match_victory_local(win_title, win_sub, winner_team)
+	if NetworkManager.is_host() and multiplayer.multiplayer_peer != null:
+		_rpc_announce_match_victory.rpc(win_title, win_sub, winner_team, NetworkManager.team_kills)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_announce_match_victory(win_title: String, win_sub: String, win_team: int, t_kills: Array) -> void:
+	if t_kills.size() >= 2:
+		NetworkManager.team_kills = [int(t_kills[0]), int(t_kills[1])]
+	NetworkManager.match_over = true
+	NetworkManager.match_winner_title = win_title
+	NetworkManager.match_winner_sub = win_sub
+	NetworkManager.match_winner_team = win_team
+	_apply_match_victory_local(win_title, win_sub, win_team)
+
+
+func _apply_match_victory_local(win_title: String, win_sub: String, win_team: int) -> void:
+	_respawn_timer = 0.0
+	_match_victory_timer = MATCH_VICTORY_DURATION
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _hud != null:
+		_hud.hide_respawn_banner()
+		_hud.show_match_victory(win_title, win_sub, win_team, _match_victory_timer, NetworkManager.is_host())
+	_refresh_match_hud()
+
+
+func _on_new_match_requested() -> void:
+	if NetworkManager.is_host():
+		_host_start_new_match()
+
+
+func _host_start_new_match() -> void:
+	_match_victory_timer = 0.0
+	NetworkManager.reset_match_scores()
+	for pid_var: Variant in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		_peer_shield_until[pid] = float(Time.get_ticks_msec()) * 0.001 + 2.5
+	_apply_match_reset_local()
+	if NetworkManager.is_host():
+		NetworkManager.broadcast_roster_from_host()
+		if multiplayer.multiplayer_peer != null:
+			_rpc_reset_match_client.rpc()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_reset_match_client() -> void:
+	NetworkManager.reset_match_scores()
+	_apply_match_reset_local()
+
+
+func _apply_match_reset_local() -> void:
+	_match_victory_timer = 0.0
+	_respawn_timer = 0.0
+	if _hud != null:
+		_hud.hide_match_victory()
+		_hud.hide_respawn_banner()
+	if _player != null:
+		var avoid: Array[Vector3] = []
+		var xf: Transform3D = _building_spawner.pick_spawn_transform(avoid, NetworkManager.get_local_peer_id() * 41) if _building_spawner != null else Transform3D(Basis.IDENTITY, Vector3(0.0, -58.0, 0.0))
+		_player.teleport_to_spawn(xf, 2.5)
+	if _weapon_shooter != null:
+		_weapon_shooter.reset_state()
+	if _shooter_props != null:
+		_shooter_props.reset_props()
+	_sync_remote_player_nodes()
+	_refresh_match_hud()
+	if not get_tree().paused:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -621,23 +786,111 @@ func _host_mark_respawned(peer_id: int) -> void:
 	NetworkManager.broadcast_roster_from_host()
 
 
-func _apply_graphics_mode() -> void:
+func _on_authoritative_barrel_exploded(origin: Vector3, up_dir: Vector3, blast_radius: float, attacker_id: int) -> void:
+	if not NetworkManager.is_online() or not NetworkManager.is_host():
+		return
+	var eff_attacker: int = attacker_id if attacker_id > 0 else 1
+	if _player != null and not _player.is_dead:
+		var d_self: float = _player.global_position.distance_to(origin)
+		if d_self <= blast_radius:
+			var falloff_s: float = lerpf(1.0, 0.30, clampf(d_self / maxf(blast_radius, 0.1), 0.0, 1.0))
+			var push_s: Vector3 = ((_player.global_position - origin).normalized() + up_dir * 0.65).normalized() * (12.0 * falloff_s)
+			var dmg_s: float = (38.0 if eff_attacker == 1 else 82.0) * falloff_s
+			_host_process_pvp_damage(eff_attacker, 1, dmg_s, false, 3, push_s, origin)
+	for pid_var: Variant in _remote_players.keys():
+		var pid: int = int(pid_var)
+		if pid == 1:
+			continue
+		var rp: RemotePlayer = _remote_players[pid_var] as RemotePlayer
+		if rp == null or not is_instance_valid(rp) or rp.is_dead:
+			continue
+		var d_rp: float = rp.global_position.distance_to(origin)
+		if d_rp <= blast_radius:
+			var falloff_r: float = lerpf(1.0, 0.30, clampf(d_rp / maxf(blast_radius, 0.1), 0.0, 1.0))
+			var push_r: Vector3 = ((rp.global_position - origin).normalized() + up_dir * 0.65).normalized() * (12.5 * falloff_r)
+			var dmg_r: float = (38.0 if eff_attacker == pid else 82.0) * falloff_r
+			_host_process_pvp_damage(eff_attacker, pid, dmg_r, false, 3, push_r, origin)
+
+
+func _apply_map_atmosphere(is_night: bool) -> void:
 	if _world_env != null and _world_env.environment != null:
+		if not _env_duplicated:
+			_world_env.environment = _world_env.environment.duplicate() as Environment
+			_env_duplicated = true
+		var env: Environment = _world_env.environment
+		if is_night:
+			env.background_color = Color(0.04, 0.07, 0.14, 1.0)
+			env.ambient_light_color = Color(0.16, 0.23, 0.36, 1.0)
+			env.ambient_light_energy = 0.23
+			env.fog_light_color = Color(0.06, 0.10, 0.19, 1.0)
+			env.fog_density = 0.15
+		else:
+			env.background_color = Color(0.40, 0.70, 0.90, 1.0)
+			env.ambient_light_color = Color(0.54, 0.67, 0.72, 1.0)
+			env.ambient_light_energy = 0.68
+			env.fog_light_color = Color(0.70, 0.84, 0.90, 1.0)
+			env.fog_density = 0.18
+		var gs_env: Node = get_node_or_null("/root/GameSettings")
+		if gs_env != null:
+			gs_env.call("apply_color_adjustments_to_env", env, is_night)
+		else:
+			env.tonemap_exposure = 0.81 if is_night else 0.80
+			env.adjustment_brightness = 0.88
+			env.adjustment_contrast = 0.91 if is_night else 0.90
+			env.adjustment_saturation = 0.93
+	if _central_sun != null:
+		_central_sun.set_night_mode(is_night)
+	if _sky_clouds != null:
+		_sky_clouds.set_night_mode(is_night)
+	if _water_sphere != null:
+		_water_sphere.set_night_mode(is_night)
+	if _lamp_spawner != null:
+		_lamp_spawner.set_night_mode(is_night)
+
+
+func _apply_graphics_mode() -> void:
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	var shadow_q: int = int(gs.get("shadow_quality")) if gs != null else (3 if _high_gi_enabled else 0)
+	var ssao_on: bool = bool(gs.get("ssao_enabled")) if gs != null else _high_gi_enabled
+	var rays_on: bool = bool(gs.get("rays_enabled")) if gs != null else _high_gi_enabled
+	var outline_on: bool = bool(gs.get("outline_enabled")) if gs != null else _high_gi_enabled
+	var cloud_sh_on: bool = bool(gs.get("cloud_shadows_enabled")) if gs != null else _high_gi_enabled
+	var grass_density: float = float(gs.call("get_grass_density")) if gs != null else (1.0 if _high_gi_enabled else 0.55)
+	var view_dist: float = float(gs.call("get_view_distance_scale")) if gs != null else 1.0
+	var preset_val: int = int(gs.get("graphics_preset")) if gs != null else (2 if _high_gi_enabled else 0)
+	_high_gi_enabled = (preset_val >= 2)
+
+	if _sun_light != null:
+		_sun_light.shadow_enabled = (shadow_q > 0)
+	if _world_env != null and _world_env.environment != null:
+		if not _env_duplicated:
+			_world_env.environment = _world_env.environment.duplicate() as Environment
+			_env_duplicated = true
 		# SSIL stays off by default for 2x higher 1080p FPS; SSAO + bounce lights preserve depth & warmth.
 		_world_env.environment.ssil_enabled = false
-		_world_env.environment.ssao_enabled = _high_gi_enabled
+		_world_env.environment.ssao_enabled = ssao_on
+		if gs != null:
+			gs.call("apply_color_adjustments_to_env", _world_env.environment, NetworkManager.get_active_map_index() == 1)
+	for rp_var: Variant in _remote_players.values():
+		var rp: RemotePlayer = rp_var as RemotePlayer
+		if rp != null and is_instance_valid(rp):
+			rp.refresh_highlight_settings()
 	if _god_rays != null:
-		_god_rays.visible = _high_gi_enabled
+		_god_rays.visible = rays_on
 	if _ambient_particles != null:
-		_ambient_particles.visible = _high_gi_enabled
+		_ambient_particles.visible = rays_on
 	if _wind_streams != null:
-		_wind_streams.emitting = _high_gi_enabled
+		_wind_streams.emitting = rays_on
 	if _sky_clouds != null:
-		_sky_clouds.set_shadows_enabled(_high_gi_enabled)
+		_sky_clouds.set_shadows_enabled(cloud_sh_on and shadow_q > 0)
 	if _grass_scatter != null:
-		_grass_scatter.set_density_scale(1.0 if _high_gi_enabled else 0.55)
+		_grass_scatter.set_density_scale(grass_density)
+		_grass_scatter.set_view_distance_scale(view_dist)
+	if _prop_scatter != null:
+		_prop_scatter.set_view_distance_scale(view_dist)
 	if _cel_outline_quad != null:
-		_cel_outline_quad.visible = _high_gi_enabled
-	Muzzlux.quality = Muzzlux.Quality.HIGH if _high_gi_enabled else Muzzlux.Quality.LOW
+		_cel_outline_quad.visible = outline_on
+	Muzzlux.quality = Muzzlux.Quality.HIGH if preset_val >= 2 else Muzzlux.Quality.LOW
 	if _hud != null:
-		_hud.set_graphics_mode("Высокое" if _high_gi_enabled else "Макс. FPS")
+		var lbl: String = str(gs.call("get_summary_label")) if gs != null else ("Высокое" if _high_gi_enabled else "Макс. FPS")
+		_hud.set_graphics_mode(lbl)

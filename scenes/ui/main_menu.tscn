@@ -10,6 +10,7 @@
 [ext_resource type="Script" path="res://scripts/world/prop_scatter.gd" id="8_props"]
 [ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="9_sfx"]
 [ext_resource type="Script" path="res://scripts/world/building_spawner.gd" id="10_buildings"]
+[ext_resource type="Script" path="res://scripts/world/lamp_spawner.gd" id="11_lamps"]
 
 [sub_resource type="Environment" id="Environment_menu"]
 background_mode = 1
@@ -18,10 +19,10 @@ ambient_light_source = 2
 ambient_light_color = Color(0.56, 0.70, 0.74, 1)
 ambient_light_energy = 0.64
 tonemap_mode = 2
-tonemap_exposure = 0.91
+tonemap_exposure = 0.80
 ssao_enabled = true
 ssao_radius = 1.15
-ssao_intensity = 1.15
+ssao_intensity = 0.85
 ssao_detail = 0.45
 ssao_light_affect = 0.18
 ssil_enabled = false
@@ -35,18 +36,18 @@ glow_bloom = 0.02
 glow_hdr_threshold = 1.22
 fog_enabled = true
 fog_mode = 1
-fog_light_color = Color(0.76, 0.91, 0.96, 1)
+fog_light_color = Color(0.70, 0.84, 0.90, 1)
 fog_density = 0.18
 fog_depth_begin = 54.0
 fog_depth_end = 195.0
 adjustment_enabled = true
-adjustment_brightness = 0.95
-adjustment_contrast = 1.05
-adjustment_saturation = 1.08
+adjustment_brightness = 0.88
+adjustment_contrast = 0.90
+adjustment_saturation = 0.93
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
 shading_mode = 0
-albedo_color = Color(3.2, 2.35, 0.85, 1)
+albedo_color = Color(1.85, 1.52, 0.78, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_sun"]
 radius = 4.6
@@ -57,7 +58,7 @@ rings = 16
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_halo"]
 transparency = 1
 shading_mode = 0
-albedo_color = Color(1, 0.78, 0.28, 0.24)
+albedo_color = Color(1, 0.80, 0.34, 0.15)
 
 [sub_resource type="SphereMesh" id="SphereMesh_halo"]
 radius = 7.4
@@ -118,12 +119,12 @@ mesh = SubResource("SphereMesh_halo")
 
 [node name="SunLight" type="OmniLight3D" parent="CentralSun"]
 light_color = Color(1, 0.92, 0.74, 1)
-light_energy = 1.68
+light_energy = 1.34
 shadow_enabled = true
 shadow_bias = 0.06
 shadow_normal_bias = 1.45
 shadow_blur = 1.65
-shadow_opacity = 0.85
+shadow_opacity = 0.74
 omni_range = 195.0
 omni_attenuation = 0.0
 omni_shadow_mode = 1
@@ -166,6 +167,12 @@ script = ExtResource("10_buildings")
 hollow_sphere_path = NodePath("../HollowSphere")
 create_colliders = false
 building_count = 8
+
+[node name="LampSpawner" type="Node3D" parent="."]
+script = ExtResource("11_lamps")
+hollow_sphere_path = NodePath("../HollowSphere")
+building_spawner_path = NodePath("../BuildingSpawner")
+create_colliders = false
 
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="."]
 script = ExtResource("7_grass")

@@ -7,9 +7,13 @@ const HERO_GLB_PATH: String = "res://assets/models/characters/player/scifi_hero.
 const STANDING_HEIGHT: float = 2.35
 const CAPSULE_RADIUS: float = 0.44
 const OUTLINE_SHADER_PATH: String = "res://shaders/enemy_outline.gdshader"
-const OUTLINE_ENEMY_COLOR: Color = Color(1.0, 0.14, 0.14, 1.0)
-const OUTLINE_SHIELD_COLOR: Color = Color(0.28, 0.92, 1.0, 1.0)
-const OUTLINE_HIT_COLOR: Color = Color(1.0, 0.92, 0.80, 1.0)
+const ALLY_XRAY_SHADER_PATH: String = "res://shaders/ally_xray.gdshader"
+const ALLY_OUTLINE_SHADER_PATH: String = "res://shaders/ally_outline.gdshader"
+const OUTLINE_ENEMY_COLOR: Color = Color(0.80, 0.22, 0.22, 0.62)
+const OUTLINE_SHIELD_COLOR: Color = Color(0.26, 0.74, 0.86, 0.60)
+const OUTLINE_HIT_COLOR: Color = Color(0.92, 0.82, 0.70, 0.76)
+const ALLY_BLUE_COLOR: Color = Color(0.20, 0.52, 0.84, 1.0)
+const ENEMY_TEAM_RED_COLOR: Color = Color(0.80, 0.24, 0.22, 1.0)
 
 
 class RemoteHeadHitbox extends StaticBody3D:
@@ -24,6 +28,9 @@ class RemoteHeadHitbox extends StaticBody3D:
 var peer_id: int = 0
 var display_name: String = "Боец"
 var accent_color: Color = Color(0.20, 0.90, 1.0, 1.0)
+var team_id: int = 0
+var is_ally: bool = false
+var is_tdm_mode: bool = false
 var max_hp: float = 100.0
 var current_hp: float = 100.0
 var is_dead: bool = false
@@ -52,16 +59,20 @@ var _weapon_attach: BoneAttachment3D = null
 var _weapon_mount: Node3D = null
 var _mounted_weapon_idx: int = -1
 var _accent_mats: Array[StandardMaterial3D] = []
+var _surface_mats: Array[Material] = []
 var _all_meshes: Array[MeshInstance3D] = []
 var _visor_mat: StandardMaterial3D = null
 var _shield_shell: MeshInstance3D = null
 var _hit_flash_timer: float = 0.0
 var _outline_mat: ShaderMaterial = null
+var _ally_xray_mat: ShaderMaterial = null
+var _ally_outline_mat: ShaderMaterial = null
 var _outline_state: int = -1
 
 var _label_root: Node3D = null
 var _name_label: Label3D = null
 var _hp_bar_bg: MeshInstance3D = null
+var _hp_bar_bg_mat: StandardMaterial3D = null
 var _hp_bar_fill: MeshInstance3D = null
 var _hp_bar_mat: StandardMaterial3D = null
 
@@ -86,15 +97,46 @@ func setup_identity(p_id: int, p_name: String, color_val: Color) -> void:
 	peer_id = p_id
 	display_name = p_name
 	accent_color = color_val
+	_apply_identity_visuals()
+
+
+func set_team_affiliation(p_team: int, ally_flag: bool, tdm_active: bool) -> void:
+	team_id = clampi(p_team, 0, 1)
+	is_ally = ally_flag and tdm_active
+	is_tdm_mode = tdm_active
+	_apply_identity_visuals()
+	var desired_pass: Material = _get_ally_pass_mat() if is_ally else _get_outline_mat()
+	for smat: Material in _surface_mats:
+		if smat != null:
+			smat.next_pass = desired_pass
 	if _name_label != null:
-		_name_label.text = display_name
-		_name_label.modulate = accent_color.lightened(0.28)
+		_name_label.no_depth_test = is_ally
+		_name_label.render_priority = 12 if is_ally else 0
+	if _hp_bar_bg_mat != null:
+		_hp_bar_bg_mat.no_depth_test = is_ally
+		_hp_bar_bg_mat.render_priority = 10 if is_ally else 0
+	if _hp_bar_mat != null:
+		_hp_bar_mat.no_depth_test = is_ally
+		_hp_bar_mat.render_priority = 11 if is_ally else 0
+	_update_overhead_hp()
+	refresh_highlight_settings()
+	_update_outline_color()
+
+
+func _apply_identity_visuals() -> void:
+	var eff_color: Color = accent_color
+	if is_tdm_mode:
+		eff_color = ALLY_BLUE_COLOR if (is_ally or team_id == 0) else ENEMY_TEAM_RED_COLOR
+	if _name_label != null:
+		var enemy_lbl_c: Color = eff_color.lightened(0.22)
+		_name_label.text = ("[ДРУГ] %s" % display_name) if is_ally else display_name
+		_name_label.modulate = Color(0.52, 0.76, 0.94, 0.85) if is_ally else Color(enemy_lbl_c.r, enemy_lbl_c.g, enemy_lbl_c.b, 0.88)
 	for amat: StandardMaterial3D in _accent_mats:
-		amat.albedo_color = accent_color
-		amat.emission = accent_color * 0.65
+		amat.albedo_color = eff_color
+		amat.emission = eff_color * 0.38
 	if _visor_mat != null:
-		_visor_mat.albedo_color = accent_color.lightened(0.35)
-		_visor_mat.emission = accent_color * 0.85
+		_visor_mat.albedo_color = eff_color.lightened(0.28)
+		_visor_mat.emission = eff_color * 0.52
 
 
 func apply_net_state(
@@ -156,8 +198,8 @@ func on_hit(
 	knockback: float = 0.0,
 	forced_headshot: bool = false
 ) -> Dictionary:
-	if is_dead:
-		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_heavy": false, "id": peer_id, "peer_id": peer_id}
+	if is_dead or is_ally:
+		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_heavy": false, "id": peer_id, "peer_id": 0}
 
 	var local_y: float = (hit_pos - global_position).dot(global_transform.basis.y.normalized())
 	var head_thresh: float = lerpf(1.70, 1.08, _crouch_blend)
@@ -348,11 +390,60 @@ func _get_outline_mat() -> ShaderMaterial:
 	_outline_mat = ShaderMaterial.new()
 	_outline_mat.shader = sh
 	_outline_mat.set_shader_parameter("outline_color", OUTLINE_ENEMY_COLOR)
-	_outline_state = 0
+	_outline_state = -1
+	refresh_highlight_settings()
 	return _outline_mat
 
 
+func _get_ally_pass_mat() -> ShaderMaterial:
+	if _ally_xray_mat != null:
+		return _ally_xray_mat
+	if ResourceLoader.exists(ALLY_OUTLINE_SHADER_PATH):
+		var osh: Shader = load(ALLY_OUTLINE_SHADER_PATH) as Shader
+		if osh != null:
+			_ally_outline_mat = ShaderMaterial.new()
+			_ally_outline_mat.shader = osh
+			_ally_outline_mat.render_priority = 9
+			_ally_outline_mat.set_shader_parameter("outline_color", Color(0.20, 0.52, 0.84, 0.56))
+	if ResourceLoader.exists(ALLY_XRAY_SHADER_PATH):
+		var xsh: Shader = load(ALLY_XRAY_SHADER_PATH) as Shader
+		if xsh != null:
+			_ally_xray_mat = ShaderMaterial.new()
+			_ally_xray_mat.shader = xsh
+			_ally_xray_mat.render_priority = 8
+			_ally_xray_mat.set_shader_parameter("xray_color", ALLY_BLUE_COLOR)
+			_ally_xray_mat.next_pass = _ally_outline_mat
+			refresh_highlight_settings()
+			return _ally_xray_mat
+	refresh_highlight_settings()
+	return _ally_outline_mat
+
+
+func refresh_highlight_settings() -> void:
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	var brt: float = clampf(float(gs.get("user_outline_brightness")), 0.25, 1.60) if gs != null else 1.0
+	var thk: float = clampf(float(gs.get("user_outline_thickness")), 0.40, 1.80) if gs != null else 1.0
+	if _outline_mat != null:
+		_outline_mat.set_shader_parameter("width_min", 0.016 * thk)
+		_outline_mat.set_shader_parameter("width_max", 0.19 * thk)
+		_outline_mat.set_shader_parameter("distance_k", 0.0029 * thk)
+		_outline_state = -1
+		_update_outline_color()
+	if _ally_outline_mat != null:
+		_ally_outline_mat.set_shader_parameter("width_min", 0.017 * thk)
+		_ally_outline_mat.set_shader_parameter("width_max", 0.19 * thk)
+		_ally_outline_mat.set_shader_parameter("distance_k", 0.0029 * thk)
+		_ally_outline_mat.set_shader_parameter("outline_color", Color(0.20, 0.52, 0.84, clampf(0.56 * brt, 0.08, 0.95)))
+	if _ally_xray_mat != null:
+		_ally_xray_mat.set_shader_parameter("fill_alpha", clampf(0.10 * brt, 0.02, 0.42))
+		_ally_xray_mat.set_shader_parameter("rim_alpha", clampf(0.38 * brt, 0.06, 0.90))
+	if _name_label != null:
+		_name_label.modulate.a = clampf((0.85 if is_ally else 0.88) * clampf(brt, 0.45, 1.15), 0.35, 1.0)
+
+
 func _update_outline_color() -> void:
+	if is_ally:
+		return
 	if _outline_mat == null:
 		return
 	# 0 = enemy red, 1 = spawn shield cyan, 2 = hit flash.
@@ -369,6 +460,10 @@ func _update_outline_color() -> void:
 		col = OUTLINE_SHIELD_COLOR
 	elif state == 2:
 		col = OUTLINE_HIT_COLOR
+	var gs: Node = get_node_or_null("/root/GameSettings")
+	var brt: float = clampf(float(gs.get("user_outline_brightness")), 0.25, 1.60) if gs != null else 1.0
+	var rgb_scale: float = lerpf(0.78, 1.22, clampf((brt - 0.25) / 1.35, 0.0, 1.0))
+	col = Color(clampf(col.r * rgb_scale, 0.0, 1.0), clampf(col.g * rgb_scale, 0.0, 1.0), clampf(col.b * rgb_scale, 0.0, 1.0), clampf(col.a * brt, 0.08, 0.96))
 	_outline_mat.set_shader_parameter("outline_color", col)
 
 
@@ -381,10 +476,11 @@ func _build_fallback_hero() -> void:
 	mi.position.y = STANDING_HEIGHT * 0.5
 	var m: StandardMaterial3D = StandardMaterial3D.new()
 	m.albedo_color = accent_color
-	m.next_pass = _get_outline_mat()
+	m.next_pass = _get_ally_pass_mat() if is_ally else _get_outline_mat()
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_accent_mats.append(m)
+	_surface_mats.append(m)
 	_all_meshes.append(mi)
 	_hero_root.add_child(mi)
 	_weapon_mount = Node3D.new()
@@ -413,7 +509,8 @@ func _configure_full_body_meshes(node: Node, toon_sh: Shader, cache: Dictionary)
 					amat.emission_energy_multiplier = 1.0
 					amat.roughness = 0.35
 					_accent_mats.append(amat)
-					amat.next_pass = _get_outline_mat()
+					_surface_mats.append(amat)
+					amat.next_pass = _get_ally_pass_mat() if is_ally else _get_outline_mat()
 					mi.set_surface_override_material(s, amat)
 				elif toon_sh != null:
 					var key: String = "rp|%s|%d" % [rname, peer_id]
@@ -435,11 +532,13 @@ func _configure_full_body_meshes(node: Node, toon_sh: Shader, cache: Dictionary)
 					if tmat == src_mat:
 						# Never mutate shared GLB materials (the local PlayerBody uses them too).
 						tmat = src_mat.duplicate() as Material
-					tmat.next_pass = _get_outline_mat()
+					_surface_mats.append(tmat)
+					tmat.next_pass = _get_ally_pass_mat() if is_ally else _get_outline_mat()
 					mi.set_surface_override_material(s, tmat)
 				else:
 					var dmat: Material = src_mat.duplicate() as Material
-					dmat.next_pass = _get_outline_mat()
+					_surface_mats.append(dmat)
+					dmat.next_pass = _get_ally_pass_mat() if is_ally else _get_outline_mat()
 					mi.set_surface_override_material(s, dmat)
 	for c: Node in node.get_children():
 		_configure_full_body_meshes(c, toon_sh, cache)
@@ -488,14 +587,14 @@ func _build_overhead_ui() -> void:
 
 	var bg_mesh: QuadMesh = QuadMesh.new()
 	bg_mesh.size = Vector2(1.06, 0.115)
-	var bg_mat: StandardMaterial3D = StandardMaterial3D.new()
-	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	bg_mat.albedo_color = Color(0.04, 0.07, 0.12, 0.86)
-	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hp_bar_bg_mat = StandardMaterial3D.new()
+	_hp_bar_bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hp_bar_bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_hp_bar_bg_mat.albedo_color = Color(0.04, 0.07, 0.12, 0.86)
+	_hp_bar_bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_hp_bar_bg = MeshInstance3D.new()
 	_hp_bar_bg.mesh = bg_mesh
-	_hp_bar_bg.material_override = bg_mat
+	_hp_bar_bg.material_override = _hp_bar_bg_mat
 	_hp_bar_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_label_root.add_child(_hp_bar_bg)
 
@@ -521,6 +620,8 @@ func _update_overhead_hp() -> void:
 	_hp_bar_fill.scale = Vector3(maxf(ratio, 0.001), 1.0, 1.0)
 	if spawn_shield_active:
 		_hp_bar_mat.albedo_color = Color(0.32, 0.96, 1.0, 0.98)
+	elif is_ally and ratio > 0.55:
+		_hp_bar_mat.albedo_color = Color(0.24, 0.62, 0.88, 0.86)
 	elif ratio > 0.55:
 		_hp_bar_mat.albedo_color = Color(0.24, 0.92, 0.52, 0.98)
 	elif ratio > 0.28:

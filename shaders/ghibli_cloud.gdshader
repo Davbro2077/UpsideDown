@@ -5,6 +5,7 @@ uniform vec3 sun_world_pos = vec3(0.0, 0.0, 0.0);
 uniform vec3 lit_color : source_color = vec3(1.03, 0.98, 0.90);
 uniform vec3 shadow_color : source_color = vec3(0.60, 0.76, 0.93);
 uniform vec3 rim_color : source_color = vec3(1.08, 0.96, 0.78);
+uniform float emission_scale = 1.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -33,7 +34,7 @@ void fragment() {
 	col = mix(col, rim_color, clamp(rim * 0.65, 0.0, 0.8));
 
 	ALBEDO = col;
-	EMISSION = col * (0.28 + cel_lit * 0.14);
+	EMISSION = col * (0.28 + cel_lit * 0.14) * emission_scale;
 	ROUGHNESS = 0.98;
 	SPECULAR = 0.0;
 }

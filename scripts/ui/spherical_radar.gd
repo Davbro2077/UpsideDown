@@ -10,6 +10,10 @@ var remote_players_root: Node = null
 var geyser_spawner: GravityGeyserSpawner = null
 var shooter_props: ShooterPropSpawner = null
 
+var last_drawn_ally_count: int = 0
+var last_drawn_enemy_count: int = 0
+var last_ally_radar_points: Array[Vector2] = []
+
 var _redraw_timer: float = 0.0
 var _sweep_angle: float = 0.0
 var _label_font: Font = null
@@ -114,6 +118,25 @@ func _draw() -> void:
 			draw_arc(pt, 4.0, 0.0, TAU, 12, Color(0.28, 0.96, 1.0, 0.92), 1.5, true)
 			draw_circle(pt, 1.5, Color(0.75, 1.0, 1.0, 0.92))
 
+	# Available ground weapon pickups (glowing colored squares within radar range)
+	if shooter_props != null and is_instance_valid(shooter_props) and shooter_props.has_method("get_available_weapon_pickups"):
+		var raw_wp: Variant = shooter_props.call("get_available_weapon_pickups")
+		if raw_wp is Array:
+			for wp_var: Variant in (raw_wp as Array):
+				var wp_rec: Dictionary = wp_var as Dictionary
+				var w_pos: Vector3 = wp_rec.get("pos", Vector3.ZERO) as Vector3
+				if w_pos.distance_to(p_pos) > RADAR_RANGE * 1.05:
+					continue
+				var w_idx: int = int(wp_rec.get("weapon_idx", 3))
+				var w_col: Color = Color(0.32, 1.0, 0.72, 0.96)
+				if w_idx == 4:
+					w_col = Color(0.52, 1.0, 0.44, 0.96)
+				elif w_idx == 5:
+					w_col = Color(0.88, 0.42, 1.0, 0.98)
+				var pt_w: Vector2 = _project_point(w_pos, p_pos, p_right, p_fwd, c, r)
+				draw_rect(Rect2(pt_w - Vector2(3.2, 3.2), Vector2(6.4, 6.4)), Color(0.02, 0.06, 0.10, 0.85), true)
+				draw_rect(Rect2(pt_w - Vector2(2.2, 2.2), Vector2(4.4, 4.4)), w_col, true)
+
 	# Energy pickups (emerald diamonds)
 	if shooter_props != null and is_instance_valid(shooter_props):
 		var pr1: Node = shooter_props.get_node_or_null("EnergyPickups")
@@ -123,15 +146,25 @@ func _draw() -> void:
 					var pt_p: Vector2 = _project_point((child as Node3D).global_position, p_pos, p_right, p_fwd, c, r)
 					_draw_diamond(pt_p, 3.6, Color(0.28, 1.0, 0.56, 0.98), Color(0.02, 0.14, 0.08, 0.9))
 
-	# Live opponent players (solid dot on floor hemisphere, hollow ring on upper/ceiling hemisphere)
+	# Live players: enemies are range-limited red markers; teammates are ALWAYS visible in blue across the entire sphere!
+	last_drawn_ally_count = 0
+	last_drawn_enemy_count = 0
+	last_ally_radar_points.clear()
 	if remote_players_root != null and is_instance_valid(remote_players_root):
+		var allies_to_draw: Array[RemotePlayer] = []
 		for node: Node in remote_players_root.get_children():
 			if not (node is RemotePlayer) or not is_instance_valid(node):
 				continue
 			var rp: RemotePlayer = node as RemotePlayer
 			if rp.is_dead:
 				continue
+			if rp.is_ally:
+				allies_to_draw.append(rp)
+				continue
 			var r_pos: Vector3 = rp.global_position
+			var dist_3d: float = r_pos.distance_to(p_pos)
+			if dist_3d > RADAR_RANGE * 1.08:
+				continue
 			var overhead: bool = (r_pos - p_pos).dot(p_up) > 22.0
 			var pt_r: Vector2 = _project_point(r_pos, p_pos, p_right, p_fwd, c, r)
 			var col: Color = Color(1.0, 0.30, 0.24, 0.98)
@@ -140,6 +173,22 @@ func _draw() -> void:
 			else:
 				draw_circle(pt_r, 4.6, Color(0.08, 0.02, 0.02, 0.72))
 				draw_circle(pt_r, 3.6, col)
+			last_drawn_enemy_count += 1
+
+		# Draw teammates on top with bright blue halo, clamped to the outer radar rim at any distance.
+		for ally_rp: RemotePlayer in allies_to_draw:
+			var a_pos: Vector3 = ally_rp.global_position
+			var a_overhead: bool = (a_pos - p_pos).dot(p_up) > 22.0
+			var pt_a: Vector2 = _project_entity_point(a_pos, p_pos, p_right, p_fwd, c, r)
+			draw_circle(pt_a, 6.2, Color(0.02, 0.08, 0.18, 0.80))
+			draw_arc(pt_a, 5.8, 0.0, TAU, 16, Color(0.36, 0.84, 1.0, 0.95), 1.5, true)
+			if a_overhead:
+				draw_arc(pt_a, 3.6, 0.0, TAU, 12, Color(0.18, 0.64, 1.0, 1.0), 1.8, true)
+				draw_circle(pt_a, 1.6, Color(0.86, 0.97, 1.0, 1.0))
+			else:
+				_draw_diamond(pt_a, 4.4, Color(0.18, 0.66, 1.0, 1.0), Color(0.86, 0.97, 1.0, 0.96))
+			last_drawn_ally_count += 1
+			last_ally_radar_points.append(pt_a)
 
 	# Player center chevron
 	_draw_player_chevron(c)
@@ -165,6 +214,25 @@ func _draw_diamond(pt: Vector2, rad: float, fill: Color, outline: Color) -> void
 	])
 	draw_colored_polygon(d_pts, fill)
 	draw_polyline(PackedVector2Array([d_pts[0], d_pts[1], d_pts[2], d_pts[3], d_pts[0]]), outline, 1.0, true)
+
+
+func _project_entity_point(
+	world_pos: Vector3,
+	origin: Vector3,
+	right_axis: Vector3,
+	fwd_axis: Vector3,
+	center: Vector2,
+	radius_px: float
+) -> Vector2:
+	var rel: Vector3 = world_pos - origin
+	var dist_3d: float = rel.length()
+	if dist_3d <= 0.5:
+		return center
+	var flat_v: Vector2 = Vector2(rel.dot(right_axis), -rel.dot(fwd_axis))
+	var flat_len: float = flat_v.length()
+	var dir_2d: Vector2 = (flat_v / flat_len) if flat_len > 0.25 else Vector2(0.0, -1.0)
+	var norm_d: float = minf(dist_3d / RADAR_RANGE, 0.90)
+	return center + dir_2d * (norm_d * radius_px)
 
 
 func _project_point(

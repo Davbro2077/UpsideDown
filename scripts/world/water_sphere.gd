@@ -50,6 +50,21 @@ func _ready() -> void:
 	rebuild()
 
 
+func set_night_mode(is_night: bool) -> void:
+	if _water_mat == null:
+		return
+	if is_night:
+		_water_mat.set_shader_parameter("shallow_color", Color(0.07, 0.22, 0.34, 0.56))
+		_water_mat.set_shader_parameter("deep_color", Color(0.02, 0.08, 0.18, 0.90))
+		_water_mat.set_shader_parameter("foam_color", Color(0.46, 0.62, 0.82, 0.70))
+		_water_mat.set_shader_parameter("sky_reflect_color", Color(0.12, 0.22, 0.38))
+	else:
+		_water_mat.set_shader_parameter("shallow_color", Color(0.28, 0.86, 0.80, 0.48))
+		_water_mat.set_shader_parameter("deep_color", Color(0.07, 0.42, 0.64, 0.85))
+		_water_mat.set_shader_parameter("foam_color", Color(0.96, 0.99, 1.0, 0.95))
+		_water_mat.set_shader_parameter("sky_reflect_color", Color(0.58, 0.84, 0.98))
+
+
 func _process(_delta: float) -> void:
 	if _water_mat != null and _sun != null:
 		_water_mat.set_shader_parameter("sun_world_pos", _sun.global_position)

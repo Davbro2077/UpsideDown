@@ -6,7 +6,7 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform sampler2D normal_rough_tex : hint_normal_roughness_texture, filter_nearest;
 
 uniform vec3 outline_color : source_color = vec3(0.09, 0.14, 0.18);
-uniform float outline_opacity : hint_range(0.0, 1.0) = 0.56;
+uniform float outline_opacity : hint_range(0.0, 1.0) = 0.38;
 uniform float outline_thickness : hint_range(0.5, 2.5) = 1.05;
 uniform float depth_threshold : hint_range(0.02, 0.5) = 0.13;
 uniform float normal_threshold : hint_range(0.15, 2.0) = 0.74;

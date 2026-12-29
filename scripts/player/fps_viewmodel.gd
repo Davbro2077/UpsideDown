@@ -2,6 +2,10 @@ class_name FPSViewmodel
 extends Node3D
 
 signal blaster_changed(index: int, total: int)
+signal weapon_unlock_changed(unlocked: Array[bool])
+signal locked_weapon_requested(index: int)
+
+const STARTER_UNLOCKED: Array[bool] = [true, true, true, false, false, false]
 
 const BLASTER_PATHS: Array[String] = [
 	"res://assets/models/weapons/kenney_blaster/blaster-d.glb",
@@ -18,6 +22,7 @@ const HOLO_SIGHT_SMALL_PATH: String = "res://assets/models/blender/holo_sight_sm
 const HOLO_SIGHT_LARGE_PATH: String = "res://assets/models/blender/holo_sight_large.glb"
 const RAIL_YS: Array[float] = [0.184, 0.153, 0.1134, 0.171, 0.100, 0.133]
 const SCOPE_ZS: Array[float] = [0.04, 0.02, 0.02, 0.02, 0.04, 0.04]
+const ADS_FOVS: Array[float] = [55.0, 55.0, 55.0, 55.0, 23.0, 20.0]
 
 @export var player_path: NodePath
 @export var arms_assets_dir: String = "res://assets/models/arms"
@@ -37,6 +42,7 @@ const SCOPE_ZS: Array[float] = [0.04, 0.02, 0.02, 0.02, 0.04, 0.04]
 
 var _player: PlayerController = null
 var _current_blaster_index: int = 0
+var _unlocked_weapons: Array[bool] = [true, true, true, false, false, false]
 var _time: float = 0.0
 var _bob_phase: float = 0.0
 var _bob_weight: float = 0.0
@@ -61,7 +67,9 @@ var _grapple_muzzle: Marker3D = null
 var _sprint_blend: float = 0.0
 var _crouch_blend: float = 0.0
 var _fire_sprint_lock: float = 0.0
-var _vent_anim: float = 0.0
+var _reload_active: bool = false
+var _reload_elapsed: float = 0.0
+var _reload_duration: float = 1.0
 var _charge_ratio: float = 0.0
 var _optic_offset: Vector3 = Vector3(0.0, 0.24, 0.04)
 var _toon_shader: Shader = null
@@ -114,7 +122,55 @@ func _unhandled_input(event: InputEvent) -> void:
 		if ke.pressed and not ke.echo:
 			var idx: int = int(ke.keycode) - int(KEY_1)
 			if idx >= 0 and idx < BLASTER_PATHS.size():
-				equip_blaster(idx, true)
+				if is_weapon_unlocked(idx):
+					equip_blaster(idx, true)
+				else:
+					locked_weapon_requested.emit(idx)
+	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if _player != null and _player.is_dead:
+			return
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_cycle_unlocked_blaster(-1)
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_cycle_unlocked_blaster(1)
+
+
+func _cycle_unlocked_blaster(step: int) -> void:
+	var total: int = BLASTER_PATHS.size()
+	for offset: int in range(1, total + 1):
+		var cand: int = (_current_blaster_index + step * offset + total * 2) % total
+		if is_weapon_unlocked(cand):
+			equip_blaster(cand, true)
+			return
+
+
+func is_weapon_unlocked(index: int) -> bool:
+	var idx: int = clampi(index, 0, BLASTER_PATHS.size() - 1)
+	return idx < _unlocked_weapons.size() and _unlocked_weapons[idx]
+
+
+func get_unlocked_weapons() -> Array[bool]:
+	return _unlocked_weapons.duplicate()
+
+
+func reset_to_starter_weapons(equip_default: bool = true) -> void:
+	_unlocked_weapons = STARTER_UNLOCKED.duplicate()
+	weapon_unlock_changed.emit(_unlocked_weapons.duplicate())
+	if equip_default or not is_weapon_unlocked(_current_blaster_index):
+		equip_blaster(0, false)
+
+
+func unlock_weapon(index: int, auto_equip: bool = true) -> bool:
+	var idx: int = clampi(index, 0, BLASTER_PATHS.size() - 1)
+	var was_locked: bool = not is_weapon_unlocked(idx)
+	_unlocked_weapons[idx] = true
+	if was_locked:
+		weapon_unlock_changed.emit(_unlocked_weapons.duplicate())
+	if auto_equip:
+		equip_blaster(idx, true)
+	return was_locked
 
 
 func _process(delta: float) -> void:
@@ -195,7 +251,8 @@ func _process(delta: float) -> void:
 
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var motion_scale: float = lerpf(1.0, 0.12, ads_blend)
-	var ads_pos: Vector3 = Vector3(-_optic_offset.x, -_optic_offset.y, -0.34)
+	var ads_z: float = -0.24 if is_sniper_optic() else -0.34
+	var ads_pos: Vector3 = Vector3(-_optic_offset.x, -_optic_offset.y, ads_z)
 	var target_base: Vector3 = base_position.lerp(ads_pos, ads_blend)
 
 	if _fire_sprint_lock > 0.0:
@@ -218,17 +275,27 @@ func _process(delta: float) -> void:
 		and not _player.is_crouching
 		and not _player.is_aiming
 		and _fire_sprint_lock <= 0.0
-		and Input.is_action_pressed("sprint")
+		and _player.is_sprinting
 		and speed_ratio > 0.9
 	)
 	_sprint_blend = lerpf(_sprint_blend, 1.0 if want_sprint_pose else 0.0, clampf(delta * 9.5, 0.0, 1.0))
 	var want_crouch: bool = _player != null and _player.is_crouching
 	_crouch_blend = lerpf(_crouch_blend, 1.0 if want_crouch else 0.0, clampf(delta * 10.0, 0.0, 1.0))
 
-	_vent_anim = maxf(_vent_anim - delta * 3.2, 0.0)
-	var vent_arc: float = sin(_vent_anim * PI)
-	var vent_rot: Vector3 = Vector3(0.18, 0.24, -0.38) * vent_arc
-	var vent_pos: Vector3 = Vector3(-0.028, 0.022, 0.025) * vent_arc
+	var reload_pos: Vector3 = Vector3.ZERO
+	var reload_rot: Vector3 = Vector3.ZERO
+	var reload_env: float = 0.0
+	var reload_p: float = 0.0
+	if _reload_active:
+		_reload_elapsed += delta
+		reload_p = clampf(_reload_elapsed / maxf(_reload_duration, 0.01), 0.0, 1.0)
+		reload_env = sin(reload_p * PI)
+		var bump: float = exp(-pow((reload_p - 0.68) * 11.0, 2.0))
+		reload_pos = Vector3(-0.045 * reload_env, -0.075 * reload_env + 0.032 * bump, 0.03 * reload_env)
+		reload_rot = Vector3(0.28 * reload_env - 0.14 * bump, 0.26 * reload_env, -0.44 * reload_env)
+		if _reload_elapsed >= _reload_duration:
+			_reload_active = false
+			_reload_elapsed = 0.0
 	var slide_b: float = _player.slide_blend if _player != null else 0.0
 	var slide_pos: Vector3 = Vector3(-0.025, -0.022, 0.02) * slide_b * (1.0 - ads_blend)
 	var slide_rot: Vector3 = Vector3(0.06, 0.12, -0.27) * slide_b * (1.0 - ads_blend)
@@ -243,14 +310,16 @@ func _process(delta: float) -> void:
 	var crouch_rot: Vector3 = Vector3(0.0, 0.0, -0.075) * _crouch_blend * (1.0 - ads_blend)
 	var air_pitch: float = clampf(-vertical_vel * 0.006, -0.08, 0.08) * (0.0 if grounded else motion_scale)
 
-	var normal_rig_pos: Vector3 = target_base + sprint_pos + crouch_pos + slide_pos + vent_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
-	var normal_rig_rot: Vector3 = sprint_rot + crouch_rot + slide_rot + vent_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
+	var normal_rig_pos: Vector3 = target_base + sprint_pos + crouch_pos + slide_pos + reload_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
+	var normal_rig_rot: Vector3 = sprint_rot + crouch_rot + slide_rot + reload_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
 
 	# One-handed raised right-hand carry while left arm fires the grapple hook.
 	var raised_rig_pos: Vector3 = Vector3(0.40, -0.19, -0.52) + (idle_pos + bob_pos * 0.45 + _sway_pos * 0.65) + Vector3(0.0, air_offset_y * 0.6, 0.0)
 	var raised_rig_rot: Vector3 = Vector3(0.88, 0.30, -0.30) + (idle_rot + _sway_rot * 0.5) + Vector3(air_pitch * 0.6, 0.0, 0.0)
 
 	if _weapon_rig != null:
+		var in_sniper_scope: bool = is_sniper_optic() and ads_blend >= 0.76 and g_smooth <= 0.02 and not _reload_active
+		_weapon_rig.visible = not in_sniper_scope
 		if g_smooth <= 0.001:
 			_weapon_rig.position = normal_rig_pos
 			_weapon_rig.rotation = normal_rig_rot
@@ -262,7 +331,11 @@ func _process(delta: float) -> void:
 
 	if _left_arm_root != null:
 		if g_smooth <= 0.001:
-			_left_arm_root.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _left_foregrip_z))
+			if _reload_active:
+				var hand_dip: float = sin(clampf(reload_p * 1.15, 0.0, 1.0) * PI)
+				_left_arm_root.transform = Transform3D(Basis.IDENTITY, Vector3(0.03 * reload_env, -0.14 * hand_dip, _left_foregrip_z + 0.08 * reload_env))
+			else:
+				_left_arm_root.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _left_foregrip_z))
 		else:
 			var normal_rig_xf: Transform3D = Transform3D(Basis.from_euler(normal_rig_rot), normal_rig_pos)
 			var foregrip_cam_xf: Transform3D = normal_rig_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _left_foregrip_z))
@@ -327,10 +400,14 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 	if _weapon_anchor == null:
 		return
 	var clamped_idx: int = clampi(index, 0, BLASTER_PATHS.size() - 1)
+	if not is_weapon_unlocked(clamped_idx):
+		locked_weapon_requested.emit(clamped_idx)
+		return
 	if animate and clamped_idx == _current_blaster_index and _weapon_anchor.get_child_count() > 0:
 		return
 
 	_current_blaster_index = clamped_idx
+	cancel_reload()
 
 	for child: Node in _weapon_anchor.get_children():
 		child.queue_free()
@@ -352,8 +429,10 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 	_apply_toon_recursive(_weapon_anchor)
 	_disable_shadows_recursive(_weapon_anchor)
 
+	if _weapon_rig != null:
+		_weapon_rig.visible = true
 	if _player != null:
-		_player.custom_ads_fov = 44.0 if is_large_optic else 55.0
+		_player.custom_ads_fov = ADS_FOVS[clamped_idx]
 
 	if _muzzle_point != null:
 		var muzzle_offsets: Array[Vector3] = [
@@ -382,6 +461,10 @@ func get_current_blaster_index() -> int:
 	return _current_blaster_index
 
 
+func is_sniper_optic() -> bool:
+	return _current_blaster_index >= 4
+
+
 func trigger_fire(recoil_mult: float = 1.0, muzzle_color: Color = Color(1.0, 0.85, 0.35, 1.0)) -> void:
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var recoil_scale: float = lerpf(1.0, 0.42, ads_blend) * recoil_mult
@@ -404,8 +487,15 @@ func trigger_fire(recoil_mult: float = 1.0, muzzle_color: Color = Color(1.0, 0.8
 		_muzzle_light.light_energy = 3.2 * flash_scale
 
 
-func trigger_vent() -> void:
-	_vent_anim = 1.0
+func start_reload(duration: float) -> void:
+	_reload_active = true
+	_reload_elapsed = 0.0
+	_reload_duration = maxf(duration, 0.2)
+
+
+func cancel_reload() -> void:
+	_reload_active = false
+	_reload_elapsed = 0.0
 
 
 func set_charge_ratio(ratio: float) -> void:

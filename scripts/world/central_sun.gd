@@ -8,12 +8,78 @@ extends Node3D
 @export var meadow_bounce_path: NodePath
 
 @onready var _halo: MeshInstance3D = $SunHalo
+@onready var _sun_mesh: MeshInstance3D = get_node_or_null("SunMesh") as MeshInstance3D
 @onready var _sun_light: OmniLight3D = get_node_or_null("SunLight") as OmniLight3D
+@onready var _god_rays: SunGodRays = get_node_or_null("GodRays") as SunGodRays
+@onready var _particles: GPUParticles3D = get_node_or_null("AmbientParticles") as GPUParticles3D
 
 var _sky_bounce: OmniLight3D = null
 var _meadow_bounce: OmniLight3D = null
+var _moon_tex: ImageTexture = null
+var _sun_mat_dup: StandardMaterial3D = null
+var _halo_mat_dup: StandardMaterial3D = null
+var _particle_mat_dup: StandardMaterial3D = null
 var _angle: float = 0.6
 var _time: float = 0.0
+
+
+func set_night_mode(is_night: bool) -> void:
+	orbit_speed = 0.075 if is_night else 0.22
+	if _sun_mesh != null:
+		if _sun_mat_dup == null and _sun_mesh.material_override is StandardMaterial3D:
+			_sun_mat_dup = (_sun_mesh.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+			_sun_mesh.material_override = _sun_mat_dup
+		if _sun_mat_dup != null:
+			if is_night:
+				_sun_mat_dup.albedo_color = Color(0.84, 0.93, 1.06, 1.0)
+				_sun_mat_dup.albedo_texture = _get_or_create_moon_tex()
+			else:
+				_sun_mat_dup.albedo_color = Color(1.85, 1.52, 0.78, 1.0)
+				_sun_mat_dup.albedo_texture = null
+	if _halo != null:
+		if _halo_mat_dup == null and _halo.material_override is StandardMaterial3D:
+			_halo_mat_dup = (_halo.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+			_halo.material_override = _halo_mat_dup
+		if _halo_mat_dup != null:
+			_halo_mat_dup.albedo_color = Color(0.40, 0.62, 0.92, 0.12) if is_night else Color(1.0, 0.80, 0.34, 0.15)
+	if _sun_light != null:
+		if is_night:
+			_sun_light.light_color = Color(0.54, 0.70, 0.96)
+			_sun_light.light_energy = 0.38
+			_sun_light.shadow_opacity = 0.78
+		else:
+			_sun_light.light_color = Color(1.0, 0.92, 0.74)
+			_sun_light.light_energy = 1.34
+			_sun_light.shadow_opacity = 0.74
+	if _particles != null and _particles.draw_pass_1 is SphereMesh:
+		var sm: SphereMesh = _particles.draw_pass_1 as SphereMesh
+		if _particle_mat_dup == null and sm.material is StandardMaterial3D:
+			_particle_mat_dup = (sm.material as StandardMaterial3D).duplicate() as StandardMaterial3D
+			sm.material = _particle_mat_dup
+		if _particle_mat_dup != null:
+			_particle_mat_dup.albedo_color = Color(0.55, 1.0, 0.80, 0.78) if is_night else Color(1.0, 0.94, 0.65, 0.74)
+	if _god_rays != null:
+		_god_rays.set_night_mode(is_night)
+
+
+func _get_or_create_moon_tex() -> ImageTexture:
+	if _moon_tex != null:
+		return _moon_tex
+	var size: int = 128
+	var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var noise: FastNoiseLite = FastNoiseLite.new()
+	noise.seed = 314
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.fractal_octaves = 3
+	noise.frequency = 0.045
+	for y: int in range(size):
+		for x: int in range(size):
+			var n: float = (noise.get_noise_2d(float(x), float(y)) + 1.0) * 0.5
+			var mare: float = smoothstep(0.32, 0.68, n)
+			var val: float = lerpf(0.52, 0.96, mare)
+			img.set_pixel(x, y, Color(val * 0.92, val * 0.97, val * 1.05, 1.0))
+	_moon_tex = ImageTexture.create_from_image(img)
+	return _moon_tex
 
 
 func _ready() -> void:

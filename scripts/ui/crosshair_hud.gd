@@ -5,6 +5,8 @@ signal stop_pressed
 signal resume_pressed
 signal restart_pressed
 signal main_menu_pressed
+signal switch_team_pressed
+signal new_match_pressed
 
 @export var base_gap: float = 5.0
 @export var recoil_gap_boost: float = 8.0
@@ -26,11 +28,21 @@ var _gfx_mode_label: String = "Высокое GI"
 var _hitmarker_timer: float = 0.0
 var _hitmarker_is_crit: bool = false
 var _hitmarker_is_kill: bool = false
-var _heat_ratio: float = 0.0
-var _heat_overheated: bool = false
-var _heat_perfect: bool = false
+var _ammo_cur: int = 24
+var _ammo_max: int = 24
+var _is_reloading: bool = false
+var _reload_progress: float = 0.0
+var _reload_rem_sec: float = 0.0
+var _slot_ammo_empty: Array[bool] = [false, false, false, false, false, false]
+var _slot_unlocked: Array[bool] = [true, true, true, false, false, false]
+var _pickup_toast_lbl: Label = null
+var _pickup_toast_timer: float = 0.0
 var _charge_ratio: float = 0.0
 var _pulse_time: float = 0.0
+var _scope_kick_pos: Vector2 = Vector2.ZERO
+var _scope_kick_vel: Vector2 = Vector2.ZERO
+var _scope_flare: float = 0.0
+var _rng_hud: RandomNumberGenerator = RandomNumberGenerator.new()
 var _fps_timer: float = 0.0
 var _weapon_index: int = 0
 var _weapon_total: int = 6
@@ -39,6 +51,7 @@ var _ui_root: Control = null
 var _vignette_mat: ShaderMaterial = null
 var _crosshair_root: Control = null
 var _crosshair_accent: Control = null
+var _sniper_scope: Control = null
 var _dot_bg: ColorRect = null
 var _dot: ColorRect = null
 var _line_bgs: Array[ColorRect] = []
@@ -48,10 +61,10 @@ var _line_left: ColorRect = null
 var _line_right: ColorRect = null
 var _crit_marks: Array[ColorRect] = []
 
-var _heat_root: Control = null
-var _heat_fill: ColorRect = null
+var _reload_root: Control = null
+var _reload_fill: ColorRect = null
 var _charge_fill: ColorRect = null
-var _heat_hint_label: Label = null
+var _reload_hint_label: Label = null
 
 var _stop_btn: Button = null
 var _stats_panel: PanelContainer = null
@@ -64,6 +77,7 @@ var _mode_val_label: Label = null
 var _kd_val_label: Label = null
 var _weapon_icon_rect: TextureRect = null
 var _weapon_name_label: Label = null
+var _weapon_ammo_label: Label = null
 var _weapon_slot_pills: Array[PanelContainer] = []
 var _weapon_slot_labels: Array[Label] = []
 var _fps_label: Label = null
@@ -89,10 +103,18 @@ var _player_ref: PlayerController = null
 var _pause_overlay: ColorRect = null
 var _pause_main_card: PanelContainer = null
 var _pause_controls_card: PanelContainer = null
+var _pause_settings_panel: SettingsPanel = null
 var _pause_restart_btn: Button = null
+var _pause_switch_team_btn: Button = null
 var _pause_ip_label: Label = null
 var _gameover_overlay: ColorRect = null
 var _gameover_stats: Label = null
+var _victory_overlay: ColorRect = null
+var _victory_card_mat: ShaderMaterial = null
+var _victory_title: Label = null
+var _victory_sub: Label = null
+var _victory_timer_lbl: Label = null
+var _victory_new_match_btn: Button = null
 var _respawn_overlay: PanelContainer = null
 var _respawn_title: Label = null
 var _respawn_sub: Label = null
@@ -147,8 +169,80 @@ class _CrosshairAccent extends Control:
 			draw_circle(Vector2(r_dot, 0.0), 1.2, col)
 
 
+class _SniperScopeOverlay extends Control:
+	var hud: CrosshairHUD = null
+
+	func _draw() -> void:
+		if hud == null:
+			return
+		var a: float = hud._get_sniper_scope_alpha()
+		if a <= 0.01:
+			return
+		var vp: Vector2 = size
+		var c: Vector2 = vp * 0.5
+		var rad: float = minf(vp.x, vp.y) * 0.38 * (1.0 - clampf(hud._scope_flare, 0.0, 1.2) * 0.042)
+		var ring_c: Vector2 = c + hud._scope_kick_pos
+		var ret_c: Vector2 = c + hud._scope_kick_pos * 0.58
+		var gap_in: float = 7.0 + hud._scope_flare * 13.0
+		var is_rail: bool = (hud._weapon_index == 5)
+		var pri: Color = Color(0.88, 0.46, 1.0, a * 0.92) if is_rail else Color(0.42, 1.0, 0.62, a * 0.92)
+		var dim_line: Color = Color(0.0, 0.0, 0.0, a * 0.55)
+
+		# Subtle darkened outer bezel + crisp main optic ring (kicks on shot for eye-relief punch).
+		var bezel_alpha: float = clampf(a * (0.34 + hud._scope_flare * 0.22), 0.0, 0.85)
+		draw_arc(ring_c, rad + 42.0, 0.0, TAU, 72, Color(0.01, 0.03, 0.06, bezel_alpha), 84.0, true)
+		draw_arc(ring_c, rad, 0.0, TAU, 72, dim_line, 2.6, true)
+		draw_arc(ring_c, rad, 0.0, TAU, 72, Color(pri.r, pri.g, pri.b, a * 0.58), 1.3, true)
+
+		# Precision stadia hairlines (open center window flares on shot).
+		var outer: float = rad * 0.88
+		var lines: Array[Array] = [
+			[ret_c + Vector2(-outer, 0.0), ret_c + Vector2(-gap_in, 0.0)],
+			[ret_c + Vector2(gap_in, 0.0), ret_c + Vector2(outer, 0.0)],
+			[ret_c + Vector2(0.0, gap_in), ret_c + Vector2(0.0, outer)],
+			[ret_c + Vector2(0.0, -rad * 0.45), ret_c + Vector2(0.0, -(gap_in + 7.0))],
+		]
+		for ln: Array in lines:
+			var p0: Vector2 = ln[0] as Vector2
+			var p1: Vector2 = ln[1] as Vector2
+			draw_line(p0, p1, dim_line, 2.2, true)
+			draw_line(p0, p1, pri, 1.1, true)
+
+		# Rangefinder mil-ticks along left, right, and bottom stadia.
+		for step: int in range(1, 5):
+			var d: float = float(step) * 28.0 + hud._scope_flare * 6.0
+			var half_tick: float = 6.5 if (step % 2 == 0) else 4.0
+			draw_line(ret_c + Vector2(-d, -half_tick), ret_c + Vector2(-d, half_tick), dim_line, 2.0, true)
+			draw_line(ret_c + Vector2(-d, -half_tick), ret_c + Vector2(-d, half_tick), pri, 1.0, true)
+			draw_line(ret_c + Vector2(d, -half_tick), ret_c + Vector2(d, half_tick), dim_line, 2.0, true)
+			draw_line(ret_c + Vector2(d, -half_tick), ret_c + Vector2(d, half_tick), pri, 1.0, true)
+			draw_line(ret_c + Vector2(-half_tick, d), ret_c + Vector2(half_tick, d), dim_line, 2.0, true)
+			draw_line(ret_c + Vector2(-half_tick, d), ret_c + Vector2(half_tick, d), pri, 1.0, true)
+
+		# Crisp center dot.
+		draw_circle(ret_c, 2.2, dim_line)
+		draw_circle(ret_c, 1.3, Color(1.0, 0.98, 1.0, a * 0.95))
+
+		# Dual symmetric Railgun charge arcs inside scope.
+		if is_rail and hud._charge_ratio > 0.01:
+			var span: float = (PI * 0.76) * clampf(hud._charge_ratio, 0.0, 1.0)
+			var half_span: float = span * 0.5
+			var arc_col: Color = Color(0.92, 0.52, 1.0, a * 0.96)
+			draw_arc(ret_c, 38.0 + hud._scope_flare * 8.0, PI - half_span, PI + half_span, 20, arc_col, 2.6, true)
+			draw_arc(ret_c, 38.0 + hud._scope_flare * 8.0, -half_span, half_span, 20, arc_col, 2.6, true)
+
+		# Compact magnification telemetry label.
+		var font: Font = UIThemeHelper.get_display_font()
+		if font == null:
+			font = ThemeDB.fallback_font
+		var zoom_txt: String = "4.8× RAIL" if is_rail else "4.0× DMR"
+		draw_string(font, ret_c + Vector2(36.0, -24.0), zoom_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.0, 0.0, 0.0, a * 0.7))
+		draw_string(font, ret_c + Vector2(35.0, -25.0), zoom_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, pri)
+
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_rng_hud.randomize()
 	_current_gap = base_gap
 	_target_gap = base_gap
 	_build_ui()
@@ -157,6 +251,12 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_pulse_time += delta
 	_current_gap = lerpf(_current_gap, _target_gap, clampf(delta * 14.0, 0.0, 1.0))
+	var spring_acc: Vector2 = -_scope_kick_pos * 165.0 - _scope_kick_vel * 16.5
+	_scope_kick_vel += spring_acc * delta
+	_scope_kick_pos += _scope_kick_vel * delta
+	if _scope_kick_pos.length() > 48.0:
+		_scope_kick_pos = _scope_kick_pos.normalized() * 48.0
+	_scope_flare = lerpf(_scope_flare, 0.0, clampf(delta * 9.5, 0.0, 1.0))
 	_update_crosshair_rects()
 
 	if _hitmarker_timer > 0.0:
@@ -164,7 +264,9 @@ func _process(delta: float) -> void:
 	_apply_crosshair_visuals()
 	if _crosshair_accent != null:
 		_crosshair_accent.queue_redraw()
-	_update_heat_bar()
+	if _sniper_scope != null:
+		_sniper_scope.queue_redraw()
+	_update_reload_bar()
 
 	if _damage_flash > 0.0:
 		_damage_flash = maxf(_damage_flash - delta * 2.4, 0.0)
@@ -174,7 +276,8 @@ func _process(delta: float) -> void:
 		critical_pulse = (0.5 + 0.5 * sin(_pulse_time * 7.5)) * 0.45
 
 	if _vignette_mat != null:
-		_vignette_mat.set_shader_parameter("vignette_intensity", lerpf(0.17, 0.31, _ads_blend))
+		var scope_a: float = _get_sniper_scope_alpha()
+		_vignette_mat.set_shader_parameter("vignette_intensity", clampf(lerpf(lerpf(0.17, 0.31, _ads_blend), 0.56, scope_a) + scope_a * _scope_flare * 0.20, 0.0, 0.85))
 		_vignette_mat.set_shader_parameter("overcharge_glow", _overcharge_glow)
 		_vignette_mat.set_shader_parameter("damage_flash", maxf(_damage_flash, critical_pulse))
 
@@ -202,14 +305,24 @@ func _process(delta: float) -> void:
 			var dc: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 			_fps_label.text = "%d FPS  •  %.1f мс  •  DC %d  •  %s" % [fps, ms, dc, _gfx_mode_label]
 
+	if _pickup_toast_timer > 0.0 and _pickup_toast_lbl != null:
+		_pickup_toast_timer = maxf(_pickup_toast_timer - delta, 0.0)
+		_pickup_toast_lbl.modulate.a = clampf(_pickup_toast_timer / 0.5, 0.0, 1.0)
+		if _pickup_toast_timer <= 0.0:
+			_pickup_toast_lbl.visible = false
+
 
 func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
 	_ads_blend = clampf(ads_blend, 0.0, 1.0)
 	_target_gap = base_gap + maxf(spread_deg, 0.0) * 3.8
 
 
-func pulse_recoil() -> void:
-	_current_gap = minf(_current_gap + recoil_gap_boost * lerpf(1.0, 0.25, _ads_blend), base_gap + recoil_gap_boost * 2.8)
+func pulse_recoil(strength: float = 1.0) -> void:
+	var kick_s: float = clampf(strength, 0.4, 2.5)
+	_current_gap = minf(_current_gap + recoil_gap_boost * clampf(strength, 0.5, 2.4) * lerpf(1.0, 0.25, _ads_blend), base_gap + recoil_gap_boost * 2.8)
+	_scope_kick_vel += Vector2(_rng_hud.randf_range(-95.0, 95.0), -260.0) * kick_s
+	_scope_kick_pos.y = clampf(_scope_kick_pos.y - 7.5 * kick_s, -46.0, 24.0)
+	_scope_flare = clampf(_scope_flare + 0.58 * kick_s, 0.0, 1.35)
 	_update_crosshair_rects()
 
 
@@ -220,11 +333,40 @@ func flash_hitmarker(is_crit: bool = false, is_kill: bool = false) -> void:
 	_apply_crosshair_visuals()
 
 
-func set_heat_and_charge(heat: float, overheated: bool, perfect_cool: bool, charge: float) -> void:
-	_heat_ratio = clampf(heat, 0.0, 1.0)
-	_heat_overheated = overheated
-	_heat_perfect = perfect_cool
+func set_ammo_and_reload(
+	cur_ammo: int,
+	max_ammo: int,
+	reloading: bool,
+	reload_prog: float,
+	reload_rem: float,
+	charge: float,
+	all_ammo: Array[int] = []
+) -> void:
+	_ammo_cur = maxi(cur_ammo, 0)
+	_ammo_max = maxi(max_ammo, 1)
+	_is_reloading = reloading
+	_reload_progress = clampf(reload_prog, 0.0, 1.0)
+	_reload_rem_sec = maxf(reload_rem, 0.0)
 	_charge_ratio = clampf(charge, 0.0, 1.0)
+	var slots_dirty: bool = false
+	for i: int in range(mini(all_ammo.size(), _slot_ammo_empty.size())):
+		var is_empty: bool = all_ammo[i] <= 0
+		if _slot_ammo_empty[i] != is_empty:
+			_slot_ammo_empty[i] = is_empty
+			slots_dirty = true
+	if _weapon_ammo_label != null:
+		_weapon_ammo_label.text = "%d / ∞" % _ammo_cur
+		var ratio: float = float(_ammo_cur) / float(_ammo_max)
+		if _ammo_cur <= 0:
+			_weapon_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.26, 1.0))
+		elif _is_reloading:
+			_weapon_ammo_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 1.0))
+		elif ratio <= 0.25:
+			_weapon_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.24, 1.0))
+		else:
+			_weapon_ammo_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
+	if slots_dirty:
+		_refresh_weapon_slots()
 
 
 func flash_damage() -> void:
@@ -255,11 +397,11 @@ func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
 			_combo_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.34, 1.0) if active_combo else Color(0.75, 0.88, 0.96, 0.82))
 
 
-func set_match_stats(mode_text: String, kills: int, deaths: int) -> void:
+func set_match_stats(mode_text: String, kills: int, deaths: int, custom_kd_text: String = "") -> void:
 	if _mode_val_label != null:
 		_mode_val_label.text = mode_text
 	if _kd_val_label != null:
-		_kd_val_label.text = "ФРАГИ: %d  •  СМЕРТИ: %d" % [kills, deaths]
+		_kd_val_label.text = custom_kd_text if custom_kd_text != "" else ("ФРАГИ: %d  •  СМЕРТИ: %d" % [kills, deaths])
 
 
 func add_killfeed_entry(killer_name: String, victim_name: String, weapon_name: String, is_headshot: bool) -> void:
@@ -333,13 +475,25 @@ func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server
 	_scoreboard_card.visible = visible_state
 	if not visible_state:
 		return
+	var nm_node: Node = get_node_or_null("/root/NetworkManager")
+	var my_pid: int = int(nm_node.call("get_local_peer_id")) if nm_node != null else 1
+	var game_mode: int = int(nm_node.call("get_active_game_mode")) if nm_node != null else 0
+	var lim: int = int(nm_node.get("score_limit")) if nm_node != null else 40
+	var is_tdm_sb: bool = (game_mode == 1)
 	if _scoreboard_hdr_info != null:
-		_scoreboard_hdr_info.text = server_info
+		if is_tdm_sb and nm_node != null:
+			var tk: Array = nm_node.get("team_kills") as Array
+			var bk: int = int(tk[0]) if tk.size() > 0 else 0
+			var rk: int = int(tk[1]) if tk.size() > 1 else 0
+			_scoreboard_hdr_info.text = "КОМАНДНЫЙ БОЙ (ДО %d) • СИНИЕ %d : %d КРАСНЫЕ • %s" % [lim, bk, rk, server_info]
+		else:
+			_scoreboard_hdr_info.text = "БОЙ НАСМЕРТЬ • КАЖДЫЙ ЗА СЕБЯ (ДО %d) • %s" % [lim, server_info]
 	if _scoreboard_list == null:
 		return
 	for c: Node in _scoreboard_list.get_children():
 		c.queue_free()
 	var rows: Array[Dictionary] = []
+	var my_team: int = int(nm_node.call("get_player_team", my_pid)) if nm_node != null else 0
 	for pid_var: Variant in roster.keys():
 		var rec: Dictionary = roster[pid_var] as Dictionary
 		rows.append({
@@ -348,31 +502,42 @@ func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server
 			"kills": int(rec.get("kills", 0)),
 			"deaths": int(rec.get("deaths", 0)),
 			"color_idx": int(rec.get("color_idx", 0)),
+			"team": clampi(int(rec.get("team", 0)), 0, 1),
 			"dead": bool(rec.get("dead", false)),
 		})
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if is_tdm_sb and int(a["team"]) != int(b["team"]):
+			return int(a["team"]) < int(b["team"])
 		if int(a["kills"]) != int(b["kills"]):
 			return int(a["kills"]) > int(b["kills"])
 		return int(a["deaths"]) < int(b["deaths"])
 	)
-	var nm_node: Node = get_node_or_null("/root/NetworkManager")
-	var my_pid: int = int(nm_node.call("get_local_peer_id")) if nm_node != null else 1
 	for r_item: Dictionary in rows:
+		var r_pid: int = int(r_item["id"])
+		var r_team: int = int(r_item["team"])
 		var h: HBoxContainer = HBoxContainer.new()
 		h.add_theme_constant_override("separation", 12)
 		var sw: ColorRect = ColorRect.new()
 		sw.custom_minimum_size = Vector2(10.0, 16.0)
-		sw.color = (nm_node.call("get_player_color", int(r_item["color_idx"])) as Color) if nm_node != null else Color(0.2, 0.9, 1.0)
+		if is_tdm_sb:
+			sw.color = Color(0.20, 0.64, 1.0, 1.0) if r_team == 0 else Color(1.0, 0.26, 0.24, 1.0)
+		else:
+			sw.color = (nm_node.call("get_player_color", int(r_item["color_idx"])) as Color) if nm_node != null else Color(0.2, 0.9, 1.0)
 		h.add_child(sw)
 		var n_lbl: Label = Label.new()
-		var me_tag: String = " (ВЫ)" if int(r_item["id"]) == my_pid else ""
-		n_lbl.text = "%s%s" % [str(r_item["name"]), me_tag]
+		var me_tag: String = " (ВЫ)" if r_pid == my_pid else ""
+		var ally_tag: String = " (ДРУГ)" if (is_tdm_sb and r_pid != my_pid and r_team == my_team) else ""
+		var team_prefix: String = ("[СИНИЕ] " if r_team == 0 else "[КРАСНЫЕ] ") if is_tdm_sb else ""
+		n_lbl.text = "%s%s%s%s" % [team_prefix, str(r_item["name"]), me_tag, ally_tag]
 		n_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		n_lbl.add_theme_font_size_override("font_size", 14)
-		n_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.98))
+		var name_col: Color = Color(0.95, 0.98, 1.0, 0.98)
+		if is_tdm_sb:
+			name_col = Color(0.55, 0.85, 1.0, 1.0) if r_team == 0 else Color(1.0, 0.66, 0.62, 1.0)
+		n_lbl.add_theme_color_override("font_color", name_col)
 		h.add_child(n_lbl)
 		var k_lbl: Label = Label.new()
-		k_lbl.text = "%d" % int(r_item["kills"])
+		k_lbl.text = ("%d" % int(r_item["kills"])) if is_tdm_sb else ("%d/%d" % [int(r_item["kills"]), lim])
 		k_lbl.custom_minimum_size = Vector2(56.0, 0.0)
 		k_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		k_lbl.add_theme_font_size_override("font_size", 14)
@@ -404,6 +569,22 @@ func set_weapon_index(index: int, total: int, weapon_name: String = "") -> void:
 	if _weapon_icon_rect != null:
 		_weapon_icon_rect.texture = UIThemeHelper.load_weapon_icon(_weapon_index)
 	_refresh_weapon_slots()
+
+
+func set_unlocked_weapons(unlocked: Array[bool]) -> void:
+	for i: int in range(mini(unlocked.size(), _slot_unlocked.size())):
+		_slot_unlocked[i] = unlocked[i]
+	_refresh_weapon_slots()
+
+
+func show_pickup_toast(msg: String, col: Color = Color(0.45, 1.0, 0.80, 1.0)) -> void:
+	if _pickup_toast_lbl == null:
+		return
+	_pickup_toast_lbl.text = msg
+	_pickup_toast_lbl.add_theme_color_override("font_color", col)
+	_pickup_toast_lbl.modulate.a = 1.0
+	_pickup_toast_lbl.visible = true
+	_pickup_toast_timer = 2.4
 
 
 func set_overcharge(remaining: float) -> void:
@@ -453,6 +634,8 @@ func set_paused_overlay(visible_state: bool) -> void:
 		var is_host_p: bool = nm_p != null and bool(nm_p.call("is_host"))
 		if _pause_restart_btn != null:
 			_pause_restart_btn.visible = not is_net_p
+		if _pause_switch_team_btn != null:
+			_pause_switch_team_btn.visible = is_net_p and int(nm_p.call("get_active_game_mode")) == 1
 		if _pause_ip_label != null:
 			if is_host_p:
 				var ips: PackedStringArray = nm_p.call("get_local_ips") as PackedStringArray
@@ -468,7 +651,52 @@ func set_paused_overlay(visible_state: bool) -> void:
 		if _pause_controls_card != null:
 			_pause_controls_card.visible = false
 	if _crosshair_root != null:
-		_crosshair_root.visible = not visible_state and (_gameover_overlay == null or not _gameover_overlay.visible) and (_respawn_overlay == null or not _respawn_overlay.visible)
+		_crosshair_root.visible = not visible_state and (_gameover_overlay == null or not _gameover_overlay.visible) and (_respawn_overlay == null or not _respawn_overlay.visible) and (_victory_overlay == null or not _victory_overlay.visible)
+
+
+func show_match_victory(title_txt: String, sub_txt: String, winner_team: int, seconds_left: float, is_host_flag: bool) -> void:
+	if _victory_overlay == null:
+		return
+	if _respawn_overlay != null:
+		_respawn_overlay.visible = false
+	if _pause_overlay != null:
+		_pause_overlay.visible = false
+	var accent: Color = Color(1.0, 0.86, 0.28, 1.0)
+	if winner_team == 0:
+		accent = Color(0.24, 0.68, 1.0, 1.0)
+	elif winner_team == 1:
+		accent = Color(1.0, 0.30, 0.26, 1.0)
+	if _victory_card_mat != null:
+		_victory_card_mat.set_shader_parameter("border_color", accent)
+		_victory_card_mat.set_shader_parameter("accent_color", accent)
+	if _victory_title != null:
+		_victory_title.text = title_txt
+		_victory_title.add_theme_color_override("font_color", accent.lightened(0.2))
+	if _victory_sub != null:
+		_victory_sub.text = sub_txt
+	if _victory_timer_lbl != null:
+		_victory_timer_lbl.text = "Автозапуск нового раунда через %.1f с" % maxf(seconds_left, 0.0)
+	if _victory_new_match_btn != null:
+		_victory_new_match_btn.visible = is_host_flag
+	_victory_overlay.visible = true
+	if _crosshair_root != null:
+		_crosshair_root.visible = false
+
+
+func update_match_victory_timer(seconds_left: float) -> void:
+	if _victory_timer_lbl != null and _victory_overlay != null and _victory_overlay.visible:
+		_victory_timer_lbl.text = "Автозапуск нового раунда через %.1f с" % maxf(seconds_left, 0.0)
+
+
+func hide_match_victory() -> void:
+	if _victory_overlay != null:
+		_victory_overlay.visible = false
+	if _crosshair_root != null:
+		_crosshair_root.visible = (_pause_overlay == null or not _pause_overlay.visible) and (_respawn_overlay == null or not _respawn_overlay.visible)
+
+
+func is_match_victory_visible() -> bool:
+	return _victory_overlay != null and _victory_overlay.visible
 
 
 func show_game_over(final_score: int, eliminations: int) -> void:
@@ -504,6 +732,18 @@ func get_hud_bounds_report() -> Dictionary:
 	if _overcharge_panel != null and _overcharge_panel.visible:
 		blocks["overcharge_panel"] = _overcharge_panel.get_global_rect()
 	return blocks
+
+
+func _get_sniper_scope_alpha() -> float:
+	if _weapon_index != 4 and _weapon_index != 5:
+		return 0.0
+	if _crosshair_root == null or not _crosshair_root.visible:
+		return 0.0
+	if _player_ref != null and is_instance_valid(_player_ref) and _player_ref.is_grappling():
+		return 0.0
+	if _is_reloading:
+		return 0.0
+	return clampf((_ads_blend - 0.68) / 0.22, 0.0, 1.0)
 
 
 func _build_ui() -> void:
@@ -577,7 +817,7 @@ func _build_ui() -> void:
 	)
 	_stats_panel = stats_card["panel"] as PanelContainer
 	_stats_card_mat = stats_card["mat"] as ShaderMaterial
-	_stats_panel.custom_minimum_size = Vector2(344.0, 0.0)
+	_stats_panel.custom_minimum_size = Vector2(368.0, 0.0)
 	_stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
 	top_right_stack.add_child(_stats_panel)
 
@@ -700,15 +940,31 @@ func _build_ui() -> void:
 	w_info.add_theme_constant_override("separation", 6)
 	w_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	var w_hdr_row: HBoxContainer = HBoxContainer.new()
+	w_hdr_row.add_theme_constant_override("separation", 8)
+	w_hdr_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
 	_weapon_name_label = Label.new()
 	_weapon_name_label.text = "КАРАБИН"
-	_weapon_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_weapon_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_weapon_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if disp_font != null:
 		_weapon_name_label.add_theme_font_override("font", disp_font)
-	_weapon_name_label.add_theme_font_size_override("font_size", 16)
+	_weapon_name_label.add_theme_font_size_override("font_size", 14)
 	_weapon_name_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.98))
 	_weapon_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	w_info.add_child(_weapon_name_label)
+	w_hdr_row.add_child(_weapon_name_label)
+
+	_weapon_ammo_label = Label.new()
+	_weapon_ammo_label.text = "24 / ∞"
+	_weapon_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if disp_font != null:
+		_weapon_ammo_label.add_theme_font_override("font", disp_font)
+	_weapon_ammo_label.add_theme_font_size_override("font_size", 16)
+	_weapon_ammo_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
+	_weapon_ammo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	w_hdr_row.add_child(_weapon_ammo_label)
+	w_info.add_child(w_hdr_row)
 
 	var slots_row: HBoxContainer = HBoxContainer.new()
 	slots_row.alignment = BoxContainer.ALIGNMENT_END
@@ -998,6 +1254,27 @@ func _build_ui() -> void:
 	_shield_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_root.add_child(_shield_badge_label)
 
+	# Bottom-center non-blocking pickup / locked-weapon toast
+	_pickup_toast_lbl = Label.new()
+	_pickup_toast_lbl.anchor_left = 0.5
+	_pickup_toast_lbl.anchor_top = 1.0
+	_pickup_toast_lbl.anchor_right = 0.5
+	_pickup_toast_lbl.anchor_bottom = 1.0
+	_pickup_toast_lbl.offset_left = -220.0
+	_pickup_toast_lbl.offset_right = 220.0
+	_pickup_toast_lbl.offset_top = -124.0
+	_pickup_toast_lbl.offset_bottom = -94.0
+	_pickup_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		_pickup_toast_lbl.add_theme_font_override("font", disp_font)
+	_pickup_toast_lbl.add_theme_font_size_override("font_size", 14)
+	_pickup_toast_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.88))
+	_pickup_toast_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_pickup_toast_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_pickup_toast_lbl.visible = false
+	_pickup_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_pickup_toast_lbl)
+
 	# Non-pausing PvP Respawn Banner
 	var r_card: Dictionary = UIThemeHelper.create_scifi_card(
 		Color(0.11, 0.04, 0.06, 0.90),
@@ -1095,8 +1372,19 @@ func _build_ui() -> void:
 	_gameover_overlay.visible = false
 	_ui_root.add_child(_gameover_overlay)
 
+	_victory_overlay = _build_victory_overlay()
+	_victory_overlay.visible = false
+	_ui_root.add_child(_victory_overlay)
+
 
 func _build_crosshair(disp_font: Font) -> void:
+	var scope_overlay: _SniperScopeOverlay = _SniperScopeOverlay.new()
+	scope_overlay.hud = self
+	scope_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(scope_overlay)
+	_sniper_scope = scope_overlay
+
 	_crosshair_root = Control.new()
 	_crosshair_root.set_anchors_preset(Control.PRESET_CENTER)
 	_crosshair_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1154,75 +1442,59 @@ func _build_crosshair(disp_font: Font) -> void:
 		_crosshair_root.add_child(mark)
 		_crit_marks.append(mark)
 
-	# Framed under-reticle heat & railgun charge indicator (auto-hides when cool/idle).
-	_heat_root = Control.new()
-	_heat_root.position = Vector2(-50.0, 30.0)
-	_heat_root.size = Vector2(100.0, 28.0)
-	_heat_root.visible = false
-	_heat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_crosshair_root.add_child(_heat_root)
+	# Framed under-reticle reload & railgun charge indicator (auto-hides when full/idle).
+	_reload_root = Control.new()
+	_reload_root.position = Vector2(-50.0, 30.0)
+	_reload_root.size = Vector2(100.0, 28.0)
+	_reload_root.visible = false
+	_reload_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_root.add_child(_reload_root)
 
 	var charge_bg: ColorRect = ColorRect.new()
 	charge_bg.position = Vector2(0.0, -5.0)
 	charge_bg.size = Vector2(100.0, 3.5)
 	charge_bg.color = Color(0.04, 0.08, 0.14, 0.65)
 	charge_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_heat_root.add_child(charge_bg)
+	_reload_root.add_child(charge_bg)
 
 	_charge_fill = ColorRect.new()
 	_charge_fill.position = Vector2(0.0, -5.0)
 	_charge_fill.size = Vector2(0.0, 3.5)
 	_charge_fill.color = Color(0.88, 0.45, 1.0, 0.98)
 	_charge_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_heat_root.add_child(_charge_fill)
+	_reload_root.add_child(_charge_fill)
 
-	var heat_frame: ColorRect = ColorRect.new()
-	heat_frame.position = Vector2(-1.0, -1.0)
-	heat_frame.size = Vector2(102.0, 9.0)
-	heat_frame.color = Color(0.32, 0.88, 0.98, 0.48)
-	heat_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_heat_root.add_child(heat_frame)
+	var reload_frame: ColorRect = ColorRect.new()
+	reload_frame.position = Vector2(-1.0, -1.0)
+	reload_frame.size = Vector2(102.0, 9.0)
+	reload_frame.color = Color(0.32, 0.88, 0.98, 0.48)
+	reload_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reload_root.add_child(reload_frame)
 
-	var heat_bg: ColorRect = ColorRect.new()
-	heat_bg.size = Vector2(100.0, 7.0)
-	heat_bg.color = Color(0.04, 0.08, 0.13, 0.86)
-	heat_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_heat_root.add_child(heat_bg)
+	var reload_bg: ColorRect = ColorRect.new()
+	reload_bg.size = Vector2(100.0, 7.0)
+	reload_bg.color = Color(0.04, 0.08, 0.13, 0.86)
+	reload_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reload_root.add_child(reload_bg)
 
-	# Golden active-vent zone (60% .. 88%) with crisp bracket ticks.
-	var sweet_spot: ColorRect = ColorRect.new()
-	sweet_spot.position = Vector2(100.0 * 0.60, 0.0)
-	sweet_spot.size = Vector2(100.0 * 0.28, 7.0)
-	sweet_spot.color = Color(1.0, 0.84, 0.24, 0.42)
-	sweet_spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	heat_bg.add_child(sweet_spot)
+	_reload_fill = ColorRect.new()
+	_reload_fill.size = Vector2(0.0, 7.0)
+	_reload_fill.color = Color(0.28, 0.92, 0.96, 0.96)
+	_reload_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	reload_bg.add_child(_reload_fill)
 
-	for bx: float in [60.0, 88.0]:
-		var bt: ColorRect = ColorRect.new()
-		bt.position = Vector2(bx - 0.5, -2.0)
-		bt.size = Vector2(1.5, 11.0)
-		bt.color = Color(1.0, 0.88, 0.28, 0.92)
-		bt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		heat_bg.add_child(bt)
-
-	_heat_fill = ColorRect.new()
-	_heat_fill.size = Vector2(0.0, 7.0)
-	_heat_fill.color = Color(0.28, 0.92, 0.96, 0.96)
-	_heat_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	heat_bg.add_child(_heat_fill)
-
-	_heat_hint_label = Label.new()
-	_heat_hint_label.position = Vector2(-20.0, 9.0)
-	_heat_hint_label.size = Vector2(140.0, 18.0)
-	_heat_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_reload_hint_label = Label.new()
+	_reload_hint_label.position = Vector2(-26.0, 9.0)
+	_reload_hint_label.size = Vector2(152.0, 18.0)
+	_reload_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if disp_font != null:
-		_heat_hint_label.add_theme_font_override("font", disp_font)
-	_heat_hint_label.add_theme_font_size_override("font_size", 10)
-	_heat_hint_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
-	_heat_hint_label.add_theme_constant_override("shadow_offset_x", 1)
-	_heat_hint_label.add_theme_constant_override("shadow_offset_y", 1)
-	_heat_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_heat_root.add_child(_heat_hint_label)
+		_reload_hint_label.add_theme_font_override("font", disp_font)
+	_reload_hint_label.add_theme_font_size_override("font_size", 10)
+	_reload_hint_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_reload_hint_label.add_theme_constant_override("shadow_offset_x", 1)
+	_reload_hint_label.add_theme_constant_override("shadow_offset_y", 1)
+	_reload_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reload_root.add_child(_reload_hint_label)
 
 
 func _build_pause_overlay() -> ColorRect:
@@ -1284,9 +1556,9 @@ func _build_pause_overlay() -> ColorRect:
 	vbox.add_child(resume_btn)
 
 	var controls_btn: Button = UIThemeHelper.make_scifi_button(
-		"УПРАВЛЕНИЕ",
+		"НАСТРОЙКИ И УПРАВЛЕНИЕ",
 		Vector2(300.0, 46.0),
-		17,
+		15,
 		Color(0.08, 0.16, 0.28, 0.94),
 		Color(0.14, 0.26, 0.42, 1.0),
 		Color(0.98, 0.78, 0.34, 0.68),
@@ -1297,6 +1569,8 @@ func _build_pause_overlay() -> ColorRect:
 			_pause_main_card.visible = false
 		if _pause_controls_card != null:
 			_pause_controls_card.visible = true
+		if _pause_settings_panel != null:
+			_pause_settings_panel.refresh_from_settings()
 	)
 	vbox.add_child(controls_btn)
 
@@ -1312,6 +1586,20 @@ func _build_pause_overlay() -> ColorRect:
 	restart_btn.pressed.connect(func() -> void: restart_pressed.emit())
 	_pause_restart_btn = restart_btn
 	vbox.add_child(restart_btn)
+
+	var switch_btn: Button = UIThemeHelper.make_scifi_button(
+		"СМЕНИТЬ КОМАНДУ (СИНИЕ ⇄ КРАСНЫЕ)",
+		Vector2(300.0, 42.0),
+		12,
+		Color(0.08, 0.22, 0.42, 0.94),
+		Color(0.14, 0.34, 0.62, 1.0),
+		Color(0.28, 0.72, 1.0, 0.78),
+		Color(0.55, 0.88, 1.0, 1.0)
+	)
+	switch_btn.pressed.connect(func() -> void: switch_team_pressed.emit())
+	switch_btn.visible = false
+	_pause_switch_team_btn = switch_btn
+	vbox.add_child(switch_btn)
 
 	_pause_ip_label = Label.new()
 	_pause_ip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1350,65 +1638,32 @@ func _build_pause_overlay() -> ColorRect:
 	ctrl_card.anchor_top = 0.5
 	ctrl_card.anchor_right = 0.5
 	ctrl_card.anchor_bottom = 0.5
-	ctrl_card.offset_left = -268.0
-	ctrl_card.offset_right = 268.0
-	ctrl_card.offset_top = -212.0
-	ctrl_card.offset_bottom = 212.0
+	ctrl_card.offset_left = -280.0
+	ctrl_card.offset_right = 280.0
+	ctrl_card.offset_top = -270.0
+	ctrl_card.offset_bottom = 270.0
 	ctrl_card.visible = false
 	dim.add_child(ctrl_card)
 	_pause_controls_card = ctrl_card
 
 	var ctrl_vbox: VBoxContainer = VBoxContainer.new()
-	ctrl_vbox.add_theme_constant_override("separation", 12)
+	ctrl_vbox.add_theme_constant_override("separation", 10)
 	(c_card["margin"] as MarginContainer).add_child(ctrl_vbox)
 
 	var ctrl_title: Label = Label.new()
-	ctrl_title.text = "УПРАВЛЕНИЕ"
+	ctrl_title.text = "НАСТРОЙКИ И УПРАВЛЕНИЕ"
 	ctrl_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if disp_font != null:
 		ctrl_title.add_theme_font_override("font", disp_font)
-	ctrl_title.add_theme_font_size_override("font_size", 22)
+	ctrl_title.add_theme_font_size_override("font_size", 20)
 	ctrl_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
 	ctrl_vbox.add_child(ctrl_title)
 
 	var ctrl_sep: HSeparator = HSeparator.new()
 	ctrl_vbox.add_child(ctrl_sep)
 
-	var ctrl_grid: GridContainer = GridContainer.new()
-	ctrl_grid.columns = 2
-	ctrl_grid.add_theme_constant_override("h_separation", 20)
-	ctrl_grid.add_theme_constant_override("v_separation", 10)
-	ctrl_vbox.add_child(ctrl_grid)
-
-	var key_rows: Array[Dictionary] = [
-		{"icons": ["w_white.png", "a_white.png", "s_white.png", "d_white.png"], "label": "Бег"},
-		{"icons": ["shift_white.png"], "label": "Спринт"},
-		{"icons": ["space_md_white.png"], "label": "Прыжок"},
-		{"icons": ["c_white.png", "ctrl_white.png"], "label": "Присед"},
-		{"icons": ["shift_white.png", "c_white.png"], "label": "Подкат"},
-		{"icons": ["c_white.png"], "label": "Грави-удар (возд.)"},
-		{"icons": ["q_white.png"], "label": "Крюк-кошка"},
-		{"icons": ["mouse_left.png"], "label": "Огонь / Заряд"},
-		{"icons": ["mouse_right.png"], "label": "Прицел (ADS)"},
-		{"icons": ["1_white.png", "6_white.png"], "label": "6 Бластеров"},
-		{"icons": ["r_white.png"], "label": "Охлаждение"},
-		{"icons": ["tab_white.png"], "label": "Счёт (PvP)"},
-		{"icons": ["f5_white.png"], "label": "Сброс (Соло)"},
-		{"icons": ["f3_white.png"], "label": "Графика / GI"},
-		{"icons": ["escape_white.png"], "label": "Пауза / Курсор"},
-	]
-	for kr: Dictionary in key_rows:
-		var row: HBoxContainer = HBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 5)
-		for icon_name: String in (kr["icons"] as Array):
-			row.add_child(UIThemeHelper.make_keycap_icon(icon_name, 19.0))
-		var lbl: Label = Label.new()
-		lbl.text = kr["label"] as String
-		lbl.add_theme_font_size_override("font_size", 13)
-		lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 0.95))
-		row.add_child(lbl)
-		ctrl_grid.add_child(row)
+	_pause_settings_panel = SettingsPanel.new()
+	ctrl_vbox.add_child(_pause_settings_panel)
 
 	var back_btn: Button = UIThemeHelper.make_scifi_button(
 		"НАЗАД",
@@ -1514,21 +1769,128 @@ func _build_gameover_overlay() -> ColorRect:
 	return dim
 
 
+func _build_victory_overlay() -> ColorRect:
+	var disp_font: Font = UIThemeHelper.get_display_font()
+	var dim: ColorRect = ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.05, 0.10, 0.70)
+
+	var v_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.09, 0.18, 0.95),
+		Color(0.02, 0.05, 0.10, 0.97),
+		Color(1.0, 0.86, 0.28, 0.86),
+		Color(1.0, 0.86, 0.28, 1.0),
+		22.0, 30, 30, 26, 26
+	)
+	_victory_card_mat = v_card["mat"] as ShaderMaterial
+	var card: PanelContainer = v_card["panel"] as PanelContainer
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.anchor_left = 0.5
+	card.anchor_top = 0.5
+	card.anchor_right = 0.5
+	card.anchor_bottom = 0.5
+	card.offset_left = -280.0
+	card.offset_right = 280.0
+	card.offset_top = -176.0
+	card.offset_bottom = 176.0
+	dim.add_child(card)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	(v_card["margin"] as MarginContainer).add_child(vbox)
+
+	var star_top: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_score_star.png", Vector2(46.0, 46.0))
+	star_top.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(star_top)
+
+	_victory_title = Label.new()
+	_victory_title.text = "ПОБЕДА!"
+	_victory_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		_victory_title.add_theme_font_override("font", disp_font)
+	_victory_title.add_theme_font_size_override("font_size", 28)
+	_victory_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42, 1.0))
+	vbox.add_child(_victory_title)
+
+	_victory_sub = Label.new()
+	_victory_sub.text = "СЧЁТ: 40"
+	_victory_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_victory_sub.add_theme_font_size_override("font_size", 16)
+	_victory_sub.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.96))
+	vbox.add_child(_victory_sub)
+
+	_victory_timer_lbl = Label.new()
+	_victory_timer_lbl.text = "Автозапуск нового раунда через 8.0 с"
+	_victory_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_victory_timer_lbl.add_theme_font_size_override("font_size", 13)
+	_victory_timer_lbl.add_theme_color_override("font_color", Color(0.68, 0.88, 1.0, 0.88))
+	vbox.add_child(_victory_timer_lbl)
+
+	_victory_new_match_btn = UIThemeHelper.make_scifi_button(
+		"НОВЫЙ МАТЧ СЕЙЧАС",
+		Vector2(300.0, 46.0),
+		16,
+		Color(0.08, 0.42, 0.34, 0.95),
+		Color(0.12, 0.58, 0.46, 1.0),
+		Color(0.32, 0.96, 0.74, 0.82),
+		Color(0.48, 1.0, 0.82, 1.0)
+	)
+	_victory_new_match_btn.pressed.connect(func() -> void: new_match_pressed.emit())
+	vbox.add_child(_victory_new_match_btn)
+
+	var menu_btn: Button = UIThemeHelper.make_scifi_button(
+		"В ГЛАВНОЕ МЕНЮ",
+		Vector2(300.0, 42.0),
+		16,
+		Color(0.24, 0.09, 0.12, 0.94),
+		Color(0.38, 0.14, 0.18, 1.0),
+		Color(0.96, 0.42, 0.36, 0.65),
+		Color(1.0, 0.52, 0.42, 1.0)
+	)
+	menu_btn.pressed.connect(func() -> void: main_menu_pressed.emit())
+	vbox.add_child(menu_btn)
+
+	return dim
+
+
 func _refresh_weapon_slots() -> void:
 	var accent_col: Color = Color(0.36, 0.94, 1.0, 1.0)
 	if _weapon_index >= 0 and _weapon_index < WeaponShooter.WEAPON_SPECS.size():
 		accent_col = WeaponShooter.WEAPON_SPECS[_weapon_index].get("color", accent_col) as Color
 	for i: int in range(_weapon_slot_pills.size()):
 		var is_active: bool = (i == _weapon_index)
+		var is_unlocked: bool = (i >= _slot_unlocked.size()) or _slot_unlocked[i]
+		var is_empty: bool = is_unlocked and i < _slot_ammo_empty.size() and _slot_ammo_empty[i]
 		var pill: PanelContainer = _weapon_slot_pills[i]
 		var lbl: Label = _weapon_slot_labels[i]
 		var sb: StyleBoxFlat = pill.get_theme_stylebox("panel") as StyleBoxFlat
 		if sb != null:
-			sb.bg_color = Color(accent_col.r * 0.35, accent_col.g * 0.35, accent_col.b * 0.35, 0.94) if is_active else Color(0.06, 0.12, 0.20, 0.72)
-			sb.border_color = accent_col if is_active else Color(0.28, 0.56, 0.72, 0.30)
-			sb.set_border_width_all(2 if is_active else 1)
+			if not is_unlocked:
+				sb.bg_color = Color(0.02, 0.04, 0.08, 0.38)
+				sb.border_color = Color(0.18, 0.25, 0.34, 0.20)
+				sb.set_border_width_all(1)
+			elif is_active:
+				sb.bg_color = Color(accent_col.r * 0.35, accent_col.g * 0.35, accent_col.b * 0.35, 0.94)
+				sb.border_color = Color(1.0, 0.30, 0.26, 0.95) if is_empty else accent_col
+				sb.set_border_width_all(2)
+			elif is_empty:
+				sb.bg_color = Color(0.24, 0.06, 0.08, 0.82)
+				sb.border_color = Color(0.92, 0.30, 0.26, 0.72)
+				sb.set_border_width_all(1)
+			else:
+				sb.bg_color = Color(0.06, 0.12, 0.20, 0.72)
+				sb.border_color = Color(0.28, 0.56, 0.72, 0.30)
+				sb.set_border_width_all(1)
 		if lbl != null:
-			lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0) if is_active else Color(0.68, 0.80, 0.90, 0.72))
+			if not is_unlocked:
+				lbl.add_theme_color_override("font_color", Color(0.36, 0.44, 0.52, 0.34))
+			elif is_active:
+				lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.76, 1.0) if is_empty else Color(1.0, 1.0, 1.0, 1.0))
+			elif is_empty:
+				lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38, 0.90))
+			else:
+				lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.90, 0.72))
 	if _stats_card_mat != null:
 		_stats_card_mat.set_shader_parameter("accent_color", Color(accent_col.r, accent_col.g, accent_col.b, 0.92))
 
@@ -1624,44 +1986,45 @@ func _apply_crosshair_visuals() -> void:
 		mark.color = crit_rgb
 
 
-func _update_heat_bar() -> void:
-	if _heat_root == null or _heat_fill == null:
+func _update_reload_bar() -> void:
+	if _reload_root == null or _reload_fill == null:
 		return
-	var show_bar: bool = _heat_ratio > 0.02 or _charge_ratio > 0.02 or _heat_overheated or _heat_perfect
-	_heat_root.visible = show_bar
+	var ammo_ratio: float = float(_ammo_cur) / float(maxi(_ammo_max, 1))
+	var low_ammo: bool = _ammo_max >= 4 and _ammo_cur > 0 and ammo_ratio <= 0.25
+	var show_bar: bool = _is_reloading or _ammo_cur <= 0 or _charge_ratio > 0.02 or low_ammo
+	_reload_root.visible = show_bar
 	if not show_bar:
 		return
 
-	_heat_fill.size.x = 100.0 * _heat_ratio
-	if _heat_perfect:
-		_heat_fill.size.x = 100.0
-		_heat_fill.color = Color(0.28, 1.0, 0.88, 0.96)
-	elif _heat_overheated:
-		var blink: float = 0.65 + 0.35 * sin(_pulse_time * 16.0)
-		_heat_fill.color = Color(1.0 * blink, 0.22, 0.18, 0.98)
-	elif _heat_ratio >= 0.60 and _heat_ratio <= 0.88:
-		_heat_fill.color = Color(1.0, 0.84, 0.20, 0.98)
-	elif _heat_ratio > 0.88:
-		_heat_fill.color = Color(1.0, 0.42, 0.16, 0.98)
+	if _is_reloading:
+		_reload_fill.size.x = 100.0 * _reload_progress
+		_reload_fill.color = Color(0.28, 0.96, 1.0, 0.96).lerp(Color(1.0, 0.88, 0.30, 0.98), _reload_progress)
+	elif _ammo_cur <= 0:
+		var blink: float = 0.62 + 0.38 * sin(_pulse_time * 14.0)
+		_reload_fill.size.x = 100.0
+		_reload_fill.color = Color(1.0 * blink, 0.22, 0.18, 0.98)
+	elif low_ammo:
+		_reload_fill.size.x = 100.0 * ammo_ratio
+		_reload_fill.color = Color(1.0, 0.78, 0.22, 0.96)
 	else:
-		_heat_fill.color = Color(0.28, 0.90, 0.98, 0.94)
+		_reload_fill.size.x = 0.0
 
 	if _charge_fill != null:
 		_charge_fill.visible = _charge_ratio > 0.02
 		_charge_fill.size.x = 100.0 * _charge_ratio
 
-	if _heat_hint_label != null:
-		if _heat_overheated:
-			_heat_hint_label.text = "ПЕРЕГРЕВ [R]"
-			_heat_hint_label.add_theme_color_override("font_color", Color(1.0, 0.34, 0.28, 0.98))
-		elif _heat_perfect:
-			_heat_hint_label.text = "ОХЛАЖДЕНО!"
-			_heat_hint_label.add_theme_color_override("font_color", Color(0.32, 1.0, 0.88, 0.98))
-		elif _heat_ratio >= 0.60 and _heat_ratio <= 0.88:
-			_heat_hint_label.text = "[R] СБРОС"
-			_heat_hint_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.24, 0.98))
+	if _reload_hint_label != null:
+		if _is_reloading:
+			_reload_hint_label.text = "ПЕРЕЗАРЯДКА %.1f С" % _reload_rem_sec
+			_reload_hint_label.add_theme_color_override("font_color", Color(0.38, 0.96, 1.0, 0.98))
+		elif _ammo_cur <= 0:
+			_reload_hint_label.text = "[R] НЕТ ПАТРОНОВ"
+			_reload_hint_label.add_theme_color_override("font_color", Color(1.0, 0.34, 0.28, 0.98))
+		elif low_ammo:
+			_reload_hint_label.text = "[R] МАЛО"
+			_reload_hint_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.24, 0.98))
 		else:
-			_heat_hint_label.text = ""
+			_reload_hint_label.text = ""
 
 
 func _make_rect(rect_size: Vector2) -> ColorRect:

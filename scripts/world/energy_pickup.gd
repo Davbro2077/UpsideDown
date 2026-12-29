@@ -2,10 +2,15 @@ class_name EnergyPickup
 extends Area3D
 
 signal collected(bonus_points: int)
+signal collect_requested(pickup_id: int)
 
 @export var overcharge_duration: float = 8.0
 @export var bonus_points: int = 75
 @export var lifetime: float = 25.0
+
+var pickup_id: int = 0
+var network_controlled: bool = false
+var _claim_cooldown: float = 0.0
 
 var _visual_pivot: Node3D = null
 var _ring: MeshInstance3D = null
@@ -99,7 +104,9 @@ func _disable_shadows(node: Node) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
-	if _time >= lifetime and not _collected:
+	if _claim_cooldown > 0.0:
+		_claim_cooldown = maxf(_claim_cooldown - delta, 0.0)
+	if not network_controlled and _time >= lifetime and not _collected:
 		queue_free()
 		return
 
@@ -111,15 +118,41 @@ func _process(delta: float) -> void:
 		_ring.rotation.z += delta * 1.4
 
 
+func _physics_process(_delta: float) -> void:
+	if _collected or _claim_cooldown > 0.0:
+		return
+	for body: Node3D in get_overlapping_bodies():
+		if body is PlayerController and not (body as PlayerController).is_dead:
+			_on_body_entered(body)
+			return
+
+
 func _on_body_entered(body: Node3D) -> void:
 	if _collected:
 		return
 	if body is PlayerController:
+		var pc: PlayerController = body as PlayerController
+		if pc.is_dead:
+			return
+		if network_controlled:
+			if _claim_cooldown <= 0.0:
+				_claim_cooldown = 0.40
+				collect_requested.emit(pickup_id)
+			return
 		_collected = true
-		(body as PlayerController).activate_overcharge(overcharge_duration)
+		pc.activate_overcharge(overcharge_duration)
 		collected.emit(bonus_points)
 		_spawn_collect_burst()
 		queue_free()
+
+
+func consume_visual_and_free(play_burst: bool = true) -> void:
+	if _collected:
+		return
+	_collected = true
+	if play_burst:
+		_spawn_collect_burst()
+	queue_free()
 
 
 func _spawn_collect_burst() -> void:

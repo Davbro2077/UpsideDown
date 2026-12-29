@@ -14,6 +14,8 @@ const CHUNK_COUNT: int = 24
 var _chunks: Array[MultiMeshInstance3D] = []
 var _chunk_counts: PackedInt32Array = PackedInt32Array()
 var _density_ratio: float = 1.0
+var _view_dist_scale: float = 1.0
+var _shared_mat: ShaderMaterial = null
 var _populated: bool = false
 
 
@@ -24,6 +26,30 @@ func set_density_scale(ratio: float) -> void:
 		if is_instance_valid(ci) and ci.multimesh != null:
 			var cnt: int = _chunk_counts[i]
 			ci.multimesh.visible_instance_count = clampi(int(float(cnt) * _density_ratio), 0, cnt)
+
+
+func set_view_distance_scale(ratio: float) -> void:
+	_view_dist_scale = clampf(ratio, 0.4, 1.2)
+	if _shared_mat != null:
+		_shared_mat.set_shader_parameter("fade_dist_scale", _view_dist_scale)
+
+
+func _get_map_index() -> int:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	if nm != null:
+		return clampi(int(nm.call("get_active_map_index")), 0, 1)
+	return 0
+
+
+func rebuild_grass() -> void:
+	for c: Node in get_children():
+		c.queue_free()
+	_chunks.clear()
+	_chunk_counts.clear()
+	_populated = false
+	var hollow_sphere: HollowSphere = get_node_or_null(hollow_sphere_path) as HollowSphere
+	if hollow_sphere != null:
+		call_deferred("_populate", hollow_sphere)
 
 
 func _ready() -> void:
@@ -104,6 +130,15 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 				if item is Dictionary:
 					building_footprints.append(item as Dictionary)
 
+	var weapon_pad_positions: Array[Vector3] = []
+	var sp_node: Node = get_parent().get_node_or_null("ShooterPropSpawner") if get_parent() != null else null
+	if sp_node != null and sp_node.has_method("get_weapon_pad_positions"):
+		var raw_wp: Variant = sp_node.call("get_weapon_pad_positions")
+		if raw_wp is Array:
+			for item: Variant in (raw_wp as Array):
+				if item is Vector3:
+					weapon_pad_positions.append(item as Vector3)
+
 	# Prepare 24 spatial cube-sphere quadrant buckets (6 faces x 2x2) for tight hardware frustum culling.
 	var chunk_xforms: Array = []
 	var chunk_custom: Array = []
@@ -122,11 +157,12 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		chunk_aabbs[ci] = AABB()
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = scatter_seed
+	rng.seed = (scatter_seed + 2801) if _get_map_index() == 1 else scatter_seed
 	var placed: int = 0
 	var max_attempts: int = int(float(grass_count) * 1.9)
 	var num_fertile: int = fertile_faces.size()
 	var geyser_clear_sq: float = 2.05 * 2.05
+	var weapon_pad_clear_sq: float = 2.65 * 2.65
 
 	for _attempt: int in range(max_attempts):
 		if placed >= grass_count:
@@ -169,6 +205,11 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 				var bpos: Vector3 = bf["pos"] as Vector3
 				var brad: float = float(bf["radius"]) + 0.55
 				if pos_on_tri.distance_squared_to(bpos) < brad * brad:
+					skip_clear = true
+					break
+		if not skip_clear:
+			for wp: Vector3 in weapon_pad_positions:
+				if pos_on_tri.distance_squared_to(wp) < weapon_pad_clear_sq:
 					skip_clear = true
 					break
 		if skip_clear:
@@ -244,6 +285,8 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		mmi.custom_aabb = chunk_aabbs[ci].grow(1.8)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if shared_mat != null:
+			_shared_mat = shared_mat
+			_shared_mat.set_shader_parameter("fade_dist_scale", _view_dist_scale)
 			mmi.material_override = shared_mat
 		add_child(mmi)
 		_chunks.append(mmi)

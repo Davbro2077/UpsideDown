@@ -2,9 +2,9 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
 
 // Exact 3-stop palette synced 1:1 with sphere_ground.gdshader (Binbun palette_01.tres).
-uniform vec3 binbun_light_color : source_color = vec3(0.46, 0.64, 0.21);
-uniform vec3 binbun_mid_color : source_color = vec3(0.27, 0.49, 0.16);
-uniform vec3 binbun_dark_color : source_color = vec3(0.14, 0.34, 0.11);
+uniform vec3 binbun_light_color : source_color = vec3(0.40, 0.57, 0.21);
+uniform vec3 binbun_mid_color : source_color = vec3(0.25, 0.45, 0.17);
+uniform vec3 binbun_dark_color : source_color = vec3(0.14, 0.32, 0.12);
 
 uniform sampler2D shape_atlas : hint_default_white;
 uniform bool use_atlas = true;
@@ -14,6 +14,7 @@ uniform float random_variation : hint_range(0.0, 0.2) = 0.035;
 
 uniform float wind_strength = 0.20;
 uniform float wind_speed = 1.65;
+uniform float fade_dist_scale = 1.0;
 
 uniform vec3 cel_shadow_tint : source_color = vec3(0.18, 0.38, 0.42);
 uniform float cel_steps = 3.0;
@@ -46,7 +47,7 @@ vec2 atlas_uv(vec2 uv, int index) {
 void vertex() {
 	vec3 world_origin = MODEL_MATRIX[3].xyz;
 	float cam_dist = distance(world_origin, CAMERA_POSITION_WORLD);
-	float dist_scale = 1.0 - smoothstep(46.0, 74.0, cam_dist);
+	float dist_scale = 1.0 - smoothstep(46.0 * fade_dist_scale, 74.0 * fade_dist_scale, cam_dist);
 
 	// Fast hardware clip discard beyond draw distance before billboard & wind math.
 	if (dist_scale <= 0.002) {

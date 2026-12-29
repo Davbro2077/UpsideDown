@@ -4,6 +4,8 @@ extends Node3D
 signal crate_broken_sfx
 signal barrel_exploded_sfx
 signal pickup_collected(bonus_points: int)
+signal weapon_picked_up(weapon_idx: int)
+signal authoritative_barrel_exploded(origin: Vector3, up_dir: Vector3, blast_radius: float, attacker_peer_id: int)
 
 @export var hollow_sphere_path: NodePath
 @export var scatter_seed: int = 707
@@ -13,6 +15,8 @@ signal pickup_collected(bonus_points: int)
 @export var explosive_barrel_count: int = 16
 @export var crate_respawn_delay: float = 15.0
 @export var barrel_respawn_delay: float = 18.0
+@export var weapon_pad_count: int = 9
+@export var weapon_respawn_delay: float = 20.0
 @export var min_elevation: float = -1.45
 
 const COVER_MODELS: Array[String] = [
@@ -59,8 +63,16 @@ var _spawn_point: Vector3 = Vector3.ZERO
 var _static_root: Node3D = null
 var _dynamic_root: Node3D = null
 var _pickups_root: Node3D = null
+var _weapons_root: Node3D = null
 var _cover_anchors: Array[Vector3] = []
 var _round_token: int = 0
+var _eff_seed: int = 707
+var _is_night_map: bool = false
+var _destructible_slots: Dictionary = {}
+var _weapon_pads: Dictionary = {}
+var _energy_pickups: Dictionary = {}
+var _next_energy_id: int = 1
+var _world_sync_requested: bool = false
 var _packed_cache: Dictionary = {}
 var _aabb_cache: Dictionary = {}
 var _mat_cache: Dictionary = {}
@@ -72,11 +84,59 @@ var _toon_shader: Shader = null
 var _prop_pool: Dictionary = {}
 
 
+func get_cover_anchors() -> Array[Vector3]:
+	return _cover_anchors
+
+
+func get_weapon_pad_positions() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for rec_var: Variant in _weapon_pads.values():
+		var rec: Dictionary = rec_var as Dictionary
+		var xf: Transform3D = rec["xf"] as Transform3D
+		out.append(xf.origin)
+	return out
+
+
+func get_available_weapon_pickups() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for rec_var: Variant in _weapon_pads.values():
+		var rec: Dictionary = rec_var as Dictionary
+		if bool(rec.get("available", false)):
+			var xf: Transform3D = rec["xf"] as Transform3D
+			out.append({"pos": xf.origin, "weapon_idx": int(rec["weapon_idx"])})
+	return out
+
+
+func _get_map_index() -> int:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	if nm != null:
+		return clampi(int(nm.call("get_active_map_index")), 0, 1)
+	return 0
+
+
+func _is_online() -> bool:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	return nm != null and bool(nm.call("is_online"))
+
+
+func _is_authority_host() -> bool:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	return nm == null or (not bool(nm.call("is_online"))) or bool(nm.call("is_host"))
+
+
+func _get_local_peer_id() -> int:
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	return int(nm.call("get_local_peer_id")) if nm != null else 1
+
+
 func _ready() -> void:
 	_hollow_sphere = get_node_or_null(hollow_sphere_path) as HollowSphere
 	if _hollow_sphere == null:
 		push_warning("ShooterPropSpawner: HollowSphere not found at %s" % hollow_sphere_path)
 		return
+
+	_is_night_map = (_get_map_index() == 1)
+	_eff_seed = (scatter_seed + 5113) if _is_night_map else scatter_seed
 
 	_load_baked_assets()
 	_build_prop_pool()
@@ -93,11 +153,64 @@ func _ready() -> void:
 	_pickups_root.name = "EnergyPickups"
 	add_child(_pickups_root)
 
-	_spawn_point = _hollow_sphere.get_surface_point_at(Vector3.DOWN)
-	_rng.seed = scatter_seed
+	_weapons_root = Node3D.new()
+	_weapons_root.name = "WeaponPickups"
+	add_child(_weapons_root)
+
+	_spawn_point = _hollow_sphere.get_pole_spawn_point()
+	_rng.seed = _eff_seed
 	_spawn_post_apoc_landmarks()
 	_spawn_static_cover()
+	_generate_destructible_slots()
+	_build_weapon_pads()
 	reset_props()
+
+
+func _process(delta: float) -> void:
+	if _is_online() and not _is_authority_host() and not _world_sync_requested:
+		if multiplayer.multiplayer_peer != null and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			_world_sync_requested = true
+			_rpc_request_world_sync.rpc_id(1)
+
+	if not _is_authority_host():
+		return
+
+	# Tick chain detonations and respawns for destructibles
+	for pid_var: Variant in _destructible_slots.keys():
+		var slot: Dictionary = _destructible_slots[pid_var] as Dictionary
+		if bool(slot["alive"]):
+			var chain_t: float = float(slot.get("chain_rem", -1.0))
+			if chain_t >= 0.0:
+				chain_t -= delta
+				slot["chain_rem"] = chain_t
+				if chain_t <= 0.0:
+					slot["chain_rem"] = -1.0
+					_host_destroy_prop(int(pid_var), int(slot.get("last_attacker", 0)))
+		else:
+			var r_rem: float = float(slot.get("respawn_rem", 0.0)) - delta
+			slot["respawn_rem"] = r_rem
+			if r_rem <= 0.0:
+				_host_respawn_prop(int(pid_var))
+
+	# Tick weapon pad respawns
+	for wid_var: Variant in _weapon_pads.keys():
+		var pad_rec: Dictionary = _weapon_pads[wid_var] as Dictionary
+		if not bool(pad_rec["available"]):
+			var wr: float = float(pad_rec.get("respawn_rem", 0.0)) - delta
+			pad_rec["respawn_rem"] = wr
+			if wr <= 0.0:
+				_host_respawn_weapon_pad(int(wid_var))
+
+	# Tick energy pickup TTL
+	var expired_ids: Array[int] = []
+	for eid_var: Variant in _energy_pickups.keys():
+		var e_rec: Dictionary = _energy_pickups[eid_var] as Dictionary
+		var ttl: float = float(e_rec.get("ttl", 0.0)) - delta
+		e_rec["ttl"] = ttl
+		if ttl <= 0.0:
+			expired_ids.append(int(eid_var))
+	for ex_id: int in expired_ids:
+		_host_despawn_energy_pickup(ex_id)
 
 
 func _load_baked_assets() -> void:
@@ -184,14 +297,569 @@ func reset_props() -> void:
 		c.queue_free()
 	for p: Node in _pickups_root.get_children():
 		p.queue_free()
+	_energy_pickups.clear()
 
-	_rng.seed = scatter_seed + 19
+	for pid_var: Variant in _destructible_slots.keys():
+		var slot: Dictionary = _destructible_slots[pid_var] as Dictionary
+		slot["alive"] = true
+		slot["hp"] = float(slot["max_hp"])
+		slot["respawn_rem"] = 0.0
+		slot["chain_rem"] = -1.0
+		slot["last_attacker"] = 0
+		slot["node"] = null
+		_instantiate_destructible_slot(int(pid_var))
+
+	for wid_var: Variant in _weapon_pads.keys():
+		var pad_rec: Dictionary = _weapon_pads[wid_var] as Dictionary
+		pad_rec["available"] = true
+		pad_rec["respawn_rem"] = 0.0
+		var wnode: WeaponPickup = pad_rec.get("node") as WeaponPickup
+		if is_instance_valid(wnode):
+			wnode.set_available(true, false)
+
+
+func _generate_destructible_slots() -> void:
+	_destructible_slots.clear()
+	_rng.seed = _eff_seed + 19
+	var next_id: int = 1
 	for _i: int in range(supply_crate_count):
-		_spawn_destructible(DestructibleProp.PropKind.SUPPLY_CRATE, false)
-
+		next_id = _register_destructible_slot(next_id, DestructibleProp.PropKind.SUPPLY_CRATE, false)
 	for _i: int in range(explosive_barrel_count):
 		var near_cover: bool = _rng.randf() < 0.60
-		_spawn_destructible(DestructibleProp.PropKind.EXPLOSIVE_BARREL, near_cover)
+		next_id = _register_destructible_slot(next_id, DestructibleProp.PropKind.EXPLOSIVE_BARREL, near_cover)
+
+
+func _register_destructible_slot(next_id: int, kind: int, prefer_cover_cluster: bool) -> int:
+	var models: Array[String] = _filter_existing(
+		BARREL_MODELS if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL else CRATE_MODELS
+	)
+	var chosen_dir: Vector3 = Vector3.UP
+	var found: bool = false
+	for _attempt: int in range(32):
+		var dir: Vector3
+		if prefer_cover_cluster and not _cover_anchors.is_empty() and _rng.randf() < 0.72:
+			var anchor: Vector3 = _cover_anchors[_rng.randi_range(0, _cover_anchors.size() - 1)]
+			var off: Vector3 = Vector3(_rng.randf_range(-0.07, 0.07), _rng.randf_range(-0.07, 0.07), _rng.randf_range(-0.07, 0.07))
+			off -= anchor * off.dot(anchor)
+			dir = (anchor + off).normalized()
+		else:
+			dir = _random_dir()
+
+		if not _is_valid_land_dir(dir):
+			continue
+		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
+		if float(hit["slope_deg"]) > 24.0:
+			continue
+		var surface_pos: Vector3 = hit["pos"] as Vector3
+		if surface_pos.distance_to(_spawn_point) < spawn_clear_radius:
+			continue
+		if not _hollow_sphere.is_space_free(dir, 0.90):
+			continue
+		chosen_dir = dir
+		found = true
+		break
+
+	if not found:
+		return next_id
+
+	var asset_p: String = models[_rng.randi_range(0, models.size() - 1)] if not models.is_empty() else ""
+	var th: float = 1.25 if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL else _rng.randf_range(0.95, 1.18)
+	var mhp: float = 25.0 if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL else 50.0
+	var yaw: float = _rng.randf_range(0.0, TAU)
+	var xf: Transform3D = _hollow_sphere.compute_grounded_transform(chosen_dir, yaw, Vector3.ONE, 0.94, 0.52, 0.03)
+	_destructible_slots[next_id] = {
+		"kind": kind,
+		"asset_path": asset_p,
+		"target_height": th,
+		"max_hp": mhp,
+		"hp": mhp,
+		"xf": xf,
+		"alive": true,
+		"respawn_rem": 0.0,
+		"chain_rem": -1.0,
+		"last_attacker": 0,
+		"node": null,
+	}
+	next_id += 1
+
+	# Occasionally place a partner explosive barrel nearby for chain reactions.
+	if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL and _rng.randf() < 0.35:
+		var mate_dir: Vector3 = (chosen_dir + xf.basis.x * 0.022).normalized()
+		if _is_valid_land_dir(mate_dir) and float(_hollow_sphere.get_exact_surface_hit(mate_dir)["slope_deg"]) <= 24.0:
+			var mate_xf: Transform3D = _hollow_sphere.compute_grounded_transform(mate_dir, _rng.randf_range(0.0, TAU), Vector3.ONE, 0.94, 0.45, 0.03)
+			_destructible_slots[next_id] = {
+				"kind": DestructibleProp.PropKind.EXPLOSIVE_BARREL,
+				"asset_path": asset_p,
+				"target_height": 1.25,
+				"max_hp": 25.0,
+				"hp": 25.0,
+				"xf": mate_xf,
+				"alive": true,
+				"respawn_rem": 0.0,
+				"chain_rem": -1.0,
+				"last_attacker": 0,
+				"node": null,
+			}
+			next_id += 1
+	return next_id
+
+
+func _instantiate_destructible_slot(p_id: int) -> void:
+	if not _destructible_slots.has(p_id) or _dynamic_root == null:
+		return
+	var slot: Dictionary = _destructible_slots[p_id] as Dictionary
+	var old_n: Node = slot.get("node") as Node
+	if is_instance_valid(old_n):
+		old_n.queue_free()
+
+	var prop: DestructibleProp = DestructibleProp.new()
+	prop.name = "Destructible_%d" % p_id
+	prop.prop_id = p_id
+	prop.network_controlled = true
+	prop.kind = int(slot["kind"])
+	prop.asset_path = str(slot["asset_path"])
+	prop.resource_pool = _prop_pool
+	prop.target_height = float(slot["target_height"])
+	prop.max_hp = float(slot["max_hp"])
+	prop.transform = slot["xf"] as Transform3D
+	prop.hit_reported.connect(_on_destructible_hit_reported)
+	_dynamic_root.add_child(prop)
+	slot["node"] = prop
+
+
+func _build_weapon_pads() -> void:
+	if _hollow_sphere == null or _weapons_root == null:
+		return
+	for c: Node in _weapons_root.get_children():
+		c.queue_free()
+	_weapon_pads.clear()
+
+	var building_positions: Array[Vector3] = []
+	var bs_n: Node = get_parent().get_node_or_null("BuildingSpawner") if get_parent() != null else null
+	if bs_n != null and bs_n.has_method("get_building_positions"):
+		var raw_b: Variant = bs_n.call("get_building_positions")
+		if raw_b is Array:
+			for bv: Variant in (raw_b as Array):
+				if bv is Vector3:
+					building_positions.append(bv as Vector3)
+
+	var geyser_positions: Array[Vector3] = []
+	var gs_n: Node = get_parent().get_node_or_null("GravityGeyserSpawner") if get_parent() != null else null
+	if gs_n != null and gs_n.has_method("get_geyser_positions"):
+		var raw_g: Variant = gs_n.call("get_geyser_positions")
+		if raw_g is Array:
+			for gv: Variant in (raw_g as Array):
+				if gv is Vector3:
+					geyser_positions.append(gv as Vector3)
+
+	var rng_w: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng_w.seed = _eff_seed + 311
+	var weapon_cycle: Array[int] = [3, 4, 5]
+	var pad_positions: Array[Vector3] = []
+	var placed: int = 0
+	var attempts: int = 0
+
+	while placed < weapon_pad_count and attempts < 850:
+		attempts += 1
+		var dir: Vector3 = _random_dir()
+		if _hollow_sphere.is_underwater_at(dir, 0.45):
+			continue
+		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
+		var max_slope: float = 15.5 if attempts < 450 else 22.0
+		if float(hit["slope_deg"]) > max_slope:
+			continue
+		var surf_pos: Vector3 = hit["pos"] as Vector3
+		# Prefer open arid plazas & trails on early attempts so pedestals stand in plain sight.
+		if attempts < 360:
+			var arid_v: float = _hollow_sphere.get_arid_mask_at(dir)
+			var trail_v: float = _hollow_sphere.get_trail_mask_at(dir)
+			if arid_v < 0.16 and trail_v < 0.20:
+				continue
+
+		var too_close: bool = false
+		var min_pad_d: float = 24.0 if attempts < 450 else 16.0
+		for pp: Vector3 in pad_positions:
+			if surf_pos.distance_to(pp) < min_pad_d:
+				too_close = true
+				break
+		if not too_close:
+			for bp: Vector3 in building_positions:
+				if surf_pos.distance_to(bp) < 5.5:
+					too_close = true
+					break
+		if not too_close:
+			for gp: Vector3 in geyser_positions:
+				if surf_pos.distance_to(gp) < 5.0:
+					too_close = true
+					break
+		if too_close:
+			continue
+		if attempts < 500 and not _hollow_sphere.is_space_free(dir, 1.85):
+			continue
+
+		var w_idx: int = weapon_cycle[placed % weapon_cycle.size()]
+		var xf: Transform3D = _hollow_sphere.compute_grounded_transform(dir, rng_w.randf_range(0.0, TAU), Vector3.ONE, 0.92, 0.85, 0.04)
+		var wp: WeaponPickup = WeaponPickup.new()
+		wp.name = "WeaponPickup_%d" % placed
+		wp.pad_id = placed
+		wp.weapon_idx = w_idx
+		wp.is_available = true
+		wp.transform = xf
+		wp.claim_requested.connect(_on_weapon_claim_requested)
+		_weapons_root.add_child(wp)
+
+		_weapon_pads[placed] = {
+			"weapon_idx": w_idx,
+			"xf": xf,
+			"available": true,
+			"respawn_rem": 0.0,
+			"node": wp,
+		}
+		pad_positions.append(surf_pos)
+		_hollow_sphere.register_obstacle(dir, 1.95)
+		placed += 1
+
+
+func _on_weapon_claim_requested(pad_id: int, _weapon_idx: int) -> void:
+	if _is_authority_host():
+		_host_try_claim_weapon(_get_local_peer_id(), pad_id)
+	else:
+		_rpc_request_claim_weapon.rpc_id(1, pad_id)
+
+
+func _on_destructible_hit_reported(p_id: int, dmg: float) -> void:
+	if _is_authority_host():
+		_host_damage_prop(p_id, dmg, _get_local_peer_id())
+	else:
+		_rpc_request_damage_prop.rpc_id(1, p_id, clampf(dmg, 0.0, 250.0))
+
+
+func _on_energy_collect_requested(pickup_id: int) -> void:
+	if _is_authority_host():
+		_host_try_collect_energy(_get_local_peer_id(), pickup_id)
+	else:
+		_rpc_request_collect_energy.rpc_id(1, pickup_id)
+
+
+func _host_try_claim_weapon(collector_peer_id: int, pad_id: int) -> void:
+	if not _weapon_pads.has(pad_id):
+		return
+	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
+	if not bool(pad_rec["available"]):
+		return
+	pad_rec["available"] = false
+	pad_rec["respawn_rem"] = weapon_respawn_delay
+	_apply_weapon_claimed(pad_id, collector_peer_id)
+	if _is_online():
+		_rpc_weapon_claimed.rpc(pad_id, collector_peer_id)
+
+
+func _apply_weapon_claimed(pad_id: int, collector_peer_id: int) -> void:
+	if not _weapon_pads.has(pad_id):
+		return
+	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
+	pad_rec["available"] = false
+	var wnode: WeaponPickup = pad_rec.get("node") as WeaponPickup
+	if is_instance_valid(wnode):
+		wnode.set_available(false, true)
+	if collector_peer_id == _get_local_peer_id():
+		weapon_picked_up.emit(int(pad_rec["weapon_idx"]))
+
+
+func _host_respawn_weapon_pad(pad_id: int) -> void:
+	if not _weapon_pads.has(pad_id):
+		return
+	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
+	pad_rec["available"] = true
+	pad_rec["respawn_rem"] = 0.0
+	_apply_weapon_respawned(pad_id)
+	if _is_online():
+		_rpc_weapon_respawned.rpc(pad_id)
+
+
+func _apply_weapon_respawned(pad_id: int) -> void:
+	if not _weapon_pads.has(pad_id):
+		return
+	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
+	pad_rec["available"] = true
+	var wnode: WeaponPickup = pad_rec.get("node") as WeaponPickup
+	if is_instance_valid(wnode):
+		wnode.set_available(true, true)
+
+
+func _host_damage_prop(p_id: int, damage: float, attacker_peer_id: int) -> void:
+	if not _destructible_slots.has(p_id):
+		return
+	var slot: Dictionary = _destructible_slots[p_id] as Dictionary
+	if not bool(slot["alive"]):
+		return
+	slot["last_attacker"] = attacker_peer_id
+	var new_hp: float = float(slot["hp"]) - damage
+	slot["hp"] = new_hp
+	if new_hp <= 0.0:
+		_host_destroy_prop(p_id, attacker_peer_id)
+
+
+func _host_destroy_prop(p_id: int, attacker_peer_id: int) -> void:
+	if not _destructible_slots.has(p_id):
+		return
+	var slot: Dictionary = _destructible_slots[p_id] as Dictionary
+	if not bool(slot["alive"]):
+		return
+	slot["alive"] = false
+	slot["hp"] = 0.0
+	slot["chain_rem"] = -1.0
+	var kind: int = int(slot["kind"])
+	slot["respawn_rem"] = barrel_respawn_delay if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL else crate_respawn_delay
+	var xf: Transform3D = slot["xf"] as Transform3D
+	var origin: Vector3 = xf.origin
+	var up_dir: Vector3 = xf.basis.y.normalized()
+
+	var energy_id: int = 0
+	var energy_pos: Vector3 = origin + up_dir * 0.75
+	if kind == DestructibleProp.PropKind.SUPPLY_CRATE and _rng.randf() < 0.70:
+		energy_id = _next_energy_id
+		_next_energy_id += 1
+
+	_apply_prop_destroyed(p_id, energy_id, energy_pos, up_dir)
+	if _is_online():
+		_rpc_prop_destroyed.rpc(p_id, energy_id, energy_pos, up_dir)
+
+	if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL:
+		# Queue chain detonation on nearby explosive barrels (host-authoritative).
+		for other_var: Variant in _destructible_slots.keys():
+			var oid: int = int(other_var)
+			if oid == p_id:
+				continue
+			var o_slot: Dictionary = _destructible_slots[other_var] as Dictionary
+			if not bool(o_slot["alive"]) or int(o_slot["kind"]) != DestructibleProp.PropKind.EXPLOSIVE_BARREL:
+				continue
+			if float(o_slot.get("chain_rem", -1.0)) >= 0.0:
+				continue
+			var o_xf: Transform3D = o_slot["xf"] as Transform3D
+			if o_xf.origin.distance_to(origin) <= 7.5:
+				o_slot["chain_rem"] = 0.14
+				o_slot["last_attacker"] = attacker_peer_id
+		if _is_online():
+			authoritative_barrel_exploded.emit(origin, up_dir, 7.5, attacker_peer_id)
+
+
+func _apply_prop_destroyed(p_id: int, energy_id: int, energy_pos: Vector3, energy_up: Vector3) -> void:
+	if not _destructible_slots.has(p_id):
+		return
+	var slot: Dictionary = _destructible_slots[p_id] as Dictionary
+	slot["alive"] = false
+	var kind: int = int(slot["kind"])
+	var node: DestructibleProp = slot.get("node") as DestructibleProp
+	if is_instance_valid(node):
+		node.force_detonate_visual(not _is_online() and kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL)
+	slot["node"] = null
+
+	if kind == DestructibleProp.PropKind.SUPPLY_CRATE:
+		crate_broken_sfx.emit()
+		if energy_id > 0:
+			_spawn_energy_pickup_synced(energy_id, energy_pos, energy_up)
+	else:
+		barrel_exploded_sfx.emit()
+
+
+func _host_respawn_prop(p_id: int) -> void:
+	if not _destructible_slots.has(p_id):
+		return
+	var slot: Dictionary = _destructible_slots[p_id] as Dictionary
+	slot["alive"] = true
+	slot["hp"] = float(slot["max_hp"])
+	slot["respawn_rem"] = 0.0
+	slot["chain_rem"] = -1.0
+	_instantiate_destructible_slot(p_id)
+	if _is_online():
+		_rpc_prop_respawned.rpc(p_id)
+
+
+func spawn_test_energy_pickup(world_pos: Vector3, up_dir: Vector3) -> int:
+	if not _is_authority_host():
+		return 0
+	var eid: int = _next_energy_id
+	_next_energy_id += 1
+	_spawn_energy_pickup_synced(eid, world_pos, up_dir)
+	if _is_online():
+		_rpc_spawn_energy_pickup.rpc(eid, world_pos, up_dir)
+	return eid
+
+
+func _spawn_energy_pickup_synced(eid: int, world_pos: Vector3, up_dir: Vector3) -> void:
+	if _pickups_root == null or _energy_pickups.has(eid):
+		return
+	var pickup: EnergyPickup = EnergyPickup.new()
+	pickup.name = "EnergyPickup_%d" % eid
+	pickup.pickup_id = eid
+	pickup.network_controlled = true
+	pickup.collect_requested.connect(_on_energy_collect_requested)
+	_pickups_root.add_child(pickup)
+	pickup.global_transform = Transform3D(_basis_from_up(up_dir.normalized(), 0.0), world_pos)
+	_energy_pickups[eid] = {
+		"node": pickup,
+		"pos": world_pos,
+		"up": up_dir.normalized(),
+		"ttl": 25.0,
+	}
+
+
+func _host_try_collect_energy(collector_peer_id: int, eid: int) -> void:
+	if not _energy_pickups.has(eid):
+		return
+	_apply_energy_collected(eid, collector_peer_id)
+	if _is_online():
+		_rpc_energy_collected.rpc(eid, collector_peer_id)
+
+
+func _apply_energy_collected(eid: int, collector_peer_id: int) -> void:
+	if not _energy_pickups.has(eid):
+		return
+	var rec: Dictionary = _energy_pickups[eid] as Dictionary
+	var pnode: EnergyPickup = rec.get("node") as EnergyPickup
+	if is_instance_valid(pnode):
+		pnode.consume_visual_and_free(true)
+	_energy_pickups.erase(eid)
+	if collector_peer_id == _get_local_peer_id():
+		var scene_root: Node = get_tree().current_scene
+		var local_p: PlayerController = scene_root.get_node_or_null("Player") as PlayerController if scene_root != null else null
+		if local_p != null:
+			local_p.activate_overcharge(8.0)
+		pickup_collected.emit(75)
+
+
+func _host_despawn_energy_pickup(eid: int) -> void:
+	if not _energy_pickups.has(eid):
+		return
+	_apply_energy_despawned(eid)
+	if _is_online():
+		_rpc_energy_despawned.rpc(eid)
+
+
+func _apply_energy_despawned(eid: int) -> void:
+	if not _energy_pickups.has(eid):
+		return
+	var rec: Dictionary = _energy_pickups[eid] as Dictionary
+	var pnode: EnergyPickup = rec.get("node") as EnergyPickup
+	if is_instance_valid(pnode):
+		pnode.queue_free()
+	_energy_pickups.erase(eid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_claim_weapon(pad_id: int) -> void:
+	if not _is_authority_host():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id > 0:
+		_host_try_claim_weapon(sender_id, pad_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_weapon_claimed(pad_id: int, collector_peer_id: int) -> void:
+	_apply_weapon_claimed(pad_id, collector_peer_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_weapon_respawned(pad_id: int) -> void:
+	_apply_weapon_respawned(pad_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_damage_prop(p_id: int, damage: float) -> void:
+	if not _is_authority_host():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id > 0:
+		_host_damage_prop(p_id, clampf(damage, 0.0, 250.0), sender_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_prop_destroyed(p_id: int, energy_id: int, energy_pos: Vector3, energy_up: Vector3) -> void:
+	_apply_prop_destroyed(p_id, energy_id, energy_pos, energy_up)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_prop_respawned(p_id: int) -> void:
+	if not _destructible_slots.has(p_id):
+		return
+	var slot: Dictionary = _destructible_slots[p_id] as Dictionary
+	slot["alive"] = true
+	slot["hp"] = float(slot["max_hp"])
+	_instantiate_destructible_slot(p_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_spawn_energy_pickup(eid: int, world_pos: Vector3, up_dir: Vector3) -> void:
+	_spawn_energy_pickup_synced(eid, world_pos, up_dir)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_collect_energy(eid: int) -> void:
+	if not _is_authority_host():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id > 0:
+		_host_try_collect_energy(sender_id, eid)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_energy_collected(eid: int, collector_peer_id: int) -> void:
+	_apply_energy_collected(eid, collector_peer_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_energy_despawned(eid: int) -> void:
+	_apply_energy_despawned(eid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_world_sync() -> void:
+	if not _is_authority_host():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id <= 0:
+		return
+	var dead_ids: Array[int] = []
+	for pid_var: Variant in _destructible_slots.keys():
+		var slot: Dictionary = _destructible_slots[pid_var] as Dictionary
+		if not bool(slot["alive"]):
+			dead_ids.append(int(pid_var))
+	var taken_pads: Array[int] = []
+	for wid_var: Variant in _weapon_pads.keys():
+		var pad_rec: Dictionary = _weapon_pads[wid_var] as Dictionary
+		if not bool(pad_rec["available"]):
+			taken_pads.append(int(wid_var))
+	var energy_arr: Array = []
+	for eid_var: Variant in _energy_pickups.keys():
+		var e_rec: Dictionary = _energy_pickups[eid_var] as Dictionary
+		energy_arr.append({"id": int(eid_var), "pos": e_rec["pos"], "up": e_rec["up"]})
+	_rpc_apply_world_sync.rpc_id(sender_id, dead_ids, taken_pads, energy_arr)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_apply_world_sync(dead_ids: Array, taken_pads: Array, energy_arr: Array) -> void:
+	for pid_var: Variant in dead_ids:
+		var pid: int = int(pid_var)
+		if _destructible_slots.has(pid):
+			var slot: Dictionary = _destructible_slots[pid] as Dictionary
+			slot["alive"] = false
+			var node: Node = slot.get("node") as Node
+			if is_instance_valid(node):
+				node.queue_free()
+			slot["node"] = null
+	for wid_var: Variant in taken_pads:
+		var wid: int = int(wid_var)
+		if _weapon_pads.has(wid):
+			var pad_rec: Dictionary = _weapon_pads[wid] as Dictionary
+			pad_rec["available"] = false
+			var wn: WeaponPickup = pad_rec.get("node") as WeaponPickup
+			if is_instance_valid(wn):
+				wn.set_available(false, false)
+	for e_var: Variant in energy_arr:
+		var er: Dictionary = e_var as Dictionary
+		_spawn_energy_pickup_synced(int(er["id"]), er["pos"] as Vector3, er["up"] as Vector3)
 
 
 func _spawn_post_apoc_landmarks() -> void:

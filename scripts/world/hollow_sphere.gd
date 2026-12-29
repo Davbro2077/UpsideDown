@@ -30,37 +30,93 @@ var _level_faces: Array = []
 var _oriented_faces: Array[Vector3i] = []
 var _obstacles: Array[Dictionary] = []
 
+var _map_index: int = 0
+var _flat_pole_dir: Vector3 = Vector3.DOWN
+var _macro_freq: float = 0.0115
+var _ridge_freq: float = 0.0135
+var _trail_freq: float = 0.016
+var _trail_warp: float = 10.5
+var _arid_freq: float = 0.0145
+var _night_canyon_mode: bool = false
+
 
 func _ready() -> void:
+	if not Engine.is_editor_hint():
+		var nm: Node = get_node_or_null("/root/NetworkManager")
+		var map_idx: int = int(nm.call("get_active_map_index")) if nm != null else 0
+		apply_map_profile(map_idx)
 	_setup_noise()
 	rebuild()
+
+
+func get_pole_dir() -> Vector3:
+	return _flat_pole_dir
+
+
+func get_pole_spawn_point() -> Vector3:
+	return get_surface_point_at(_flat_pole_dir)
+
+
+func apply_map_profile(map_idx: int) -> void:
+	_map_index = clampi(map_idx, 0, 1)
+	if _map_index == 1:
+		# Map 1 (Night — Lunar Sphere): dramatic mesa plateaus, canyons, raised crater lakes & rotated pole.
+		noise_seed = 317
+		hill_amplitude = 7.35
+		terrace_amplitude = 3.10
+		terrace_steps = 3.0
+		water_level_elevation = -1.30
+		max_water_depth = 1.22
+		_flat_pole_dir = Vector3(0.58, -0.56, 0.59).normalized()
+		_macro_freq = 0.0148
+		_ridge_freq = 0.0185
+		_trail_freq = 0.0205
+		_trail_warp = 15.5
+		_arid_freq = 0.0175
+		_night_canyon_mode = true
+	else:
+		# Map 0 (Day — Solar Sphere): gentle rolling hills & bright wide meadows.
+		noise_seed = 42
+		hill_amplitude = 5.6
+		terrace_amplitude = 1.85
+		terrace_steps = 2.0
+		water_level_elevation = -1.75
+		max_water_depth = 1.18
+		_flat_pole_dir = Vector3.DOWN
+		_macro_freq = 0.0115
+		_ridge_freq = 0.0135
+		_trail_freq = 0.016
+		_trail_warp = 10.5
+		_arid_freq = 0.0145
+		_night_canyon_mode = false
+	_noise_ready = false
 
 
 func _setup_noise() -> void:
 	_macro_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_macro_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
 	_macro_noise.fractal_octaves = 1
-	_macro_noise.frequency = 0.0115
+	_macro_noise.frequency = _macro_freq
 	_macro_noise.seed = noise_seed
 
 	_ridge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
 	_ridge_noise.fractal_octaves = 1
-	_ridge_noise.frequency = 0.0135
+	_ridge_noise.frequency = _ridge_freq
 	_ridge_noise.seed = noise_seed + 17
 
 	_trail_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_trail_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
-	_trail_noise.frequency = 0.016
+	_trail_noise.frequency = _trail_freq
 	_trail_noise.domain_warp_enabled = true
-	_trail_noise.domain_warp_amplitude = 10.5
+	_trail_noise.domain_warp_amplitude = _trail_warp
 	_trail_noise.domain_warp_frequency = 0.014
 	_trail_noise.seed = noise_seed + 53
 
 	_arid_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_arid_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
 	_arid_noise.fractal_octaves = 1
-	_arid_noise.frequency = 0.0145
+	_arid_noise.frequency = _arid_freq
 	_arid_noise.seed = noise_seed + 91
 
 	_noise_ready = true
@@ -94,8 +150,8 @@ func get_trail_mask_at(unit_dir: Vector3) -> float:
 		_setup_noise()
 	var dir: Vector3 = unit_dir.normalized()
 	var n: float = absf(_trail_noise.get_noise_3dv(dir * sphere_radius))
-	var trail: float = 1.0 - smoothstep(0.032, 0.165, n)
-	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
+	var trail: float = 1.0 - smoothstep(0.040 if _night_canyon_mode else 0.032, 0.185 if _night_canyon_mode else 0.165, n)
+	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(_flat_pole_dir))
 	return clampf(maxf(trail, spawn_clear * 0.85), 0.0, 1.0)
 
 
@@ -104,13 +160,16 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 		_setup_noise()
 	var pos3d: Vector3 = dir * sphere_radius
 	var n: float = absf(_trail_noise.get_noise_3dv(pos3d))
-	var trail_raw: float = 1.0 - smoothstep(0.032, 0.165, n)
-	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(Vector3.DOWN))
+	var trail_raw: float = 1.0 - smoothstep(0.040 if _night_canyon_mode else 0.032, 0.185 if _night_canyon_mode else 0.165, n)
+	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(_flat_pole_dir))
 	var trail: float = clampf(maxf(trail_raw, spawn_clear * 0.85), 0.0, 1.0)
 
 	var hills: float = _macro_noise.get_noise_3dv(pos3d) * hill_amplitude
 
 	var raw_ridge: float = clampf((_ridge_noise.get_noise_3dv(pos3d) + 1.0) * 0.5, 0.0, 1.0)
+	if _night_canyon_mode:
+		var mesa_raw: float = 1.0 - absf(_ridge_noise.get_noise_3dv(pos3d * 1.12))
+		raw_ridge = lerpf(raw_ridge, mesa_raw, 0.62)
 	var scaled_r: float = raw_ridge * terrace_steps
 	var stepped: float = (floorf(scaled_r) + smoothstep(0.12, 0.90, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
 	var terraces: float = (stepped - 0.35) * terrace_amplitude
@@ -125,7 +184,7 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 	var trail_target: float = maxf(lerpf(elev, -0.15, 0.55), water_level_elevation + 0.38)
 	elev = lerpf(elev, trail_target, trail * 0.68)
 
-	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(Vector3.DOWN))
+	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(_flat_pole_dir))
 	elev = lerpf(elev, 0.0, spawn_flat)
 
 	# Unified arid earth mask: dry trails/spawn pad + sun-baked arid highlands/patches (above shore).

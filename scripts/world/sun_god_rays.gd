@@ -4,6 +4,19 @@ extends Node3D
 @export var beam_count: int = 12
 @export var rotation_speed: float = 0.025
 
+var _ray_mat: ShaderMaterial = null
+
+
+func set_night_mode(is_night: bool) -> void:
+	if _ray_mat == null:
+		return
+	if is_night:
+		_ray_mat.set_shader_parameter("ray_color", Color(0.48, 0.70, 1.0))
+		_ray_mat.set_shader_parameter("intensity", 0.032)
+	else:
+		_ray_mat.set_shader_parameter("ray_color", Color(1.0, 0.89, 0.56))
+		_ray_mat.set_shader_parameter("intensity", 0.085)
+
 
 func _ready() -> void:
 	_build_beams()
@@ -21,6 +34,7 @@ func _build_beams() -> void:
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
+	_ray_mat = mat
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 902

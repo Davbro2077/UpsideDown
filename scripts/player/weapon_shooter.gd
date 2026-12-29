@@ -6,8 +6,9 @@ signal weapon_fired(weapon_idx: int)
 signal hit_target
 signal water_hit
 signal headshot_scored(killed: bool, is_heavy: bool)
-signal heat_vented(perfect: bool)
-signal overheated_triggered
+signal reload_started(weapon_idx: int, duration: float)
+signal reload_finished(weapon_idx: int)
+signal dry_fire_triggered
 signal heavy_kill_hitstop
 signal shot_visual_emitted(weapon_idx: int, muzzle_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, is_rail: bool)
 signal grenade_fired_net(start_pos: Vector3, launch_vel: Vector3)
@@ -29,7 +30,8 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"ads_spread": 0.06,
 		"bloom": 0.38,
 		"max_bloom": 2.4,
-		"heat": 0.072,
+		"mag_size": 24,
+		"reload_time": 1.65,
 		"recoil": 1.0,
 		"shake": 0.05,
 		"color": Color(1.0, 0.90, 0.42, 0.94),
@@ -51,7 +53,8 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"ads_spread": 0.22,
 		"bloom": 0.20,
 		"max_bloom": 2.7,
-		"heat": 0.044,
+		"mag_size": 36,
+		"reload_time": 1.45,
 		"recoil": 0.56,
 		"shake": 0.03,
 		"color": Color(0.24, 0.96, 0.88, 0.94),
@@ -73,7 +76,8 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"ads_spread": 2.75,
 		"bloom": 0.85,
 		"max_bloom": 2.0,
-		"heat": 0.21,
+		"mag_size": 6,
+		"reload_time": 2.05,
 		"recoil": 1.85,
 		"shake": 0.18,
 		"color": Color(1.0, 0.60, 0.18, 0.92),
@@ -93,7 +97,8 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"ads_spread": 0.15,
 		"bloom": 0.6,
 		"max_bloom": 1.8,
-		"heat": 0.25,
+		"mag_size": 4,
+		"reload_time": 2.35,
 		"recoil": 1.65,
 		"shake": 0.16,
 		"color": Color(0.32, 1.0, 0.72, 0.95),
@@ -113,7 +118,8 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"ads_spread": 0.015,
 		"bloom": 0.52,
 		"max_bloom": 2.1,
-		"heat": 0.135,
+		"mag_size": 8,
+		"reload_time": 1.95,
 		"recoil": 1.35,
 		"shake": 0.11,
 		"color": Color(0.52, 1.0, 0.44, 0.95),
@@ -133,7 +139,8 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"ads_spread": 0.0,
 		"bloom": 0.4,
 		"max_bloom": 1.2,
-		"heat": 0.36,
+		"mag_size": 3,
+		"reload_time": 2.45,
 		"recoil": 2.15,
 		"shake": 0.26,
 		"color": Color(0.86, 0.42, 1.0, 0.98),
@@ -163,12 +170,11 @@ var _water_sphere: WaterSphere = null
 var _weapon_index: int = 0
 var _cooldown: float = 0.0
 var _bloom_deg: float = 0.0
-var _heat: float = 0.0
-var _overheated: bool = false
-var _cool_delay: float = 0.0
-var _perfect_cool_timer: float = 0.0
-var _vent_lock_timer: float = 0.0
-var _vent_failed_in_overheat: bool = false
+var _ammo_in_mag: Array[int] = []
+var _reloading: bool = false
+var _reload_timer: float = 0.0
+var _reload_duration: float = 1.0
+var _dry_fire_cooldown: float = 0.0
 var _rail_charge: float = 0.0
 var _rail_charging: bool = false
 
@@ -198,6 +204,7 @@ static func get_weapon_name(index: int) -> String:
 
 func _ready() -> void:
 	_rng.randomize()
+	_refill_all_magazines()
 	_tracer_unit_mesh = CylinderMesh.new()
 	_tracer_unit_mesh.top_radius = 1.0
 	_tracer_unit_mesh.bottom_radius = 1.0
@@ -269,11 +276,76 @@ func _ready() -> void:
 	if _viewmodel != null:
 		_weapon_index = clampi(_viewmodel.get_current_blaster_index(), 0, WEAPON_SPECS.size() - 1)
 		_viewmodel.blaster_changed.connect(_on_blaster_changed)
+		_viewmodel.weapon_unlock_changed.connect(_on_weapon_unlock_changed)
+		_viewmodel.locked_weapon_requested.connect(_on_locked_weapon_requested)
 		if _crosshair_hud != null:
+			_crosshair_hud.set_unlocked_weapons(_viewmodel.get_unlocked_weapons())
 			_crosshair_hud.set_weapon_index(_weapon_index, WEAPON_SPECS.size(), get_weapon_name(_weapon_index))
+	_sync_hud_ammo()
+
+
+func _on_weapon_unlock_changed(unlocked: Array[bool]) -> void:
+	if _crosshair_hud != null:
+		_crosshair_hud.set_unlocked_weapons(unlocked)
+
+
+func _on_locked_weapon_requested(idx: int) -> void:
+	dry_fire_triggered.emit()
+	if _crosshair_hud != null:
+		var safe_idx: int = clampi(idx, 0, WEAPON_SPECS.size() - 1)
+		_crosshair_hud.show_pickup_toast(
+			"НАЙДИТЕ НА КАРТЕ: %s [%d]" % [get_weapon_name(safe_idx).to_upper(), safe_idx + 1],
+			Color(0.75, 0.84, 0.94, 0.95)
+		)
+
+
+func can_claim_ground_weapon(weapon_idx: int) -> bool:
+	var w: int = clampi(weapon_idx, 0, WEAPON_SPECS.size() - 1)
+	if _viewmodel == null or not _viewmodel.is_weapon_unlocked(w):
+		return true
+	return get_ammo_in_mag(w) < get_mag_size(w)
+
+
+func grant_ground_weapon(weapon_idx: int, auto_equip: bool = true) -> void:
+	var w: int = clampi(weapon_idx, 0, WEAPON_SPECS.size() - 1)
+	if w < _ammo_in_mag.size():
+		_ammo_in_mag[w] = get_mag_size(w)
+	if _weapon_index == w and _reloading:
+		cancel_reload()
+	if _viewmodel != null:
+		_viewmodel.unlock_weapon(w, auto_equip)
+	_sync_hud_ammo()
+	if _crosshair_hud != null:
+		_crosshair_hud.show_pickup_toast(
+			"ПОДОБРАНО: %s [%d]" % [get_weapon_name(w).to_upper(), w + 1],
+			WEAPON_SPECS[w]["color"] as Color
+		)
+
+
+func _refill_all_magazines() -> void:
+	_ammo_in_mag.resize(WEAPON_SPECS.size())
+	for i: int in range(WEAPON_SPECS.size()):
+		_ammo_in_mag[i] = int(WEAPON_SPECS[i]["mag_size"])
+
+
+func _sync_hud_ammo() -> void:
+	if _crosshair_hud == null:
+		return
+	var cur_ammo: int = _ammo_in_mag[_weapon_index] if _weapon_index < _ammo_in_mag.size() else 0
+	var max_ammo: int = get_mag_size(_weapon_index)
+	_crosshair_hud.set_ammo_and_reload(
+		cur_ammo,
+		max_ammo,
+		_reloading,
+		get_reload_progress(),
+		get_reload_remaining(),
+		_rail_charge,
+		_ammo_in_mag
+	)
 
 
 func _on_blaster_changed(index: int, total: int) -> void:
+	cancel_reload()
 	_weapon_index = clampi(index, 0, WEAPON_SPECS.size() - 1)
 	_rail_charge = 0.0
 	_rail_charging = false
@@ -282,18 +354,35 @@ func _on_blaster_changed(index: int, total: int) -> void:
 		_viewmodel.set_charge_ratio(0.0)
 	if _crosshair_hud != null:
 		_crosshair_hud.set_weapon_index(_weapon_index, total, get_weapon_name(_weapon_index))
+	_sync_hud_ammo()
 
 
-func get_heat() -> float:
-	return _heat
+func get_ammo_in_mag(slot: int = -1) -> int:
+	var idx: int = _weapon_index if slot < 0 else clampi(slot, 0, WEAPON_SPECS.size() - 1)
+	return _ammo_in_mag[idx] if idx < _ammo_in_mag.size() else 0
 
 
-func is_overheated() -> bool:
-	return _overheated
+func get_mag_size(slot: int = -1) -> int:
+	var idx: int = _weapon_index if slot < 0 else clampi(slot, 0, WEAPON_SPECS.size() - 1)
+	return int(WEAPON_SPECS[idx]["mag_size"])
 
 
-func is_perfect_cool_active() -> bool:
-	return _perfect_cool_timer > 0.0
+func get_all_ammo_counts() -> Array[int]:
+	return _ammo_in_mag.duplicate()
+
+
+func is_reloading() -> bool:
+	return _reloading
+
+
+func get_reload_progress() -> float:
+	if not _reloading or _reload_duration <= 0.001:
+		return 0.0
+	return clampf(1.0 - _reload_timer / _reload_duration, 0.0, 1.0)
+
+
+func get_reload_remaining() -> float:
+	return _reload_timer if _reloading else 0.0
 
 
 func get_rail_charge() -> float:
@@ -308,63 +397,53 @@ func _is_grapple_blocking_weapon() -> bool:
 	return false
 
 
-func try_active_vent() -> bool:
+func cancel_reload() -> void:
+	if _reloading:
+		_reloading = false
+		_reload_timer = 0.0
+		if _player != null:
+			_player.is_weapon_reloading = false
+		if _viewmodel != null:
+			_viewmodel.cancel_reload()
+
+
+func try_reload() -> bool:
 	if _player != null and _player.is_dead:
 		return false
 	if _is_grapple_blocking_weapon():
 		return false
-	if _overheated:
-		if not _vent_failed_in_overheat:
-			if _heat >= 0.40 and _heat <= 0.74:
-				_overheated = false
-				_heat = 0.0
-				_cool_delay = 0.0
-				_perfect_cool_timer = 2.0
-				_vent_failed_in_overheat = false
-				if _viewmodel != null:
-					_viewmodel.trigger_vent()
-				heat_vented.emit(true)
-				return true
-			else:
-				_vent_failed_in_overheat = true
-				overheated_triggered.emit()
-				return false
+	if _reloading:
 		return false
-
-	if _heat < 0.15 or _vent_lock_timer > 0.0:
+	var max_mag: int = get_mag_size(_weapon_index)
+	if _ammo_in_mag[_weapon_index] >= max_mag:
 		return false
-
-	if _heat >= 0.60 and _heat <= 0.88:
-		_heat = 0.0
-		_cool_delay = 0.0
-		_perfect_cool_timer = 2.5
-		if _viewmodel != null:
-			_viewmodel.trigger_vent()
-		heat_vented.emit(true)
-		return true
-
-	_heat = 0.0
-	_cool_delay = 0.0
-	_vent_lock_timer = 0.32
+	_cancel_rail_charge()
+	var dur: float = float(WEAPON_SPECS[_weapon_index]["reload_time"])
+	if _player != null and _player.overcharge_timer > 0.0:
+		dur *= 0.70
+	_reloading = true
+	_reload_duration = dur
+	_reload_timer = dur
+	if _player != null:
+		_player.is_weapon_reloading = true
 	if _viewmodel != null:
-		_viewmodel.trigger_vent()
-	heat_vented.emit(false)
+		_viewmodel.start_reload(dur)
+	reload_started.emit(_weapon_index, dur)
+	_sync_hud_ammo()
 	return true
 
 
 func reset_state() -> void:
+	cancel_reload()
 	_cooldown = 0.0
 	_bloom_deg = 0.0
-	_heat = 0.0
-	_overheated = false
-	_cool_delay = 0.0
-	_perfect_cool_timer = 0.0
-	_vent_lock_timer = 0.0
-	_vent_failed_in_overheat = false
+	_dry_fire_cooldown = 0.0
 	_rail_charge = 0.0
 	_rail_charging = false
+	_refill_all_magazines()
 	if _viewmodel != null:
 		_viewmodel.set_charge_ratio(0.0)
+		_viewmodel.reset_to_starter_weapons(true)
 	for g: Dictionary in _active_grenades:
 		var node: Node = g.get("node") as Node
 		if is_instance_valid(node):
@@ -374,8 +453,7 @@ func reset_state() -> void:
 		if is_instance_valid(lbl):
 			lbl.queue_free()
 	_active_dmg_labels.clear()
-	if _crosshair_hud != null:
-		_crosshair_hud.set_heat_and_charge(0.0, false, false, 0.0)
+	_sync_hud_ammo()
 
 
 func _physics_process(delta: float) -> void:
@@ -383,38 +461,58 @@ func _physics_process(delta: float) -> void:
 
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_bloom_deg = maxf(_bloom_deg - delta * 6.5, 0.0)
-	_cool_delay = maxf(_cool_delay - delta, 0.0)
-	_vent_lock_timer = maxf(_vent_lock_timer - delta, 0.0)
-	_perfect_cool_timer = maxf(_perfect_cool_timer - delta, 0.0)
-
-	if _overheated:
-		_heat = maxf(_heat - delta * 0.44, 0.0)
-		if _heat <= 0.0:
-			_overheated = false
-			_vent_failed_in_overheat = false
-	elif _cool_delay <= 0.0 and _heat > 0.0:
-		_heat = maxf(_heat - delta * 0.34, 0.0)
+	_dry_fire_cooldown = maxf(_dry_fire_cooldown - delta, 0.0)
 
 	var spec: Dictionary = WEAPON_SPECS[_weapon_index]
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var current_spread_deg: float = _compute_spread_deg(spec, ads_blend)
-	if _crosshair_hud != null:
-		_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
-		_crosshair_hud.set_heat_and_charge(_heat, _overheated, _perfect_cool_timer > 0.0, _rail_charge)
 
 	if _player != null and _player.is_dead:
+		cancel_reload()
 		_cancel_rail_charge()
+		if _crosshair_hud != null:
+			_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
+		_sync_hud_ammo()
 		return
+	if _is_grapple_blocking_weapon():
+		cancel_reload()
+		_cancel_rail_charge()
+		if _crosshair_hud != null:
+			_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
+		_sync_hud_ammo()
+		return
+
+	if _reloading:
+		_reload_timer = maxf(_reload_timer - delta, 0.0)
+		if _reload_timer <= 0.0:
+			_reloading = false
+			_ammo_in_mag[_weapon_index] = get_mag_size(_weapon_index)
+			if _player != null:
+				_player.is_weapon_reloading = false
+			reload_finished.emit(_weapon_index)
+
+	if _crosshair_hud != null:
+		_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
+	_sync_hud_ammo()
+
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		_cancel_rail_charge()
 		return
-	if _is_grapple_blocking_weapon():
-		_cancel_rail_charge()
-		return
 
+	var cur_ammo: int = _ammo_in_mag[_weapon_index] if _weapon_index < _ammo_in_mag.size() else 0
 	var overcharged: bool = _player != null and _player.overcharge_timer > 0.0
 	var shoot_held: bool = Input.is_action_pressed("shoot")
-	var can_shoot: bool = (not _overheated) and _vent_lock_timer <= 0.0 and _cooldown <= 0.0
+
+	if not _reloading and cur_ammo <= 0:
+		_cancel_rail_charge()
+		if shoot_held and _cooldown <= 0.0:
+			if _dry_fire_cooldown <= 0.0:
+				_dry_fire_cooldown = 0.28
+				dry_fire_triggered.emit()
+			try_reload()
+		return
+
+	var can_shoot: bool = (not _reloading) and cur_ammo > 0 and _cooldown <= 0.0
 	var mode: String = spec["mode"] as String
 
 	if mode == "railgun":
@@ -466,25 +564,13 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 	if _camera == null:
 		return
 
-	var perf_cool: bool = _perfect_cool_timer > 0.0
 	var base_interval: float = float(spec["interval"])
-	var rate_mult: float = 1.0
-	if overcharged:
-		rate_mult *= 0.80
-	if perf_cool:
-		rate_mult *= 0.84
+	var rate_mult: float = 0.80 if overcharged else 1.0
 	_cooldown = base_interval * rate_mult
 
-	if not overcharged and not perf_cool:
-		_heat = clampf(_heat + float(spec["heat"]), 0.0, 1.0)
-		_cool_delay = 0.36
-		if _heat >= 0.999:
-			_heat = 1.0
-			_overheated = true
-			_vent_failed_in_overheat = false
-			overheated_triggered.emit()
-	else:
-		_cool_delay = 0.14
+	if _weapon_index < _ammo_in_mag.size():
+		_ammo_in_mag[_weapon_index] = maxi(_ammo_in_mag[_weapon_index] - 1, 0)
+	_sync_hud_ammo()
 
 	if not overcharged:
 		_bloom_deg = minf(
@@ -495,13 +581,42 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 	var muzzle_col: Color = spec["color"] as Color
 	if overcharged:
 		muzzle_col = Color(0.28, 0.96, 1.0, 0.96)
-	var recoil_mult: float = float(spec["recoil"])
+	var rec_charge: float = lerpf(0.55, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0
+	var recoil_mult: float = float(spec["recoil"]) * rec_charge
 	if _viewmodel != null:
 		_viewmodel.trigger_fire(recoil_mult, muzzle_col)
 	if _crosshair_hud != null:
-		_crosshair_hud.pulse_recoil()
+		_crosshair_hud.pulse_recoil(recoil_mult)
 	if _player != null:
-		_player.add_camera_shake(float(spec["shake"]) * lerpf(1.0, 0.55, ads_blend))
+		var is_sniper: bool = (_weapon_index == 4 or _weapon_index == 5)
+		var shake_ads_scale: float = lerpf(1.0, 0.85, ads_blend) if is_sniper else lerpf(1.0, 0.55, ads_blend)
+		_player.add_camera_shake(float(spec["shake"]) * shake_ads_scale * rec_charge)
+		var pitch_climb: float = 0.0
+		var pitch_snap: float = 0.0
+		var yaw_kick: float = 0.0
+		var fov_punch: float = 0.0
+		var roll_kick: float = 0.0
+		if _weapon_index == 4:
+			# DMR: crisp medium-heavy upward kick inside 4.0x scope.
+			pitch_climb = lerpf(0.65, 0.72, ads_blend)
+			pitch_snap = lerpf(0.75, 1.05, ads_blend)
+			yaw_kick = _rng.randf_range(-0.32, 0.32)
+			fov_punch = lerpf(0.60, 1.45, ads_blend)
+			roll_kick = _rng.randf_range(-0.85, 0.85)
+		elif _weapon_index == 5:
+			# Railgun: heavy cannon kick inside 4.8x scope scaled by charge.
+			pitch_climb = lerpf(1.05, 1.25, ads_blend) * rec_charge
+			pitch_snap = lerpf(1.30, 1.85, ads_blend) * rec_charge
+			yaw_kick = _rng.randf_range(-0.48, 0.48) * rec_charge
+			fov_punch = lerpf(1.10, 2.55, ads_blend) * rec_charge
+			roll_kick = _rng.randf_range(-1.35, 1.35) * rec_charge
+		else:
+			pitch_climb = 0.20 * recoil_mult * lerpf(1.0, 0.78, ads_blend)
+			pitch_snap = 0.26 * recoil_mult * lerpf(1.0, 0.80, ads_blend)
+			yaw_kick = _rng.randf_range(-0.22, 0.22) * recoil_mult
+			fov_punch = 0.35 * recoil_mult
+			roll_kick = _rng.randf_range(-0.45, 0.45) * recoil_mult
+		_player.apply_weapon_recoil(pitch_climb, pitch_snap, yaw_kick, fov_punch, roll_kick)
 
 	fired.emit()
 	weapon_fired.emit(_weapon_index)
@@ -665,6 +780,11 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 		var hit_pos: Vector3 = result["position"] as Vector3
 		var hit_normal: Vector3 = result["normal"] as Vector3
 		var collider: Object = result["collider"] as Object
+		if _is_ally_collider(collider):
+			if collider is CollisionObject3D:
+				exclude_list.append((collider as CollisionObject3D).get_rid())
+			cur_origin = hit_pos + forward * 0.25
+			continue
 		_spawn_surface_impact_fx(hit_pos, hit_normal, tracer_col, collider, 1.35)
 		final_hit_pos = hit_pos
 
@@ -1120,6 +1240,21 @@ func _spawn_surface_impact_fx(hit_pos: Vector3, hit_normal: Vector3, color_val: 
 		pool_node.call(&"burst", hit_pos, hit_normal, surf, strength)
 
 
+func _is_ally_collider(collider: Object) -> bool:
+	if collider == null:
+		return false
+	if collider is RemotePlayer:
+		return (collider as RemotePlayer).is_ally
+	if collider is RemotePlayer.RemoteHeadHitbox:
+		var hb: RemotePlayer.RemoteHeadHitbox = collider as RemotePlayer.RemoteHeadHitbox
+		return hb.owner_player != null and hb.owner_player.is_ally
+	if collider is Node:
+		var parent: Node = (collider as Node).get_parent()
+		if parent is RemotePlayer:
+			return (parent as RemotePlayer).is_ally
+	return false
+
+
 func _apply_hit_to_collider(
 	collider: Object,
 	dmg: float,
@@ -1138,6 +1273,9 @@ func _apply_hit_to_collider(
 				target = parent
 
 	if target == null:
+		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_heavy": false, "id": 0}
+
+	if _is_ally_collider(target):
 		return {"hit": false, "damage": 0.0, "headshot": false, "killed": false, "is_heavy": false, "id": 0}
 
 	if target is RemotePlayer or target is RemotePlayer.RemoteHeadHitbox:
