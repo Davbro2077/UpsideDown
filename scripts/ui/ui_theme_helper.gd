@@ -4,6 +4,7 @@ extends RefCounted
 const DISPLAY_FONT_PATH: String = "res://assets/ui/fonts/RussoOne-Regular.ttf"
 const BODY_FONT_PATH: String = "res://assets/ui/fonts/Exo2-Variable.ttf"
 const PANEL_SHADER_PATH: String = "res://shaders/ui_scifi_panel.gdshader"
+const WEAPON_SILHOUETTE_SHADER_PATH: String = "res://shaders/ui_weapon_silhouette.gdshader"
 
 const CONTROLS_DIR: String = "res://assets/ui/controls/"
 const WEAPONS_DIR: String = "res://assets/ui/weapons/"
@@ -13,6 +14,7 @@ static var _display_font: Font = null
 static var _body_font: Font = null
 static var _bold_font: Font = null
 static var _panel_shader: Shader = null
+static var _weapon_sil_shader: Shader = null
 static var _theme_cache: Theme = null
 
 
@@ -48,6 +50,12 @@ static func get_panel_shader() -> Shader:
 	if _panel_shader == null and ResourceLoader.exists(PANEL_SHADER_PATH):
 		_panel_shader = load(PANEL_SHADER_PATH) as Shader
 	return _panel_shader
+
+
+static func get_weapon_silhouette_shader() -> Shader:
+	if _weapon_sil_shader == null and ResourceLoader.exists(WEAPON_SILHOUETTE_SHADER_PATH):
+		_weapon_sil_shader = load(WEAPON_SILHOUETTE_SHADER_PATH) as Shader
+	return _weapon_sil_shader
 
 
 static func build_theme() -> Theme:
@@ -224,6 +232,45 @@ static func load_weapon_icon(index: int) -> Texture2D:
 	if ResourceLoader.exists(p):
 		return load(p) as Texture2D
 	return null
+
+
+static func make_weapon_silhouette_rect(weapon_idx: int, icon_size: Vector2, accent_col: Color) -> Dictionary:
+	var tr: TextureRect = TextureRect.new()
+	tr.custom_minimum_size = icon_size
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.texture = load_weapon_icon(weapon_idx)
+	var mat: ShaderMaterial = null
+	var sh: Shader = get_weapon_silhouette_shader()
+	if sh != null:
+		mat = ShaderMaterial.new()
+		mat.shader = sh
+		tr.material = mat
+		apply_weapon_silhouette_state(mat, accent_col, false, 0.0, false, false)
+	return {"rect": tr, "mat": mat}
+
+
+static func apply_weapon_silhouette_state(
+	mat: ShaderMaterial,
+	accent_col: Color,
+	is_reloading: bool,
+	reload_prog: float,
+	is_empty: bool,
+	is_locked: bool
+) -> void:
+	if mat == null:
+		return
+	var bright: Color = Color(0.95, 0.98, 1.0, 0.98).lerp(accent_col.lightened(0.45), 0.30)
+	var dark: Color = accent_col.darkened(0.46)
+	dark.a = 0.94
+	mat.set_shader_parameter("fill_bright", bright)
+	mat.set_shader_parameter("fill_dark", dark)
+	mat.set_shader_parameter("rim_color", Color(accent_col.r, accent_col.g, accent_col.b, 0.96))
+	mat.set_shader_parameter("is_reloading", 1.0 if is_reloading else 0.0)
+	mat.set_shader_parameter("reload_progress", clampf(reload_prog, 0.0, 1.0))
+	mat.set_shader_parameter("empty_alert", 1.0 if is_empty else 0.0)
+	mat.set_shader_parameter("locked_dim", 1.0 if is_locked else 0.0)
 
 
 static func _make_button_9patch(bg: Color, border: Color, stripe: Color, glow: bool) -> StyleBoxTexture:

@@ -18,6 +18,9 @@ var _score: int = 0
 var _destroyed_count: int = 0
 var _combo: int = 1
 var _combo_timer: float = 0.0
+const TARGET_PREFAB_PATH: String = "res://scenes/prefabs/sphere_target_prefab.tscn"
+
+var _target_prefab_packed: PackedScene = null
 var _spawn_point: Vector3 = Vector3.ZERO
 
 
@@ -26,6 +29,8 @@ func _ready() -> void:
 	if _hollow_sphere == null:
 		push_warning("TargetSpawner: HollowSphere node not found at path %s" % hollow_sphere_path)
 		return
+	if ResourceLoader.exists(TARGET_PREFAB_PATH):
+		_target_prefab_packed = load(TARGET_PREFAB_PATH) as PackedScene
 
 	var nm: Node = get_node_or_null("/root/NetworkManager")
 	var is_night_map: bool = nm != null and int(nm.call("get_active_map_index")) == 1
@@ -116,7 +121,7 @@ func _spawn_one_target() -> void:
 	var forward: Vector3 = up.cross(right).normalized()
 	var basis: Basis = Basis(right, up, forward).rotated(up, _rng.randf_range(0.0, TAU))
 
-	var target: SphereTarget = SphereTarget.new()
+	var target: SphereTarget = (_target_prefab_packed.instantiate() as SphereTarget) if _target_prefab_packed != null else SphereTarget.new()
 	target.hollow_sphere = _hollow_sphere
 	target.base_dir = chosen_dir
 	if is_drone:

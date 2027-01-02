@@ -19,7 +19,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Карабин",
 		"mode": "hitscan",
-		"damage": 19.0,
+		"damage": 50.0,
 		"interval": 0.145,
 		"pellets": 1,
 		"range": 185.0,
@@ -27,7 +27,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"knockback": 3.4,
 		"hip_base": 1.25,
 		"hip_move": 1.35,
-		"ads_spread": 0.06,
+		"ads_spread": 0.0,
 		"bloom": 0.38,
 		"max_bloom": 2.4,
 		"mag_size": 24,
@@ -40,7 +40,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Плазменный ПП",
 		"mode": "hitscan",
-		"damage": 11.5,
+		"damage": 15.0,
 		"interval": 0.082,
 		"pellets": 1,
 		"range": 125.0,
@@ -50,7 +50,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"knockback": 2.0,
 		"hip_base": 1.40,
 		"hip_move": 0.42,
-		"ads_spread": 0.22,
+		"ads_spread": 0.0,
 		"bloom": 0.20,
 		"max_bloom": 2.7,
 		"mag_size": 36,
@@ -63,20 +63,20 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Дробовик-импульс",
 		"mode": "shotgun",
-		"damage": 11.5,
-		"interval": 0.58,
+		"damage": 20.00,
+		"interval": 0.40,
 		"pellets": 8,
 		"range": 50.0,
 		"falloff_start": 16.0,
 		"falloff_min": 0.45,
 		"hs_mult": 1.35,
 		"knockback": 3.0,
-		"hip_base": 4.5,
-		"hip_move": 0.72,
-		"ads_spread": 2.75,
-		"bloom": 0.85,
-		"max_bloom": 2.0,
-		"mag_size": 6,
+		"hip_base": 3.15,
+		"hip_move": 0.50,
+		"ads_spread": 3.15,
+		"bloom": 0.60,
+		"max_bloom": 1.40,
+		"mag_size": 8,
 		"reload_time": 2.05,
 		"recoil": 1.85,
 		"shake": 0.18,
@@ -94,7 +94,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"knockback": 10.5,
 		"hip_base": 0.9,
 		"hip_move": 0.8,
-		"ads_spread": 0.15,
+		"ads_spread": 0.0,
 		"bloom": 0.6,
 		"max_bloom": 1.8,
 		"mag_size": 4,
@@ -107,7 +107,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Винтовка DMR",
 		"mode": "hitscan",
-		"damage": 36.0,
+		"damage": 75.0,
 		"interval": 0.35,
 		"pellets": 1,
 		"range": 210.0,
@@ -115,7 +115,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 		"knockback": 5.8,
 		"hip_base": 2.1,
 		"hip_move": 1.9,
-		"ads_spread": 0.015,
+		"ads_spread": 0.0,
 		"bloom": 0.52,
 		"max_bloom": 2.1,
 		"mag_size": 8,
@@ -128,7 +128,7 @@ const WEAPON_SPECS: Array[Dictionary] = [
 	{
 		"name": "Рельсотрон",
 		"mode": "railgun",
-		"damage": 86.0,
+		"damage": 250.0,
 		"interval": 0.55,
 		"pellets": 1,
 		"range": 220.0,
@@ -166,6 +166,8 @@ var _viewmodel: FPSViewmodel = null
 var _crosshair_hud: CrosshairHUD = null
 var _hollow_sphere: HollowSphere = null
 var _water_sphere: WaterSphere = null
+var _fx_pool: CombatFXPool = null
+var _sfx_ref: SFXManager = null
 
 var _weapon_index: int = 0
 var _cooldown: float = 0.0
@@ -177,6 +179,18 @@ var _reload_duration: float = 1.0
 var _dry_fire_cooldown: float = 0.0
 var _rail_charge: float = 0.0
 var _rail_charging: bool = false
+var _shoot_tap_buffered: bool = false
+var _last_hud_weapon_idx: int = -1
+var _last_hud_ammo: int = -1
+var _last_hud_max_ammo: int = -1
+var _last_hud_reloading: bool = false
+var _last_hud_reload_q: int = -1
+var _last_hud_charge_q: int = -1
+var _ray_query: PhysicsRayQueryParameters3D = null
+var _grenade_shape_query: PhysicsShapeQueryParameters3D = null
+var _slam_shape_query: PhysicsShapeQueryParameters3D = null
+var _self_exclude_rids: Array[RID] = []
+var _rail_exclude_rids: Array[RID] = []
 
 var _active_grenades: Array[Dictionary] = []
 var _active_dmg_labels: Array[Label3D] = []
@@ -194,6 +208,13 @@ var _blast_ring_mesh: CylinderMesh = null
 var _impact_concrete: Node = null
 var _impact_metal: Node = null
 var _impact_wood: Node = null
+var _grenade_blast_shape: SphereShape3D = null
+var _slam_blast_shape: SphereShape3D = null
+var _fx_pool_root: Node3D = null
+var _tracer_pool: Array[Dictionary] = []
+var _tracer_pool_idx: int = 0
+var _spark_pool: Array[Dictionary] = []
+var _spark_pool_idx: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -203,6 +224,8 @@ static func get_weapon_name(index: int) -> String:
 
 
 func _ready() -> void:
+	# Run weapon firing right after PlayerController._process (-10) and before FPSViewmodel._process (-5).
+	process_priority = -8
 	_rng.randomize()
 	_refill_all_magazines()
 	_tracer_unit_mesh = CylinderMesh.new()
@@ -254,6 +277,20 @@ func _ready() -> void:
 	_impact_metal = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_metal.tscn", "ImpactMetal")
 	_impact_wood = _spawn_impact_pool("res://addons/muzzlux_fx/presets/3d/impact_wood.tscn", "ImpactWood")
 
+	_grenade_blast_shape = SphereShape3D.new()
+	_grenade_blast_shape.radius = GRENADE_BLAST_RADIUS
+	_slam_blast_shape = SphereShape3D.new()
+	_slam_blast_shape.radius = 6.8
+	_ray_query = PhysicsRayQueryParameters3D.new()
+	_ray_query.collision_mask = 1 | 2 | 8 | 16
+	_grenade_shape_query = PhysicsShapeQueryParameters3D.new()
+	_grenade_shape_query.shape = _grenade_blast_shape
+	_grenade_shape_query.collision_mask = 2 | 4 | 8 | 16
+	_slam_shape_query = PhysicsShapeQueryParameters3D.new()
+	_slam_shape_query.shape = _slam_blast_shape
+	_slam_shape_query.collision_mask = 2 | 8 | 16
+	_init_combat_fx_pools()
+
 	const GRENADE_GLB: String = "res://assets/models/blender/plasma_grenade.glb"
 	if ResourceLoader.exists(GRENADE_GLB):
 		_grenade_packed = load(GRENADE_GLB) as PackedScene
@@ -272,6 +309,8 @@ func _ready() -> void:
 			_hollow_sphere = scene_root.get_node_or_null("HollowSphere") as HollowSphere
 		if _water_sphere == null:
 			_water_sphere = scene_root.get_node_or_null("WaterSphere") as WaterSphere
+		_fx_pool = scene_root.get_node_or_null("CombatFXPool") as CombatFXPool
+		_sfx_ref = scene_root.get_node_or_null("SFXManager") as SFXManager
 
 	if _viewmodel != null:
 		_weapon_index = clampi(_viewmodel.get_current_blaster_index(), 0, WEAPON_SPECS.size() - 1)
@@ -281,7 +320,13 @@ func _ready() -> void:
 		if _crosshair_hud != null:
 			_crosshair_hud.set_unlocked_weapons(_viewmodel.get_unlocked_weapons())
 			_crosshair_hud.set_weapon_index(_weapon_index, WEAPON_SPECS.size(), get_weapon_name(_weapon_index))
-	_sync_hud_ammo()
+	if _player != null:
+		_self_exclude_rids = [_player.get_rid()]
+		_player.mantle_started.connect(func() -> void:
+			cancel_reload()
+			_cancel_rail_charge()
+		)
+	_sync_hud_ammo(true)
 
 
 func _on_weapon_unlock_changed(unlocked: Array[bool]) -> void:
@@ -295,30 +340,34 @@ func _on_locked_weapon_requested(idx: int) -> void:
 		var safe_idx: int = clampi(idx, 0, WEAPON_SPECS.size() - 1)
 		_crosshair_hud.show_pickup_toast(
 			"НАЙДИТЕ НА КАРТЕ: %s [%d]" % [get_weapon_name(safe_idx).to_upper(), safe_idx + 1],
-			Color(0.75, 0.84, 0.94, 0.95)
+			Color(0.75, 0.84, 0.94, 0.95),
+			safe_idx
 		)
 
 
 func can_claim_ground_weapon(weapon_idx: int) -> bool:
 	var w: int = clampi(weapon_idx, 0, WEAPON_SPECS.size() - 1)
-	if _viewmodel == null or not _viewmodel.is_weapon_unlocked(w):
-		return true
-	return get_ammo_in_mag(w) < get_mag_size(w)
+	if _viewmodel == null:
+		return false
+	return not _viewmodel.is_weapon_unlocked(w)
 
 
 func grant_ground_weapon(weapon_idx: int, auto_equip: bool = true) -> void:
 	var w: int = clampi(weapon_idx, 0, WEAPON_SPECS.size() - 1)
+	if _viewmodel != null and _viewmodel.is_weapon_unlocked(w):
+		return
 	if w < _ammo_in_mag.size():
 		_ammo_in_mag[w] = get_mag_size(w)
 	if _weapon_index == w and _reloading:
 		cancel_reload()
 	if _viewmodel != null:
 		_viewmodel.unlock_weapon(w, auto_equip)
-	_sync_hud_ammo()
+	_sync_hud_ammo(true)
 	if _crosshair_hud != null:
 		_crosshair_hud.show_pickup_toast(
 			"ПОДОБРАНО: %s [%d]" % [get_weapon_name(w).to_upper(), w + 1],
-			WEAPON_SPECS[w]["color"] as Color
+			WEAPON_SPECS[w]["color"] as Color,
+			w
 		)
 
 
@@ -328,11 +377,29 @@ func _refill_all_magazines() -> void:
 		_ammo_in_mag[i] = int(WEAPON_SPECS[i]["mag_size"])
 
 
-func _sync_hud_ammo() -> void:
+func _sync_hud_ammo(force: bool = false) -> void:
 	if _crosshair_hud == null:
 		return
 	var cur_ammo: int = _ammo_in_mag[_weapon_index] if _weapon_index < _ammo_in_mag.size() else 0
 	var max_ammo: int = get_mag_size(_weapon_index)
+	var reload_q: int = int(roundf(get_reload_progress() * 200.0)) if _reloading else 0
+	var charge_q: int = int(roundf(_rail_charge * 200.0))
+	if (
+		not force
+		and _last_hud_weapon_idx == _weapon_index
+		and _last_hud_ammo == cur_ammo
+		and _last_hud_max_ammo == max_ammo
+		and _last_hud_reloading == _reloading
+		and _last_hud_reload_q == reload_q
+		and _last_hud_charge_q == charge_q
+	):
+		return
+	_last_hud_weapon_idx = _weapon_index
+	_last_hud_ammo = cur_ammo
+	_last_hud_max_ammo = max_ammo
+	_last_hud_reloading = _reloading
+	_last_hud_reload_q = reload_q
+	_last_hud_charge_q = charge_q
 	_crosshair_hud.set_ammo_and_reload(
 		cur_ammo,
 		max_ammo,
@@ -354,7 +421,7 @@ func _on_blaster_changed(index: int, total: int) -> void:
 		_viewmodel.set_charge_ratio(0.0)
 	if _crosshair_hud != null:
 		_crosshair_hud.set_weapon_index(_weapon_index, total, get_weapon_name(_weapon_index))
-	_sync_hud_ammo()
+	_sync_hud_ammo(true)
 
 
 func get_ammo_in_mag(slot: int = -1) -> int:
@@ -390,9 +457,9 @@ func get_rail_charge() -> float:
 
 
 func _is_grapple_blocking_weapon() -> bool:
-	if _player != null and _player.is_grappling():
+	if _player != null and (_player.is_grappling() or _player.is_mantling()):
 		return true
-	if _viewmodel != null and _viewmodel.is_weapon_raised_for_grapple():
+	if _viewmodel != null and (_viewmodel.is_weapon_raised_for_grapple() or _viewmodel.is_weapon_busy_for_mantle()):
 		return true
 	return false
 
@@ -429,7 +496,7 @@ func try_reload() -> bool:
 	if _viewmodel != null:
 		_viewmodel.start_reload(dur)
 	reload_started.emit(_weapon_index, dur)
-	_sync_hud_ammo()
+	_sync_hud_ammo(true)
 	return true
 
 
@@ -440,25 +507,40 @@ func reset_state() -> void:
 	_dry_fire_cooldown = 0.0
 	_rail_charge = 0.0
 	_rail_charging = false
+	_shoot_tap_buffered = false
 	_refill_all_magazines()
 	if _viewmodel != null:
 		_viewmodel.set_charge_ratio(0.0)
 		_viewmodel.reset_to_starter_weapons(true)
 	for g: Dictionary in _active_grenades:
-		var node: Node = g.get("node") as Node
+		var node: Node3D = g.get("node") as Node3D
 		if is_instance_valid(node):
-			node.queue_free()
+			if _fx_pool != null:
+				_fx_pool.release_grenade_node(node)
+			else:
+				node.queue_free()
 	_active_grenades.clear()
-	for lbl: Label3D in _active_dmg_labels:
-		if is_instance_valid(lbl):
-			lbl.queue_free()
 	_active_dmg_labels.clear()
-	_sync_hud_ammo()
+	if _fx_pool != null:
+		_fx_pool.reset_all_active_fx()
+	_sync_hud_ammo(true)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and event.is_action_pressed("shoot"):
+		_shoot_tap_buffered = true
+
+
+func _process(delta: float) -> void:
+	_update_combat_fx_pools(delta)
+	_update_weapon_firing(delta)
 
 
 func _physics_process(delta: float) -> void:
 	_update_grenades(delta)
 
+
+func _update_weapon_firing(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_bloom_deg = maxf(_bloom_deg - delta * 6.5, 0.0)
 	_dry_fire_cooldown = maxf(_dry_fire_cooldown - delta, 0.0)
@@ -468,6 +550,7 @@ func _physics_process(delta: float) -> void:
 	var current_spread_deg: float = _compute_spread_deg(spec, ads_blend)
 
 	if _player != null and _player.is_dead:
+		_shoot_tap_buffered = false
 		cancel_reload()
 		_cancel_rail_charge()
 		if _crosshair_hud != null:
@@ -475,6 +558,7 @@ func _physics_process(delta: float) -> void:
 		_sync_hud_ammo()
 		return
 	if _is_grapple_blocking_weapon():
+		_shoot_tap_buffered = false
 		cancel_reload()
 		_cancel_rail_charge()
 		if _crosshair_hud != null:
@@ -490,18 +574,21 @@ func _physics_process(delta: float) -> void:
 			if _player != null:
 				_player.is_weapon_reloading = false
 			reload_finished.emit(_weapon_index)
+			_sync_hud_ammo(true)
 
 	if _crosshair_hud != null:
 		_crosshair_hud.set_ads_and_spread(ads_blend, current_spread_deg)
 	_sync_hud_ammo()
 
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_shoot_tap_buffered = false
 		_cancel_rail_charge()
 		return
 
 	var cur_ammo: int = _ammo_in_mag[_weapon_index] if _weapon_index < _ammo_in_mag.size() else 0
 	var overcharged: bool = _player != null and _player.overcharge_timer > 0.0
-	var shoot_held: bool = Input.is_action_pressed("shoot")
+	var shoot_held: bool = Input.is_action_pressed("shoot") or _shoot_tap_buffered
+	_shoot_tap_buffered = false
 
 	if not _reloading and cur_ammo <= 0:
 		_cancel_rail_charge()
@@ -556,7 +643,10 @@ func _cancel_rail_charge() -> void:
 func _compute_spread_deg(spec: Dictionary, ads_blend: float) -> float:
 	var move_ratio: float = clampf(_player.horizontal_speed_ratio, 0.0, 1.5) if _player != null else 0.0
 	var hip_spread: float = float(spec["hip_base"]) + move_ratio * float(spec["hip_move"]) + _bloom_deg
-	var ads_spread: float = float(spec["ads_spread"]) + _bloom_deg * 0.22
+	var is_shotgun: bool = (spec["mode"] as String) == "shotgun"
+	var ads_spread: float = float(spec["ads_spread"]) if is_shotgun else 0.0
+	if not is_shotgun and ads_blend >= 0.95:
+		return 0.0
 	return lerpf(hip_spread, ads_spread, ads_blend)
 
 
@@ -572,16 +662,28 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 		_ammo_in_mag[_weapon_index] = maxi(_ammo_in_mag[_weapon_index] - 1, 0)
 	_sync_hud_ammo()
 
+	var muzzle_col: Color = spec["color"] as Color
+	if overcharged:
+		muzzle_col = Color(0.28, 0.96, 1.0, 0.96)
+	var dmg_mul: float = (1.20 if overcharged else 1.0) * (lerpf(0.38, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0)
+	var mode: String = spec["mode"] as String
+
+	# Fire BEFORE applying camera recoil so shots always hit the exact reticle aim point!
+	if mode == "grenade":
+		_fire_grenade(float(spec["damage"]) * (1.20 if overcharged else 1.0), spread_deg)
+	elif mode == "railgun":
+		_fire_railgun(spec, spread_deg, dmg_mul, muzzle_col)
+	else:
+		var pellets: int = int(spec["pellets"])
+		_fire_hitscan_pellets(spec, pellets, spread_deg, dmg_mul, muzzle_col)
+
 	if not overcharged:
 		_bloom_deg = minf(
 			_bloom_deg + float(spec["bloom"]) * lerpf(1.0, 0.35, ads_blend),
 			float(spec["max_bloom"])
 		)
 
-	var muzzle_col: Color = spec["color"] as Color
-	if overcharged:
-		muzzle_col = Color(0.28, 0.96, 1.0, 0.96)
-	var rec_charge: float = lerpf(0.55, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0
+	var rec_charge: float = lerpf(0.55, 1.0, charge_factor) if mode == "railgun" else 1.0
 	var recoil_mult: float = float(spec["recoil"]) * rec_charge
 	if _viewmodel != null:
 		_viewmodel.trigger_fire(recoil_mult, muzzle_col)
@@ -589,7 +691,7 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 		_crosshair_hud.pulse_recoil(recoil_mult)
 	if _player != null:
 		var is_sniper: bool = (_weapon_index == 4 or _weapon_index == 5)
-		var shake_ads_scale: float = lerpf(1.0, 0.85, ads_blend) if is_sniper else lerpf(1.0, 0.55, ads_blend)
+		var shake_ads_scale: float = lerpf(1.0, 0.32, ads_blend) if is_sniper else lerpf(1.0, 0.55, ads_blend)
 		_player.add_camera_shake(float(spec["shake"]) * shake_ads_scale * rec_charge)
 		var pitch_climb: float = 0.0
 		var pitch_snap: float = 0.0
@@ -597,19 +699,19 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 		var fov_punch: float = 0.0
 		var roll_kick: float = 0.0
 		if _weapon_index == 4:
-			# DMR: crisp medium-heavy upward kick inside 4.0x scope.
-			pitch_climb = lerpf(0.65, 0.72, ads_blend)
-			pitch_snap = lerpf(0.75, 1.05, ads_blend)
-			yaw_kick = _rng.randf_range(-0.32, 0.32)
-			fov_punch = lerpf(0.60, 1.45, ads_blend)
-			roll_kick = _rng.randf_range(-0.85, 0.85)
+			# DMR: controlled soft kick inside 4.0x scope.
+			pitch_climb = lerpf(0.55, 0.22, ads_blend)
+			pitch_snap = lerpf(0.65, 0.30, ads_blend)
+			yaw_kick = _rng.randf_range(-0.24, 0.24) * lerpf(1.0, 0.28, ads_blend)
+			fov_punch = lerpf(0.55, 0.48, ads_blend)
+			roll_kick = _rng.randf_range(-0.65, 0.65) * lerpf(1.0, 0.30, ads_blend)
 		elif _weapon_index == 5:
-			# Railgun: heavy cannon kick inside 4.8x scope scaled by charge.
-			pitch_climb = lerpf(1.05, 1.25, ads_blend) * rec_charge
-			pitch_snap = lerpf(1.30, 1.85, ads_blend) * rec_charge
-			yaw_kick = _rng.randf_range(-0.48, 0.48) * rec_charge
-			fov_punch = lerpf(1.10, 2.55, ads_blend) * rec_charge
-			roll_kick = _rng.randf_range(-1.35, 1.35) * rec_charge
+			# Railgun: firm yet controlled kick inside 4.8x scope scaled by charge.
+			pitch_climb = lerpf(0.90, 0.38, ads_blend) * rec_charge
+			pitch_snap = lerpf(1.10, 0.52, ads_blend) * rec_charge
+			yaw_kick = _rng.randf_range(-0.36, 0.36) * lerpf(1.0, 0.25, ads_blend) * rec_charge
+			fov_punch = lerpf(0.95, 0.82, ads_blend) * rec_charge
+			roll_kick = _rng.randf_range(-1.00, 1.00) * lerpf(1.0, 0.30, ads_blend) * rec_charge
 		else:
 			pitch_climb = 0.20 * recoil_mult * lerpf(1.0, 0.78, ads_blend)
 			pitch_snap = 0.26 * recoil_mult * lerpf(1.0, 0.80, ads_blend)
@@ -620,17 +722,6 @@ func _execute_shot(spec: Dictionary, spread_deg: float, ads_blend: float, overch
 
 	fired.emit()
 	weapon_fired.emit(_weapon_index)
-
-	var dmg_mul: float = (1.20 if overcharged else 1.0) * (lerpf(0.38, 1.0, charge_factor) if (spec["mode"] as String) == "railgun" else 1.0)
-	var mode: String = spec["mode"] as String
-
-	if mode == "grenade":
-		_fire_grenade(float(spec["damage"]) * (1.20 if overcharged else 1.0), spread_deg)
-	elif mode == "railgun":
-		_fire_railgun(spec, spread_deg, dmg_mul, muzzle_col)
-	else:
-		var pellets: int = int(spec["pellets"])
-		_fire_hitscan_pellets(spec, pellets, spread_deg, dmg_mul, muzzle_col)
 
 
 func _sample_spread_direction(cam_basis: Basis, spread_deg: float) -> Vector3:
@@ -673,9 +764,8 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 	var knockback: float = float(spec["knockback"])
 	var radius: float = float(spec["radius"])
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var exclude_arr: Array[RID] = []
-	if _player != null:
-		exclude_arr.append(_player.get_rid())
+	if _self_exclude_rids.is_empty() and _player != null:
+		_self_exclude_rids.append(_player.get_rid())
 
 	var any_hit: bool = false
 	var any_hs: bool = false
@@ -685,13 +775,14 @@ func _fire_hitscan_pellets(spec: Dictionary, pellets: int, spread_deg: float, dm
 	var falloff_start: float = float(spec.get("falloff_start", 999.0))
 	var falloff_min: float = float(spec.get("falloff_min", 1.0))
 
+	_ray_query.collision_mask = 1 | 2 | 8 | 16
+	_ray_query.exclude = _self_exclude_rids
 	for _p: int in range(pellets):
 		var forward: Vector3 = _sample_spread_direction(cam_basis, spread_deg)
 		var end_pos: Vector3 = origin + forward * max_r
-		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pos)
-		query.collision_mask = 1 | 2 | 8 | 16
-		query.exclude = exclude_arr
-		var result: Dictionary = space_state.intersect_ray(query)
+		_ray_query.from = origin
+		_ray_query.to = end_pos
+		var result: Dictionary = space_state.intersect_ray(_ray_query)
 
 		var hit_pos: Vector3 = end_pos
 		var hit_normal: Vector3 = -forward
@@ -757,9 +848,12 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 	var radius: float = float(spec["radius"])
 
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var exclude_list: Array[RID] = []
+	if _rail_exclude_rids.is_read_only():
+		_rail_exclude_rids = []
+	else:
+		_rail_exclude_rids.clear()
 	if _player != null:
-		exclude_list.append(_player.get_rid())
+		_rail_exclude_rids.append(_player.get_rid())
 
 	var cur_origin: Vector3 = origin
 	var end_pos: Vector3 = origin + forward * max_r
@@ -769,11 +863,12 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 	var kills: int = 0
 	var heavy_killed: bool = false
 
+	_ray_query.collision_mask = 1 | 2 | 8 | 16
 	for _step: int in range(8):
-		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cur_origin, end_pos)
-		query.collision_mask = 1 | 2 | 8 | 16
-		query.exclude = exclude_list
-		var result: Dictionary = space_state.intersect_ray(query)
+		_ray_query.from = cur_origin
+		_ray_query.to = end_pos
+		_ray_query.exclude = _rail_exclude_rids
+		var result: Dictionary = space_state.intersect_ray(_ray_query)
 		if result.is_empty():
 			break
 
@@ -782,7 +877,7 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 		var collider: Object = result["collider"] as Object
 		if _is_ally_collider(collider):
 			if collider is CollisionObject3D:
-				exclude_list.append((collider as CollisionObject3D).get_rid())
+				_rail_exclude_rids.append((collider as CollisionObject3D).get_rid())
 			cur_origin = hit_pos + forward * 0.25
 			continue
 		_spawn_surface_impact_fx(hit_pos, hit_normal, tracer_col, collider, 1.35)
@@ -800,7 +895,7 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 			if float(info["damage"]) > 0.0:
 				_spawn_damage_number(hit_pos, float(info["damage"]), bool(info["headshot"]) or float(info["damage"]) >= 85.0)
 			if collider is CollisionObject3D:
-				exclude_list.append((collider as CollisionObject3D).get_rid())
+				_rail_exclude_rids.append((collider as CollisionObject3D).get_rid())
 			cur_origin = hit_pos + forward * 0.25
 			continue
 		break
@@ -820,9 +915,19 @@ func _fire_railgun(spec: Dictionary, spread_deg: float, dmg_mul: float, tracer_c
 			heavy_kill_hitstop.emit()
 
 
+func _get_fx_pool() -> CombatFXPool:
+	if _fx_pool == null or not is_instance_valid(_fx_pool) or not _fx_pool.is_inside_tree():
+		var sr: Node = get_tree().current_scene
+		if sr == null and _player != null:
+			sr = _player.get_parent()
+		if sr != null:
+			_fx_pool = CombatFXPool.get_or_create(sr)
+	return _fx_pool
+
+
 func _fire_grenade(blast_damage: float, spread_deg: float) -> void:
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null or _camera == null:
+	var pool: CombatFXPool = _get_fx_pool()
+	if pool == null or _camera == null:
 		return
 
 	var cam_basis: Basis = _camera.global_transform.basis
@@ -832,31 +937,7 @@ func _fire_grenade(blast_damage: float, spread_deg: float) -> void:
 	var local_up: Vector3 = (center - start_pos).normalized()
 	var launch_vel: Vector3 = forward * GRENADE_SPEED + local_up * 4.2
 
-	var g_root: Node3D = Node3D.new()
-	g_root.name = "PlasmaGrenade"
-	var built_model: bool = false
-	if _grenade_packed != null:
-		var gm: Node3D = _grenade_packed.instantiate() as Node3D
-		if gm != null:
-			_disable_shadows_recursive(gm)
-			g_root.add_child(gm)
-			built_model = true
-	if not built_model:
-		var core: MeshInstance3D = MeshInstance3D.new()
-		core.mesh = _grenade_core_mesh
-		core.material_override = _grenade_core_mat
-		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		g_root.add_child(core)
-
-	var halo: MeshInstance3D = MeshInstance3D.new()
-	halo.mesh = _grenade_halo_mesh
-	halo.material_override = _grenade_halo_mat
-	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	g_root.add_child(halo)
-
-	scene_root.add_child(g_root)
-	g_root.global_position = start_pos
-
+	var g_root: Node3D = pool.acquire_grenade_node(start_pos)
 	_active_grenades.append({
 		"node": g_root,
 		"pos": start_pos,
@@ -882,9 +963,10 @@ func _update_grenades(delta: float) -> void:
 	var center: Vector3 = _hollow_sphere.global_position if _hollow_sphere != null else Vector3.ZERO
 	var water_r: float = _hollow_sphere.get_water_radius() if _hollow_sphere != null else -1.0
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var exclude_arr: Array[RID] = []
-	if _player != null:
-		exclude_arr.append(_player.get_rid())
+	if _self_exclude_rids.is_empty() and _player != null:
+		_self_exclude_rids.append(_player.get_rid())
+	_ray_query.collision_mask = 1 | 2 | 8 | 16
+	_ray_query.exclude = _self_exclude_rids
 
 	for i: int in range(_active_grenades.size() - 1, -1, -1):
 		var g: Dictionary = _active_grenades[i]
@@ -904,10 +986,9 @@ func _update_grenades(delta: float) -> void:
 		vel += radial_out * (GRENADE_GRAVITY * delta)
 		var next_pos: Vector3 = pos + vel * delta
 
-		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(pos, next_pos)
-		query.collision_mask = 1 | 2 | 8 | 16
-		query.exclude = exclude_arr
-		var hit: Dictionary = space_state.intersect_ray(query)
+		_ray_query.from = pos
+		_ray_query.to = next_pos
+		var hit: Dictionary = space_state.intersect_ray(_ray_query)
 
 		var hit_water: bool = false
 		if water_r > 0.0 and _hollow_sphere != null and offset.length() < water_r and (next_pos - center).length() >= water_r:
@@ -920,7 +1001,10 @@ func _update_grenades(delta: float) -> void:
 			var hit_pos: Vector3 = hit["position"] as Vector3
 			var hit_up: Vector3 = (center - hit_pos).normalized()
 			var vis_only: bool = bool(g.get("visual_only", false))
-			node.queue_free()
+			if _fx_pool != null:
+				_fx_pool.release_grenade_node(node)
+			else:
+				node.queue_free()
 			_active_grenades.remove_at(i)
 			if vis_only:
 				_spawn_grenade_blast_fx(hit_pos, hit_up)
@@ -932,7 +1016,10 @@ func _update_grenades(delta: float) -> void:
 			if _water_sphere != null:
 				_water_sphere.spawn_splash(next_pos, w_up, 1.35)
 				water_hit.emit()
-			node.queue_free()
+			if _fx_pool != null:
+				_fx_pool.release_grenade_node(node)
+			else:
+				node.queue_free()
 			_active_grenades.remove_at(i)
 			if vis_only_w:
 				_spawn_grenade_blast_fx(next_pos, w_up)
@@ -941,7 +1028,10 @@ func _update_grenades(delta: float) -> void:
 		elif life <= 0.0:
 			var exp_up: Vector3 = (center - pos).normalized()
 			var vis_only_t: bool = bool(g.get("visual_only", false))
-			node.queue_free()
+			if _fx_pool != null:
+				_fx_pool.release_grenade_node(node)
+			else:
+				node.queue_free()
 			_active_grenades.remove_at(i)
 			if vis_only_t:
 				_spawn_grenade_blast_fx(pos, exp_up)
@@ -970,14 +1060,9 @@ func _detonate_plasma_grenade(origin: Vector3, up_dir: Vector3, max_dmg: float) 
 		return
 
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var sphere: SphereShape3D = SphereShape3D.new()
-	sphere.radius = GRENADE_BLAST_RADIUS
-	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-	params.shape = sphere
-	params.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.45)
-	params.collision_mask = 2 | 4 | 8 | 16
+	_grenade_shape_query.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.45)
 
-	var hits: Array[Dictionary] = space_state.intersect_shape(params, 32)
+	var hits: Array[Dictionary] = space_state.intersect_shape(_grenade_shape_query, 32)
 	var seen_ids: Dictionary = {}
 	var any_hit: bool = false
 	var any_kill: bool = false
@@ -1033,65 +1118,23 @@ func _detonate_plasma_grenade(origin: Vector3, up_dir: Vector3, max_dmg: float) 
 
 
 func _spawn_grenade_blast_fx(origin: Vector3, up_dir: Vector3) -> void:
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null:
-		return
-
-	var fb_mat: StandardMaterial3D = StandardMaterial3D.new()
-	fb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fb_mat.albedo_color = Color(0.28, 1.0, 0.72, 0.90)
-	var fb: MeshInstance3D = MeshInstance3D.new()
-	fb.mesh = _blast_sphere_mesh
-	fb.material_override = fb_mat
-	fb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	scene_root.add_child(fb)
-	fb.global_position = origin + up_dir * 0.4
-
-	var fb_tw: Tween = fb.create_tween()
-	fb_tw.set_parallel(true)
-	fb_tw.tween_property(fb, "scale", Vector3.ONE * 5.2, 0.28)
-	fb_tw.tween_property(fb_mat, "albedo_color:a", 0.0, 0.28)
-	fb_tw.set_parallel(false)
-	fb_tw.tween_callback(fb.queue_free)
-
-	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.albedo_color = Color(0.62, 1.0, 0.90, 0.78)
-	var ring: MeshInstance3D = MeshInstance3D.new()
-	ring.mesh = _blast_ring_mesh
-	ring.material_override = ring_mat
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ref_axis: Vector3 = Vector3.FORWARD if absf(up_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
-	var right: Vector3 = ref_axis.cross(up_dir).normalized()
-	var forward: Vector3 = up_dir.cross(right).normalized()
-	scene_root.add_child(ring)
-	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.2)
-
-	var r_tw: Tween = ring.create_tween()
-	r_tw.set_parallel(true)
-	r_tw.tween_property(ring, "scale", Vector3(GRENADE_BLAST_RADIUS, 1.0, GRENADE_BLAST_RADIUS), 0.30)
-	r_tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.30)
-	r_tw.set_parallel(false)
-	r_tw.tween_callback(ring.queue_free)
-
-	var sfx: Node = scene_root.get_node_or_null("SFXManager")
-	if sfx != null and sfx.has_method("play_explosion"):
-		sfx.call("play_explosion")
+	var pool: CombatFXPool = _get_fx_pool()
+	if pool != null:
+		pool.spawn_grenade_blast_fx(origin, up_dir, GRENADE_BLAST_RADIUS)
+	if _sfx_ref == null:
+		var sr: Node = get_tree().current_scene
+		if sr != null:
+			_sfx_ref = sr.get_node_or_null("SFXManager") as SFXManager
+	if _sfx_ref != null:
+		_sfx_ref.play_explosion()
 
 
 func trigger_gravity_slam(origin: Vector3, up_dir: Vector3) -> void:
 	const SLAM_RADIUS: float = 6.8
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var sphere: SphereShape3D = SphereShape3D.new()
-	sphere.radius = SLAM_RADIUS
-	var params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-	params.shape = sphere
-	params.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.6)
-	params.collision_mask = 2 | 8 | 16
+	_slam_shape_query.transform = Transform3D(Basis.IDENTITY, origin + up_dir * 0.6)
 
-	var hits: Array[Dictionary] = space_state.intersect_shape(params, 32)
+	var hits: Array[Dictionary] = space_state.intersect_shape(_slam_shape_query, 32)
 	var seen_ids: Dictionary = {}
 	var any_hit: bool = false
 	var any_kill: bool = false
@@ -1123,30 +1166,9 @@ func trigger_gravity_slam(origin: Vector3, up_dir: Vector3) -> void:
 
 
 func spawn_remote_slam_fx(origin: Vector3, up_dir: Vector3) -> void:
-	const SLAM_RADIUS: float = 6.8
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null:
-		return
-	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.albedo_color = Color(0.28, 0.96, 1.0, 0.88)
-	var ring: MeshInstance3D = MeshInstance3D.new()
-	ring.mesh = _blast_ring_mesh
-	ring.material_override = ring_mat
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ref_axis: Vector3 = Vector3.FORWARD if absf(up_dir.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
-	var right: Vector3 = ref_axis.cross(up_dir).normalized()
-	var forward: Vector3 = up_dir.cross(right).normalized()
-	scene_root.add_child(ring)
-	ring.global_transform = Transform3D(Basis(right, up_dir, forward), origin + up_dir * 0.18)
-
-	var tw: Tween = ring.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(ring, "scale", Vector3(SLAM_RADIUS, 1.2, SLAM_RADIUS), 0.36).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.36)
-	tw.set_parallel(false)
-	tw.tween_callback(ring.queue_free)
+	var pool: CombatFXPool = _get_fx_pool()
+	if pool != null:
+		pool.spawn_slam_ring_fx(origin, up_dir, 6.8)
 
 
 func _spawn_impact_pool(preset_path: String, node_name: String) -> Node:
@@ -1177,23 +1199,10 @@ func spawn_remote_tracer_fx(weapon_idx: int, muzzle_pos: Vector3, hit_pos: Vecto
 
 
 func spawn_remote_grenade_fx(start_pos: Vector3, launch_vel: Vector3) -> void:
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null:
+	var pool: CombatFXPool = _get_fx_pool()
+	if pool == null:
 		return
-	var g_root: Node3D = Node3D.new()
-	g_root.name = "RemotePlasmaGrenade"
-	if _grenade_packed != null:
-		var gm: Node3D = _grenade_packed.instantiate() as Node3D
-		if gm != null:
-			_disable_shadows_recursive(gm)
-			g_root.add_child(gm)
-	var halo: MeshInstance3D = MeshInstance3D.new()
-	halo.mesh = _grenade_halo_mesh
-	halo.material_override = _grenade_halo_mat
-	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	g_root.add_child(halo)
-	scene_root.add_child(g_root)
-	g_root.global_position = start_pos
+	var g_root: Node3D = pool.acquire_grenade_node(start_pos)
 	_active_grenades.append({
 		"node": g_root,
 		"pos": start_pos,
@@ -1203,6 +1212,17 @@ func spawn_remote_grenade_fx(start_pos: Vector3, launch_vel: Vector3) -> void:
 		"spin": 0.0,
 		"visual_only": true,
 	})
+
+
+func prewarm_weapon_fx(pos: Vector3, normal: Vector3) -> void:
+	_spawn_tracer(pos, pos + normal * 0.08, Color(1.0, 0.90, 0.42, 0.02), 0.004, 0.08)
+	_spawn_impact_spark(pos, normal, Color(1.0, 0.90, 0.42, 0.02))
+	if _impact_concrete != null and _impact_concrete.has_method(&"burst"):
+		_impact_concrete.call(&"burst", pos, normal, &"concrete", 0.05)
+	if _impact_metal != null and _impact_metal.has_method(&"burst"):
+		_impact_metal.call(&"burst", pos, normal, &"metal", 0.05)
+	if _impact_wood != null and _impact_wood.has_method(&"burst"):
+		_impact_wood.call(&"burst", pos, normal, &"wood", 0.05)
 
 
 func _resolve_surface_type(collider: Object) -> StringName:
@@ -1301,106 +1321,112 @@ func _apply_hit_to_collider(
 
 
 func _spawn_damage_number(world_pos: Vector3, amount: float, is_crit: bool) -> void:
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null or amount < 1.0:
+	var pool: CombatFXPool = _get_fx_pool()
+	if pool == null or amount < 1.0:
 		return
-
-	while _active_dmg_labels.size() >= MAX_DMG_LABELS:
-		var oldest: Label3D = _active_dmg_labels.pop_front()
-		if is_instance_valid(oldest):
-			oldest.queue_free()
-
 	var center: Vector3 = _hollow_sphere.global_position if _hollow_sphere != null else Vector3.ZERO
 	var up_dir: Vector3 = (center - world_pos).normalized()
-	var ref_axis: Vector3 = Vector3.RIGHT if absf(up_dir.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
-	var right: Vector3 = ref_axis.cross(up_dir).normalized()
-	var start_pos: Vector3 = world_pos + up_dir * 0.28 + right * _rng.randf_range(-0.18, 0.18)
+	pool.spawn_damage_number(world_pos, up_dir, amount, is_crit)
 
-	var lbl: Label3D = Label3D.new()
-	if _dmg_font == null:
-		_dmg_font = UIThemeHelper.get_display_font()
-	if _dmg_font != null:
-		lbl.font = _dmg_font
-	lbl.text = ("%d!" % int(roundf(amount))) if (is_crit or amount >= 95.0) else ("%d" % int(roundf(amount)))
-	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.no_depth_test = true
-	lbl.render_priority = 15
-	lbl.pixel_size = 0.0105 if is_crit else 0.0082
-	lbl.font_size = 42
-	lbl.outline_size = 10
-	lbl.modulate = Color(1.0, 0.84, 0.20, 1.0) if is_crit else Color(0.96, 0.98, 1.0, 0.96)
-	lbl.outline_modulate = Color(0.06, 0.08, 0.12, 0.92)
-	scene_root.add_child(lbl)
-	lbl.global_position = start_pos
-	_active_dmg_labels.append(lbl)
 
-	var end_pos: Vector3 = start_pos + up_dir * 0.95 + right * _rng.randf_range(-0.22, 0.22)
-	var tw: Tween = lbl.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(lbl, "global_position", end_pos, 0.52).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.set_parallel(false)
-	tw.tween_callback(func() -> void:
-		_active_dmg_labels.erase(lbl)
-		if is_instance_valid(lbl):
-			lbl.queue_free()
-	)
+func _init_combat_fx_pools() -> void:
+	const POOL_COUNT: int = 24
+	_fx_pool_root = Node3D.new()
+	_fx_pool_root.name = "CombatFXPool"
+	_fx_pool_root.top_level = true
+	add_child(_fx_pool_root)
+	_tracer_pool.clear()
+	_spark_pool.clear()
+	for i: int in range(POOL_COUNT):
+		var t_mat: StandardMaterial3D = StandardMaterial3D.new()
+		t_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		t_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var t_mi: MeshInstance3D = MeshInstance3D.new()
+		t_mi.mesh = _tracer_unit_mesh
+		t_mi.material_override = t_mat
+		t_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		t_mi.visible = false
+		_fx_pool_root.add_child(t_mi)
+		_tracer_pool.append({"mi": t_mi, "mat": t_mat, "life": 0.0, "dur": 0.1, "base_a": 1.0})
+
+		var s_mat: StandardMaterial3D = StandardMaterial3D.new()
+		s_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		s_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var s_mi: MeshInstance3D = MeshInstance3D.new()
+		s_mi.mesh = _spark_mesh
+		s_mi.material_override = s_mat
+		s_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		s_mi.visible = false
+		_fx_pool_root.add_child(s_mi)
+		_spark_pool.append({"mi": s_mi, "mat": s_mat, "life": 0.0, "dur": 0.16})
+
+
+func _update_combat_fx_pools(delta: float) -> void:
+	for rec: Dictionary in _tracer_pool:
+		var life: float = float(rec["life"])
+		if life <= 0.0:
+			continue
+		life -= delta
+		rec["life"] = life
+		var mi: MeshInstance3D = rec["mi"] as MeshInstance3D
+		if life <= 0.0:
+			mi.visible = false
+		else:
+			var mat: StandardMaterial3D = rec["mat"] as StandardMaterial3D
+			var frac: float = clampf(life / maxf(float(rec["dur"]), 0.01), 0.0, 1.0)
+			mat.albedo_color.a = float(rec["base_a"]) * frac
+	for rec_s: Dictionary in _spark_pool:
+		var life_s: float = float(rec_s["life"])
+		if life_s <= 0.0:
+			continue
+		life_s -= delta
+		rec_s["life"] = life_s
+		var mi_s: MeshInstance3D = rec_s["mi"] as MeshInstance3D
+		if life_s <= 0.0:
+			mi_s.visible = false
+		else:
+			var mat_s: StandardMaterial3D = rec_s["mat"] as StandardMaterial3D
+			var frac_s: float = clampf(life_s / maxf(float(rec_s["dur"]), 0.01), 0.0, 1.0)
+			mat_s.albedo_color.a = 0.95 * frac_s
+			var sc: float = lerpf(2.1, 1.0, frac_s)
+			mi_s.scale = Vector3(sc, sc, sc)
 
 
 func _spawn_tracer(start_pos: Vector3, end_pos: Vector3, color_val: Color, radius: float, duration: float) -> void:
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null:
+	if _tracer_pool.is_empty():
 		return
-
 	var vec: Vector3 = end_pos - start_pos
 	var length: float = vec.length()
 	if length < 0.05:
 		return
 
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var rec: Dictionary = _tracer_pool[_tracer_pool_idx]
+	_tracer_pool_idx = (_tracer_pool_idx + 1) % _tracer_pool.size()
+	var mat: StandardMaterial3D = rec["mat"] as StandardMaterial3D
+	var tracer: MeshInstance3D = rec["mi"] as MeshInstance3D
 	mat.albedo_color = color_val
-
-	var tracer: MeshInstance3D = MeshInstance3D.new()
-	tracer.mesh = _tracer_unit_mesh
-	tracer.material_override = mat
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rec["life"] = duration
+	rec["dur"] = duration
+	rec["base_a"] = color_val.a
 
 	var up: Vector3 = vec / length
 	var ref_axis: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
 	var forward: Vector3 = ref_axis.cross(up).normalized()
 	var right: Vector3 = up.cross(forward).normalized()
-	tracer.transform = Transform3D(Basis(right * radius, up * length, forward * radius), (start_pos + end_pos) * 0.5)
-
-	scene_root.add_child(tracer)
-
-	var tween: Tween = tracer.create_tween()
-	tween.tween_property(mat, "albedo_color:a", 0.0, duration)
-	tween.tween_callback(tracer.queue_free)
+	tracer.global_transform = Transform3D(Basis(right * radius, up * length, forward * radius), (start_pos + end_pos) * 0.5)
+	tracer.visible = true
 
 
 func _spawn_impact_spark(hit_pos: Vector3, hit_normal: Vector3, color_val: Color) -> void:
-	var scene_root: Node = get_tree().current_scene
-	if scene_root == null:
+	if _spark_pool.is_empty():
 		return
-
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var rec: Dictionary = _spark_pool[_spark_pool_idx]
+	_spark_pool_idx = (_spark_pool_idx + 1) % _spark_pool.size()
+	var mat: StandardMaterial3D = rec["mat"] as StandardMaterial3D
+	var spark: MeshInstance3D = rec["mi"] as MeshInstance3D
 	mat.albedo_color = Color(color_val.r, color_val.g, color_val.b, 0.95)
-
-	var spark: MeshInstance3D = MeshInstance3D.new()
-	spark.mesh = _spark_mesh
-	spark.material_override = mat
-	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	spark.position = hit_pos + hit_normal * 0.05
-
-	scene_root.add_child(spark)
-
-	var tween: Tween = spark.create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(spark, "scale", Vector3.ONE * 2.1, 0.16)
-	tween.tween_property(mat, "albedo_color:a", 0.0, 0.16)
-	tween.set_parallel(false)
-	tween.tween_callback(spark.queue_free)
+	rec["life"] = 0.16
+	rec["dur"] = 0.16
+	spark.scale = Vector3.ONE
+	spark.global_position = hit_pos + hit_normal * 0.05
+	spark.visible = true

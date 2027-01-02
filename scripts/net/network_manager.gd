@@ -26,6 +26,7 @@ signal server_closed_msg(reason: String)
 const DEFAULT_PORT: int = 7777
 const MAX_CLIENTS: int = 8
 const SCORE_LIMIT: int = 40
+const DEFAULT_MAX_SHIELD: float = 50.0
 const GAME_MODE_SHORT_NAMES: Array[String] = ["FFA", "TDM"]
 const TEAM_NAMES: Array[String] = ["СИНИЕ", "КРАСНЫЕ"]
 const TEAM_COLORS: Array[Color] = [
@@ -154,6 +155,18 @@ func get_leader_kills() -> int:
 	return best
 
 
+func get_best_rival_kills(exclude_peer_id: int) -> int:
+	var best: int = 0
+	for pid_var: Variant in players.keys():
+		if int(pid_var) == exclude_peer_id:
+			continue
+		var rec: Dictionary = players[pid_var] as Dictionary
+		var k: int = int(rec.get("kills", 0))
+		if k > best:
+			best = k
+	return best
+
+
 func pick_team_for_pref(team_pref: int, exclude_peer_id: int = -1) -> int:
 	if team_pref == 1:
 		return Team.BLUE
@@ -183,6 +196,7 @@ func reset_match_scores() -> void:
 		rec["kills"] = 0
 		rec["deaths"] = 0
 		rec["hp"] = 100.0
+		rec["shield"] = DEFAULT_MAX_SHIELD
 		rec["dead"] = false
 		players[pid_var] = rec
 
@@ -394,6 +408,7 @@ func _make_entry(nickname: String, color_idx: int, team_idx: int = 0) -> Diction
 		"kills": 0,
 		"deaths": 0,
 		"hp": 100.0,
+		"shield": DEFAULT_MAX_SHIELD,
 		"dead": false,
 	}
 
@@ -468,6 +483,7 @@ func _rpc_register_player(nickname: String, color_idx: int, team_pref: int = 0) 
 		entry["kills"] = int(old_rec.get("kills", 0))
 		entry["deaths"] = int(old_rec.get("deaths", 0))
 		entry["hp"] = float(old_rec.get("hp", 100.0))
+		entry["shield"] = float(old_rec.get("shield", DEFAULT_MAX_SHIELD))
 		entry["dead"] = bool(old_rec.get("dead", false))
 	players[sender_id] = entry
 	_rpc_welcome_sync.rpc_id(sender_id, active_map_index, active_game_mode, team_kills, players, match_over, match_winner_title, match_winner_sub, match_winner_team)

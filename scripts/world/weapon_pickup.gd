@@ -19,6 +19,12 @@ var pad_id: int = 0
 var weapon_idx: int = 3
 var is_available: bool = true
 
+static var _shared_ped_mesh: CylinderMesh = null
+static var _shared_ped_mat: StandardMaterial3D = null
+static var _shared_ring_mesh: TorusMesh = null
+static var _shared_beam_mesh: CylinderMesh = null
+static var _shared_col_shape: SphereShape3D = null
+
 var _active_visual_root: Node3D = null
 var _weapon_pivot: Node3D = null
 var _base_ring_mat: StandardMaterial3D = null
@@ -33,12 +39,16 @@ func _ready() -> void:
 	monitoring = true
 	monitorable = false
 
-	var col: CollisionShape3D = CollisionShape3D.new()
-	var sph: SphereShape3D = SphereShape3D.new()
-	sph.radius = 1.45
-	col.shape = sph
-	col.position = Vector3(0.0, 1.0, 0.0)
-	add_child(col)
+	if _shared_col_shape == null:
+		_shared_col_shape = SphereShape3D.new()
+		_shared_col_shape.radius = 1.45
+
+	var col: CollisionShape3D = get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if col == null:
+		col = CollisionShape3D.new()
+		col.position = Vector3(0.0, 1.0, 0.0)
+		add_child(col)
+	col.shape = _shared_col_shape
 
 	_build_visuals()
 	set_available(is_available, false)
@@ -47,59 +57,66 @@ func _ready() -> void:
 func _build_visuals() -> void:
 	var col_val: Color = WEAPON_COLORS.get(weapon_idx, Color(0.32, 0.96, 1.0, 1.0)) as Color
 
-	# Pedestal base plate (always visible even while respawning so players remember spawn spots).
-	var ped_mesh: CylinderMesh = CylinderMesh.new()
-	ped_mesh.top_radius = 0.88
-	ped_mesh.bottom_radius = 1.02
-	ped_mesh.height = 0.14
-	ped_mesh.radial_segments = 16
-	var ped_mat: StandardMaterial3D = StandardMaterial3D.new()
-	ped_mat.albedo_color = Color(0.14, 0.19, 0.27, 1.0)
-	ped_mat.roughness = 0.48
-	ped_mat.metallic = 0.55
+	# Shared static pedestal base plate & geometry across all weapon pads.
+	if _shared_ped_mesh == null:
+		_shared_ped_mesh = CylinderMesh.new()
+		_shared_ped_mesh.top_radius = 0.88
+		_shared_ped_mesh.bottom_radius = 1.02
+		_shared_ped_mesh.height = 0.14
+		_shared_ped_mesh.radial_segments = 14
+	if _shared_ped_mat == null:
+		_shared_ped_mat = StandardMaterial3D.new()
+		_shared_ped_mat.albedo_color = Color(0.14, 0.19, 0.27, 1.0)
+		_shared_ped_mat.roughness = 0.48
+		_shared_ped_mat.metallic = 0.55
 	var ped_mi: MeshInstance3D = MeshInstance3D.new()
-	ped_mi.mesh = ped_mesh
-	ped_mi.material_override = ped_mat
+	ped_mi.mesh = _shared_ped_mesh
+	ped_mi.material_override = _shared_ped_mat
 	ped_mi.position = Vector3(0.0, 0.07, 0.0)
 	ped_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ped_mi.visibility_range_end = 0.0
 	add_child(ped_mi)
 
-	var ring_mesh: TorusMesh = TorusMesh.new()
-	ring_mesh.inner_radius = 0.72
-	ring_mesh.outer_radius = 0.86
-	ring_mesh.rings = 18
-	ring_mesh.ring_segments = 8
+	if _shared_ring_mesh == null:
+		_shared_ring_mesh = TorusMesh.new()
+		_shared_ring_mesh.inner_radius = 0.72
+		_shared_ring_mesh.outer_radius = 0.86
+		_shared_ring_mesh.rings = 16
+		_shared_ring_mesh.ring_segments = 6
 	_base_ring_mat = StandardMaterial3D.new()
 	_base_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_base_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_base_ring_mat.albedo_color = Color(col_val.r, col_val.g, col_val.b, 0.92)
 	var ring_mi: MeshInstance3D = MeshInstance3D.new()
-	ring_mi.mesh = ring_mesh
+	ring_mi.mesh = _shared_ring_mesh
 	ring_mi.material_override = _base_ring_mat
 	ring_mi.position = Vector3(0.0, 0.16, 0.0)
 	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring_mi.visibility_range_end = 0.0
 	add_child(ring_mi)
 
 	_active_visual_root = Node3D.new()
 	_active_visual_root.name = "ActiveWeaponVisual"
 	add_child(_active_visual_root)
 
-	# Tall translucent beacon column visible from afar across day & night arenas.
-	var beam_mesh: CylinderMesh = CylinderMesh.new()
-	beam_mesh.top_radius = 0.36
-	beam_mesh.bottom_radius = 0.52
-	beam_mesh.height = 6.2
-	beam_mesh.radial_segments = 14
+	# Shared tall translucent beacon column visible from afar across day & night arenas.
+	if _shared_beam_mesh == null:
+		_shared_beam_mesh = CylinderMesh.new()
+		_shared_beam_mesh.top_radius = 0.36
+		_shared_beam_mesh.bottom_radius = 0.52
+		_shared_beam_mesh.height = 6.2
+		_shared_beam_mesh.radial_segments = 12
 	var beam_mat: StandardMaterial3D = StandardMaterial3D.new()
 	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	beam_mat.albedo_color = Color(col_val.r, col_val.g, col_val.b, 0.15)
 	var beam_mi: MeshInstance3D = MeshInstance3D.new()
-	beam_mi.mesh = beam_mesh
+	beam_mi.mesh = _shared_beam_mesh
 	beam_mi.material_override = beam_mat
 	beam_mi.position = Vector3(0.0, 3.15, 0.0)
 	beam_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam_mi.visibility_range_end = 0.0
 	_active_visual_root.add_child(beam_mi)
 
 	# Floating rotating weapon model.
@@ -146,6 +163,7 @@ func _tint_weapon_model(node: Node, glow_col: Color) -> void:
 					dup.emission_enabled = true
 					dup.emission = glow_col * 0.45
 					dup.emission_energy_multiplier = 0.65
+					dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 					mi.set_surface_override_material(s, dup)
 	for c: Node in node.get_children():
 		_tint_weapon_model(c, glow_col)
@@ -163,10 +181,14 @@ func set_available(avail: bool, play_burst: bool = false) -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_available or _weapon_pivot == null:
+		return
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null and cam.global_position.distance_squared_to(global_position) > 6724.0:
+		return
 	_anim_time += delta
-	if _weapon_pivot != null and is_available:
-		_weapon_pivot.position.y = 1.15 + sin(_anim_time * 2.4) * 0.12
-		_weapon_pivot.rotation.y += delta * 1.65
+	_weapon_pivot.position.y = 1.15 + sin(_anim_time * 2.4) * 0.12
+	_weapon_pivot.rotation.y += delta * 1.65
 
 
 func _physics_process(delta: float) -> void:
@@ -181,7 +203,7 @@ func _physics_process(delta: float) -> void:
 		if pc.is_dead:
 			continue
 		var ws: WeaponShooter = pc.get_node_or_null("WeaponShooter") as WeaponShooter
-		if ws != null and not ws.can_claim_ground_weapon(weapon_idx):
+		if ws == null or not ws.can_claim_ground_weapon(weapon_idx):
 			continue
 		_pending_claim_cooldown = 0.40
 		claim_requested.emit(pad_id, weapon_idx)

@@ -25,6 +25,7 @@ extends Node3D
 @export var pebble_count: int = 110
 
 var _foliage_shader: Shader = null
+var _toon_shader: Shader = null
 var _material_cache: Dictionary = {}
 var _hitbox_cache: Dictionary = {}
 var _bounds_cache: Dictionary = {}
@@ -35,6 +36,10 @@ var _world_aabb: AABB = AABB(Vector3(-90.0, -90.0, -90.0), Vector3(180.0, 180.0,
 var _faded_mmis: Array[Dictionary] = []
 var _view_dist_scale: float = 1.0
 var _is_night_map: bool = false
+var _tree_colliders_body: StaticBody3D = null
+var _rock_colliders_body: StaticBody3D = null
+var _solid_mesh_cache: Dictionary = {}
+var _mm_pool: Dictionary = {}
 
 
 func _get_map_index() -> int:
@@ -60,6 +65,9 @@ func set_view_distance_scale(ratio: float) -> void:
 		var mmi: MultiMeshInstance3D = item.get("node") as MultiMeshInstance3D
 		if is_instance_valid(mmi):
 			mmi.visibility_range_end = float(item.get("base_end", 96.0)) * _view_dist_scale
+	for mat_v: Variant in _material_cache.values():
+		if mat_v is ShaderMaterial:
+			(mat_v as ShaderMaterial).set_shader_parameter("fade_dist_scale", _view_dist_scale)
 
 
 func _ready() -> void:
@@ -69,6 +77,8 @@ func _ready() -> void:
 		return
 
 	_foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
+	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
+		_toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
 	_load_baked_colliders()
 	_load_normal_maps()
 	_populate(hollow_sphere)
@@ -99,6 +109,7 @@ func _load_normal_maps() -> void:
 
 
 func _populate(hollow_sphere: HollowSphere) -> void:
+	_mm_pool.clear()
 	_is_night_map = (_get_map_index() == 1)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = (scatter_seed + 6103) if _is_night_map else scatter_seed
@@ -121,6 +132,19 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	var rocks_root: Node3D = _make_group("Rocks")
 	var flora_root: Node3D = _make_group("FloraMultiMesh")
 
+	# Two shared StaticBody3D collider roots replace ~211 individual physics bodies while keeping wood vs concrete hit sparks.
+	_tree_colliders_body = StaticBody3D.new()
+	_tree_colliders_body.name = "TreeColliders"
+	_tree_colliders_body.collision_layer = 2
+	_tree_colliders_body.collision_mask = 0
+	trees_root.add_child(_tree_colliders_body)
+
+	_rock_colliders_body = StaticBody3D.new()
+	_rock_colliders_body.name = "RockColliders"
+	_rock_colliders_body.collision_layer = 2
+	_rock_colliders_body.collision_mask = 0
+	rocks_root.add_child(_rock_colliders_body)
+
 	var common_trees: Array[String] = _existing_paths(["CommonTree_1", "CommonTree_2", "CommonTree_3", "CommonTree_4", "CommonTree_5"])
 	var pines: Array[String] = _existing_paths(["Pine_1", "Pine_2", "Pine_3", "Pine_4", "Pine_5"])
 	var twisted_trees: Array[String] = _existing_paths(["TwistedTree_1", "TwistedTree_2", "TwistedTree_3", "TwistedTree_4", "TwistedTree_5"])
@@ -141,12 +165,14 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	var autumn_anchors: Array[Vector3] = []
 	var meadow_anchors: Array[Vector3] = []
 
-	var eff_cliff: int = int(roundf(float(cliff_count) * 1.35)) if _is_night_map else cliff_count
-	var eff_rock: int = int(roundf(float(rock_count) * 1.20)) if _is_night_map else rock_count
+	var eff_cliff: int = int(roundf(float(cliff_count) * 1.25)) if _is_night_map else cliff_count
+	var eff_rock: int = int(roundf(float(rock_count) * 1.05)) if _is_night_map else rock_count
 	var eff_pine: int = int(roundf(float(pine_count) * 1.25)) if _is_night_map else pine_count
 	var eff_dead: int = (dead_tree_count * 2) if _is_night_map else dead_tree_count
 	var eff_mush: int = int(roundf(float(mushroom_count) * 1.5)) if _is_night_map else mushroom_count
 	var eff_flower: int = int(roundf(float(flower_count) * 0.55)) if _is_night_map else flower_count
+	var eff_rockpath: int = int(roundf(float(rockpath_count) * 0.35)) if _is_night_map else rockpath_count
+	var eff_pebble: int = int(roundf(float(pebble_count) * 0.40)) if _is_night_map else pebble_count
 
 	# Tier 4 — Cliff outcrops (3.40 .. 5.80 m height, exact 1:1 convex hull collider).
 	_spawn_solid_group(rocks_root, hollow_sphere, eff_cliff, rocks, spawn_point, rng, Vector2(3.40, 5.80), false, 0.10, "convex", true, 0.0, 0.0, cliff_anchors, [], 0.0, true, true, 0.5, 99.0, 0.45, 48.0, 0.28, 0.42, -1)
@@ -156,16 +182,16 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 
 	# Tier 0 — Stepping-stone path plates batched via MultiMesh flush along trail slope.
 	if not trail_dirs.is_empty():
-		_spawn_trail_stones(rocks_root, hollow_sphere, rockpath_count, rockpaths, trail_dirs, spawn_point, rng)
+		_spawn_trail_stones(rocks_root, hollow_sphere, eff_rockpath, rockpaths, trail_dirs, spawn_point, rng)
 
 	# Tier 6 — Giant fiery-orange autumn landmark trees in Biome 1 sanctuaries (13.50 .. 18.00 m tall).
-	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(13.50, 18.00), false, 0.03, "bark_model", true, 0.14, 0.92, autumn_anchors, [], 0.0, true, true, 0.4, 99.0, 0.18, 33.0, 0.052, 0.14, 1)
+	_spawn_solid_group(trees_root, hollow_sphere, twisted_tree_count, twisted_trees, spawn_point, rng, Vector2(18.00, 27.00), false, 0.03, "bark_model", true, 0.14, 0.92, autumn_anchors, [], 0.0, true, true, 0.4, 99.0, 0.18, 33.0, 0.052, 0.14, 1)
 
 	# Tier 5 — Tall pine groves concentrated in Biome 0 conifer highlands (10.00 .. 15.00 m tall, compound bark convex).
-	_spawn_solid_group(trees_root, hollow_sphere, eff_pine, pines, spawn_point, rng, Vector2(10.00, 15.00), false, 0.03, "bark_model", true, 0.11, 0.0, pine_anchors, pine_anchors, 0.52, true, true, -99.0, 99.0, 0.18, 33.0, 0.050, 0.14, 0)
+	_spawn_solid_group(trees_root, hollow_sphere, eff_pine, pines, spawn_point, rng, Vector2(20.00, 30.00), false, 0.03, "bark_model", true, 0.11, 0.0, pine_anchors, pine_anchors, 0.52, true, true, -99.0, 99.0, 0.18, 33.0, 0.050, 0.14, 0)
 
 	# Tier 5 — Forest canopy deciduous groves in Biome 2 emerald glades (8.50 .. 12.50 m tall, golden autumn on ridges).
-	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(8.50, 12.50), false, 0.03, "bark_model", true, 0.15, -1.0, meadow_anchors, meadow_anchors, 0.48, true, true, -99.0, 99.0, 0.18, 33.0, 0.052, 0.14, 2)
+	_spawn_solid_group(trees_root, hollow_sphere, common_tree_count, common_trees, spawn_point, rng, Vector2(12.50, 24.50), false, 0.03, "bark_model", true, 0.15, -1.0, meadow_anchors, meadow_anchors, 0.48, true, true, -99.0, 99.0, 0.18, 33.0, 0.052, 0.14, 2)
 
 	# Tier 5 — Dead contrast trees near cliffs/ridges (8.50 .. 12.00 m tall, compound bark convex).
 	_spawn_solid_group(trees_root, hollow_sphere, eff_dead, dead_trees, spawn_point, rng, Vector2(8.50, 12.00), false, 0.03, "bark_model", true, 0.0, 0.0, anchor_dirs, cliff_anchors, 0.55, true, true, 0.0, 99.0, 0.18, 35.0, 0.052, 0.15, -1)
@@ -193,10 +219,11 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 	_spawn_multimesh_group(flora_root, hollow_sphere, eff_mush, mushrooms, rng, Vector2(0.20, 0.42), false, 0.02, 0.0, 0.0, true, pine_anchors if not pine_anchors.is_empty() else anchor_dirs, 0.88, false, false, [], true, 0.85)
 
 	# Tier 0 — Small pebbles (0.22 .. 0.48 m wide, ~0.05–0.12 m tall).
-	_spawn_multimesh_group(flora_root, hollow_sphere, pebble_count, pebbles, rng, Vector2(0.22, 0.48), true, 0.02, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs, true, 0.85)
+	_spawn_multimesh_group(flora_root, hollow_sphere, eff_pebble, pebbles, rng, Vector2(0.22, 0.48), true, 0.02, 0.0, 0.0, true, anchor_dirs, 0.60, false, false, trail_dirs, true, 0.85)
 
 	# Step 8.4 — Shoreline rocks, reeds, flowers and floating water lily pads/petals.
 	_spawn_shoreline_decor(rocks_root, flora_root, hollow_sphere, spawn_point, rng)
+	_flush_multimesh_pool()
 
 
 func _spawn_shoreline_decor(
@@ -226,9 +253,10 @@ func _spawn_shoreline_decor(
 	if shore_dirs.is_empty():
 		return
 
-	# Half-submerged shoreline boulders & stepping stones (foam wraps around them!).
+	# Half-submerged shoreline boulders & stepping stones batched via MultiMesh + shared RockColliders.
 	var shore_rocks: Array[String] = _existing_paths(["Rock_Medium_1", "Rock_Medium_2", "Rock_Medium_3", "RockPath_Round_Small_1", "RockPath_Round_Wide"])
 	if not shore_rocks.is_empty():
+		var shore_buckets: Dictionary = {}
 		var placed: int = 0
 		var attempts: int = 0
 		while placed < 40 and attempts < 240:
@@ -238,27 +266,26 @@ func _spawn_shoreline_decor(
 			if pos.distance_to(spawn_point) < 6.0:
 				continue
 			var path: String = shore_rocks[rng.randi_range(0, shore_rocks.size() - 1)]
-			var packed: PackedScene = load(path) as PackedScene
-			if packed == null:
-				continue
-			var root: Node3D = Node3D.new()
-			var model: Node3D = packed.instantiate() as Node3D
-			if model == null:
-				continue
-			root.add_child(model)
-			_apply_cached_materials(model, false, 0.0, 0.0, true)
-			if create_colliders:
-				_attach_cached_hitbox(root, model, path, "convex")
 			var target_size: float = rng.randf_range(0.65, 1.35)
 			var is_flat: bool = path.contains("RockPath")
 			var s: float = _compute_scale_for_target(path, target_size, is_flat)
 			var align_k: float = 0.92 if is_flat else 0.58
 			var fp_r: float = target_size * (0.42 if is_flat else 0.32)
 			var base_emb: float = target_size * (0.015 if is_flat else 0.08)
-			root.transform = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3(s, s, s), align_k, fp_r, base_emb)
-			rocks_root.add_child(root)
+			var root_xf: Transform3D = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), Vector3(s, s, s), align_k, fp_r, base_emb)
+			if not shore_buckets.has(path):
+				var arr_s: Array[Transform3D] = []
+				shore_buckets[path] = arr_s
+			(shore_buckets[path] as Array[Transform3D]).append(root_xf)
+			if create_colliders:
+				_append_shared_hitbox(_rock_colliders_body, path, "convex", root_xf)
 			hollow_sphere.register_obstacle(dir, maxf(fp_r * 1.15, 0.55))
 			placed += 1
+		for sp_v: Variant in shore_buckets.keys():
+			var sp: String = str(sp_v)
+			var mm_mesh: ArrayMesh = _extract_batched_mesh(sp, 0.0, 0.0, true, false, false)
+			if mm_mesh != null:
+				_spawn_solid_chunked_mm(rocks_root, "MM_ShoreRock_" + sp.get_file().get_basename(), mm_mesh, shore_buckets[sp] as Array[Transform3D], false, 4.0, 0.0)
 
 	# Tall shoreline reeds/sedges & shore flowers batched via MultiMesh.
 	var reeds: Array[String] = _existing_paths(["Grass_Wispy_Tall", "Plant_1_Big", "Plant_1", "Fern_1"])
@@ -266,11 +293,11 @@ func _spawn_shoreline_decor(
 	var shore_pebbles: Array[String] = _existing_paths(["Pebble_Round_1", "Pebble_Round_2", "Pebble_Round_3", "Pebble_Round_4", "Pebble_Round_5"])
 	var lily_pads: Array[String] = _existing_paths(["Plant_7_Big", "Plant_7", "Petal_1", "Petal_2", "Petal_3"])
 
-	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, reeds, 380, Vector2(0.85, 1.38), false, 0.05, 0.13, true, false, water_r, rng, false)
-	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_flowers, 110, Vector2(0.38, 0.66), false, 0.04, 0.07, true, false, water_r, rng, true)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, reeds, 380, Vector2(0.85, 1.38), false, 0.05, 0.09, true, false, water_r, rng, false)
+	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_flowers, 110, Vector2(0.38, 0.66), false, 0.04, 0.06, true, false, water_r, rng, true)
 	_spawn_shore_multimesh(flora_root, hollow_sphere, shore_dirs, shore_pebbles, 120, Vector2(0.24, 0.52), true, 0.04, 0.0, false, false, water_r, rng, true)
 	if not shallow_dirs.is_empty():
-		_spawn_shore_multimesh(flora_root, hollow_sphere, shallow_dirs, lily_pads, 90, Vector2(0.45, 0.92), true, -0.02, 0.04, true, true, water_r, rng, true)
+		_spawn_shore_multimesh(flora_root, hollow_sphere, shallow_dirs, lily_pads, 90, Vector2(0.45, 0.92), true, -0.02, 0.05, true, true, water_r, rng, true)
 
 
 func _spawn_shore_multimesh(
@@ -476,9 +503,11 @@ func _spawn_solid_group(
 	if asset_paths.is_empty():
 		return
 
+	var buckets: Dictionary = {}
 	var placed: int = 0
 	var attempts: int = 0
 	var max_attempts: int = count * 28
+	var target_col_body: StaticBody3D = _tree_colliders_body if hitbox_mode == "bark_model" else _rock_colliders_body
 
 	while placed < count and attempts < max_attempts:
 		attempts += 1
@@ -509,34 +538,44 @@ func _spawn_solid_group(
 			continue
 
 		var chosen_path: String = asset_paths[rng.randi_range(0, asset_paths.size() - 1)]
-		var packed: PackedScene = load(chosen_path) as PackedScene
-		if packed == null:
-			continue
-
-		var root: Node3D = Node3D.new()
-		var model: Node3D = packed.instantiate() as Node3D
-		if model == null:
-			continue
-		root.add_child(model)
-
 		var autumn_mix: float = autumn_override
 		if autumn_override < 0.0:
 			autumn_mix = 0.75 if (elev > 0.6 and rng.randf() < 0.28) else 0.0
-
-		_apply_cached_materials(model, cast_shadows, wind_strength, autumn_mix, true)
-		if create_colliders and hitbox_mode != "none":
-			_attach_cached_hitbox(root, model, chosen_path, hitbox_mode)
 
 		var s: float = _compute_scale_for_target(chosen_path, target_size, measure_by_width)
 		var scale_vec: Vector3 = Vector3(s, s, s)
 		var fp_r: float = target_size * footprint_ratio
 		var base_emb: float = target_size * embed_ratio
-		root.transform = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), scale_vec, align_to_slope, fp_r, base_emb)
-		parent.add_child(root)
+		var root_xf: Transform3D = hollow_sphere.compute_grounded_transform(dir, rng.randf_range(0.0, TAU), scale_vec, align_to_slope, fp_r, base_emb)
+
+		var b_key: String = "%s|%d|%.2f|%.2f" % [chosen_path, int(cast_shadows), wind_strength, autumn_mix]
+		if not buckets.has(b_key):
+			var xf_arr: Array[Transform3D] = []
+			buckets[b_key] = {
+				"path": chosen_path,
+				"wind": wind_strength,
+				"autumn": autumn_mix,
+				"shadow": cast_shadows,
+				"xforms": xf_arr,
+			}
+		(buckets[b_key]["xforms"] as Array[Transform3D]).append(root_xf)
+
+		if create_colliders and hitbox_mode != "none":
+			_append_shared_hitbox(target_col_body, chosen_path, hitbox_mode, root_xf)
 
 		hollow_sphere.register_obstacle(dir, obs_radius)
 		out_anchors.append(dir)
 		placed += 1
+
+	var vis_end: float = 185.0 if cast_shadows else 135.0
+	var aabb_pad: float = 18.0 if hitbox_mode == "bark_model" else 7.0
+	for b_key_v: Variant in buckets.keys():
+		var rec: Dictionary = buckets[b_key_v] as Dictionary
+		var p_str: String = str(rec["path"])
+		var mm_mesh: ArrayMesh = _extract_batched_mesh(p_str, float(rec["wind"]), float(rec["autumn"]), true, false, false)
+		if mm_mesh == null:
+			continue
+		_spawn_solid_chunked_mm(parent, "MM_Solid_" + p_str.get_file().get_basename(), mm_mesh, rec["xforms"] as Array[Transform3D], bool(rec["shadow"]), aabb_pad, vis_end)
 
 
 func _biome_weight(dir: Vector3, biome_id: int) -> float:
@@ -649,66 +688,116 @@ func _spawn_chunked_multimesh(
 	bucket: Array[Transform3D],
 	aabb_pad: float
 ) -> void:
-	if bucket.is_empty():
+	_queue_multimesh(parent, base_name, mesh, bucket, false, aabb_pad)
+
+
+func _spawn_solid_chunked_mm(
+	parent: Node3D,
+	base_name: String,
+	mesh: ArrayMesh,
+	bucket: Array[Transform3D],
+	cast_shadows: bool,
+	aabb_pad: float,
+	_base_vis_end: float
+) -> void:
+	_queue_multimesh(parent, base_name, mesh, bucket, cast_shadows, aabb_pad)
+
+
+func _queue_multimesh(
+	parent: Node3D,
+	base_name: String,
+	mesh: ArrayMesh,
+	bucket: Array[Transform3D],
+	cast_shadows: bool,
+	aabb_pad: float
+) -> void:
+	if mesh == null or bucket.is_empty():
 		return
-	var split_into_faces: bool = bucket.size() > 60
-	var group_count: int = 6 if split_into_faces else 1
-	var groups: Array = []
-	var group_aabbs: Array[AABB] = []
-	var has_aabb: PackedByteArray = PackedByteArray()
-	groups.resize(group_count)
-	group_aabbs.resize(group_count)
-	has_aabb.resize(group_count)
-	has_aabb.fill(0)
-	for gi: int in range(group_count):
-		var arr: Array[Transform3D] = []
-		groups[gi] = arr
-		group_aabbs[gi] = AABB()
+	var pool_key: String = "%d|%d" % [mesh.get_instance_id(), int(cast_shadows)]
+	if not _mm_pool.has(pool_key):
+		var xf_list: Array[Transform3D] = []
+		_mm_pool[pool_key] = {
+			"parent": parent,
+			"name": base_name,
+			"mesh": mesh,
+			"shadow": cast_shadows,
+			"pad": aabb_pad,
+			"xforms": xf_list,
+		}
+	var rec: Dictionary = _mm_pool[pool_key] as Dictionary
+	var dst: Array[Transform3D] = rec["xforms"] as Array[Transform3D]
+	dst.append_array(bucket)
+	rec["pad"] = maxf(float(rec["pad"]), aabb_pad)
 
-	for xf: Transform3D in bucket:
-		var gi: int = 0
-		if split_into_faces:
-			var p: Vector3 = xf.origin
-			var ax: float = absf(p.x)
-			var ay: float = absf(p.y)
-			var az: float = absf(p.z)
-			if ax >= ay and ax >= az:
-				gi = 0 if p.x >= 0.0 else 1
-			elif ay >= ax and ay >= az:
-				gi = 2 if p.y >= 0.0 else 3
-			else:
-				gi = 4 if p.z >= 0.0 else 5
-		(groups[gi] as Array[Transform3D]).append(xf)
-		if has_aabb[gi] == 0:
-			group_aabbs[gi] = AABB(xf.origin, Vector3.ZERO)
-			has_aabb[gi] = 1
-		else:
-			group_aabbs[gi] = group_aabbs[gi].expand(xf.origin)
 
-	for gi: int in range(group_count):
-		var arr: Array[Transform3D] = groups[gi] as Array[Transform3D]
-		if arr.is_empty():
+func _flush_multimesh_pool() -> void:
+	for pk_v: Variant in _mm_pool.keys():
+		var rec: Dictionary = _mm_pool[pk_v] as Dictionary
+		var parent: Node3D = rec["parent"] as Node3D
+		var arr: Array[Transform3D] = rec["xforms"] as Array[Transform3D]
+		var mesh: ArrayMesh = rec["mesh"] as ArrayMesh
+		if parent == null or mesh == null or arr.is_empty():
 			continue
-		var mm: MultiMesh = MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
-		mm.instance_count = arr.size()
-		for j: int in range(arr.size()):
-			mm.set_instance_transform(j, arr[j])
-		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		mmi.name = base_name if not split_into_faces else "%s_%d" % [base_name, gi]
-		mmi.multimesh = mm
-		mmi.custom_aabb = group_aabbs[gi].grow(aabb_pad)
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if base_name.contains("Pebble") or base_name.contains("Clover") or base_name.contains("Mushroom") or base_name.contains("Flower"):
-			var base_end: float = 74.0
-			mmi.visibility_range_end = base_end * _view_dist_scale
-			_faded_mmis.append({"node": mmi, "base_end": base_end})
-		elif base_name.contains("Bush") or base_name.contains("Fern") or base_name.contains("Shore"):
-			var base_end_b: float = 96.0
-			mmi.visibility_range_end = base_end_b * _view_dist_scale
-			_faded_mmis.append({"node": mmi, "base_end": base_end_b})
-		parent.add_child(mmi)
+		var aabb_pad: float = float(rec["pad"])
+		var base_name: String = str(rec["name"])
+
+		# Split instances into 8 spatial sphere octants so Frustum Culling skips ~65-75% behind camera.
+		var octants: Array = []
+		octants.resize(8)
+		for o: int in range(8):
+			var empty_arr: Array[Transform3D] = []
+			octants[o] = empty_arr
+		for xf: Transform3D in arr:
+			var p: Vector3 = xf.origin
+			var oct: int = (1 if p.x >= 0.0 else 0) | (2 if p.y >= 0.0 else 0) | (4 if p.z >= 0.0 else 0)
+			(octants[oct] as Array[Transform3D]).append(xf)
+
+		for oct: int in range(8):
+			var sub_arr: Array[Transform3D] = octants[oct] as Array[Transform3D]
+			if sub_arr.is_empty():
+				continue
+			var combined: AABB = AABB(sub_arr[0].origin, Vector3.ZERO)
+			var mm: MultiMesh = MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = sub_arr.size()
+			for j: int in range(sub_arr.size()):
+				var xf: Transform3D = sub_arr[j]
+				mm.set_instance_transform(j, xf)
+				combined = combined.expand(xf.origin)
+			var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+			mmi.name = "%s_Oct%d" % [base_name, oct]
+			mmi.multimesh = mm
+			mmi.custom_aabb = combined.grow(aabb_pad)
+			# All static world props use the baked static cubemap shadow atlas; disable runtime shadow passes.
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 0.0
+			parent.add_child(mmi)
+	_mm_pool.clear()
+
+
+func _append_shared_hitbox(target_body: StaticBody3D, asset_path: String, hitbox_mode: String, root_xf: Transform3D) -> void:
+	if target_body == null:
+		return
+	var cache_key: String = "%s|%s" % [hitbox_mode, asset_path]
+	if not _hitbox_cache.has(cache_key):
+		var baked_entries: Array = _build_baked_convex_entries(asset_path)
+		if not baked_entries.is_empty():
+			_hitbox_cache[cache_key] = baked_entries
+		else:
+			var packed: PackedScene = load(asset_path) as PackedScene
+			if packed != null:
+				var temp_m: Node3D = packed.instantiate() as Node3D
+				if temp_m != null:
+					_hitbox_cache[cache_key] = _build_bark_compound_convex(temp_m) if hitbox_mode == "bark_model" else _build_convex_shapes(temp_m)
+					temp_m.free()
+	var entries: Array = _hitbox_cache.get(cache_key, []) as Array
+	for entry_var: Variant in entries:
+		var entry: Dictionary = entry_var as Dictionary
+		var sn: CollisionShape3D = CollisionShape3D.new()
+		sn.shape = entry["shape"] as Shape3D
+		sn.transform = root_xf * (entry["xform"] as Transform3D)
+		target_body.add_child(sn)
 
 
 func _extract_batched_mesh(
@@ -719,6 +808,10 @@ func _extract_batched_mesh(
 	is_foliage_group: bool,
 	enable_dist_fade: bool = true
 ) -> ArrayMesh:
+	var cache_key: String = "%s|%.2f|%.2f|%d|%d|%d" % [asset_path, wind_strength, autumn_mix, int(use_scissor), int(is_foliage_group), int(enable_dist_fade)]
+	if _solid_mesh_cache.has(cache_key):
+		return _solid_mesh_cache[cache_key] as ArrayMesh
+
 	var packed: PackedScene = load(asset_path) as PackedScene
 	if packed == null:
 		return null
@@ -729,35 +822,41 @@ func _extract_batched_mesh(
 
 	var mesh_instances: Array[MeshInstance3D] = []
 	_collect_mesh_instances(temp, mesh_instances)
-	if mesh_instances.is_empty() or mesh_instances[0].mesh == null:
+	if mesh_instances.is_empty():
 		temp.free()
 		return null
 
-	var src_mi: MeshInstance3D = mesh_instances[0]
-	var rel_xform: Transform3D = _relative_transform(temp, src_mi)
-	var mesh_copy: ArrayMesh = ArrayMesh.new()
-	var surface_count: int = src_mi.mesh.get_surface_count()
-
-	for s: int in range(surface_count):
-		var arrays: Array = src_mi.mesh.surface_get_arrays(s)
-		if arrays.is_empty():
+	# Collect EVERY MeshInstance3D surface inside the GLTF (grouped strictly per unique material).
+	var surf_batches: Dictionary = {}
+	for src_mi: MeshInstance3D in mesh_instances:
+		if src_mi.mesh == null:
 			continue
-		if rel_xform != Transform3D.IDENTITY:
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-			if not verts.is_empty():
-				var tv: PackedVector3Array = PackedVector3Array()
-				tv.resize(verts.size())
-				for k: int in range(verts.size()):
-					tv[k] = rel_xform * verts[k]
-				arrays[Mesh.ARRAY_VERTEX] = tv
-		mesh_copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var rel_xform: Transform3D = _relative_transform(temp, src_mi)
+		var surface_count: int = src_mi.mesh.get_surface_count()
+		for s: int in range(surface_count):
+			var src_mat: Material = src_mi.get_active_material(s)
+			var mat: Material = _get_or_create_material(src_mat, wind_strength, autumn_mix, use_scissor, is_foliage_group, enable_dist_fade) if src_mat != null else null
+			var m_key: int = mat.get_instance_id() if mat != null else 0
+			if not surf_batches.has(m_key):
+				var st_new: SurfaceTool = SurfaceTool.new()
+				st_new.begin(Mesh.PRIMITIVE_TRIANGLES)
+				surf_batches[m_key] = {"st": st_new, "mat": mat}
+			(surf_batches[m_key]["st"] as SurfaceTool).append_from(src_mi.mesh, s, rel_xform)
 
-		var src_mat: Material = src_mi.get_active_material(s)
-		if src_mat != null:
-			var mat: Material = _get_or_create_material(src_mat, wind_strength, autumn_mix, use_scissor, is_foliage_group, enable_dist_fade)
-			mesh_copy.surface_set_material(s, mat)
+	var mesh_copy: ArrayMesh = ArrayMesh.new()
+	for m_key_v: Variant in surf_batches.keys():
+		var rec: Dictionary = surf_batches[m_key_v] as Dictionary
+		var st_out: SurfaceTool = rec["st"] as SurfaceTool
+		var surf_idx: int = mesh_copy.get_surface_count()
+		st_out.commit(mesh_copy)
+		var mat_out: Material = rec["mat"] as Material
+		if mat_out != null and surf_idx < mesh_copy.get_surface_count():
+			mesh_copy.surface_set_material(surf_idx, mat_out)
 
 	temp.free()
+	if mesh_copy.get_surface_count() == 0:
+		return null
+	_solid_mesh_cache[cache_key] = mesh_copy
 	return mesh_copy
 
 
@@ -801,7 +900,13 @@ func _get_or_create_material(
 	if mat_name.contains("mushroom") or mat_name.contains("rock") or mat_name.contains("bark"):
 		is_foliage = false
 
-	var cache_key: String = "%s_%.2f_%.2f_%d_%d_%d" % [mat_name, wind_strength, autumn_mix, int(use_scissor), int(is_foliage), int(enable_dist_fade)]
+	var tex_path: String = ""
+	var col_key: String = ""
+	if src_mat is BaseMaterial3D:
+		var bm_k: BaseMaterial3D = src_mat as BaseMaterial3D
+		tex_path = bm_k.albedo_texture.resource_path if bm_k.albedo_texture != null else ""
+		col_key = bm_k.albedo_color.to_html(true)
+	var cache_key: String = "%s|%s|%s_%.2f_%.2f_%d_%d_%d" % [mat_name, tex_path, col_key, wind_strength, autumn_mix, int(use_scissor), int(is_foliage), int(enable_dist_fade)]
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as Material
 
@@ -819,6 +924,7 @@ func _get_or_create_material(
 		smat.set_shader_parameter("wind_strength", wind_strength if wind_strength > 0.0 else 0.09)
 		smat.set_shader_parameter("wind_height_factor", 0.25 if mat_name.contains("leaves") or mat_name.contains("leaf") else 0.72)
 		smat.set_shader_parameter("use_distance_fade", 1.0 if enable_dist_fade else 0.0)
+		smat.set_shader_parameter("fade_dist_scale", _view_dist_scale)
 		out_mat = smat
 	elif src_mat is BaseMaterial3D:
 		var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
@@ -839,7 +945,28 @@ func _get_or_create_material(
 			rock_mat.normal_enabled = true
 			rock_mat.normal_texture = _rock_normal_tex
 			rock_mat.normal_scale = 0.25
-		out_mat = dup
+		if _toon_shader != null and dup is StandardMaterial3D:
+			var sm_dup: StandardMaterial3D = dup as StandardMaterial3D
+			var fb_norm: Texture2D = sm_dup.normal_texture if sm_dup.normal_enabled else null
+			var n_str: float = clampf(sm_dup.normal_scale * 0.65, 0.0, 0.45) if fb_norm != null else 0.0
+			out_mat = ToonMaterialHelper.create_toon_material(
+				_toon_shader,
+				sm_dup,
+				_material_cache,
+				"ps_toon|" + cache_key,
+				Color.WHITE,
+				Color(0.24, 0.36, 0.54, 1.0),
+				Color(0.95, 0.90, 0.72, 1.0),
+				0.18,
+				3.0,
+				fb_norm,
+				n_str,
+				false,
+				0.0,
+				0.06
+			)
+		else:
+			out_mat = dup
 
 	_material_cache[cache_key] = out_mat
 	return out_mat

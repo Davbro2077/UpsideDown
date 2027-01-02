@@ -1,4 +1,4 @@
-class_name ShooterPropSpawner
+﻿class_name ShooterPropSpawner
 extends Node3D
 
 signal crate_broken_sfx
@@ -6,42 +6,18 @@ signal barrel_exploded_sfx
 signal pickup_collected(bonus_points: int)
 signal weapon_picked_up(weapon_idx: int)
 signal authoritative_barrel_exploded(origin: Vector3, up_dir: Vector3, blast_radius: float, attacker_peer_id: int)
+signal authoritative_energy_collected(collector_peer_id: int, heal_amount: float)
 
 @export var hollow_sphere_path: NodePath
 @export var scatter_seed: int = 707
 @export var spawn_clear_radius: float = 9.0
-@export var static_cover_count: int = 22
 @export var supply_crate_count: int = 26
 @export var explosive_barrel_count: int = 16
 @export var crate_respawn_delay: float = 15.0
 @export var barrel_respawn_delay: float = 18.0
-@export var weapon_pad_count: int = 9
+@export var weapon_pad_count: int = 6
 @export var weapon_respawn_delay: float = 20.0
 @export var min_elevation: float = -1.45
-
-const COVER_MODELS: Array[String] = [
-	"res://assets/models/props/kenney_survival/box-large.glb",
-	"res://assets/models/props/kenney_survival/box.glb",
-	"res://assets/models/props/kenney_survival/fence-fortified.glb",
-	"res://assets/models/props/kenney_survival/metal-panel-screws-half.glb",
-	"res://assets/models/props/kenney_space/barrels_rail.glb",
-	"res://assets/models/props/kenney_space/barrels.glb",
-	"res://assets/models/weapons/kenney_blaster/crate-wide.glb",
-	"res://assets/models/props/post_apoc/road_barrier.glb",
-	"res://assets/models/props/post_apoc/sofa_damaged.glb",
-	"res://assets/models/props/post_apoc/bathtub_prop.glb",
-]
-
-const POST_APOC_CAMP_PROPS: Array[Dictionary] = [
-	{"path": "res://assets/models/props/post_apoc/road_barrier.glb", "h": 1.32, "off": Vector2(0.0, 2.3), "yaw": 0.0},
-	{"path": "res://assets/models/props/post_apoc/pallet_cluster.glb", "h": 0.55, "off": Vector2(-1.9, 0.9), "yaw": 0.4},
-	{"path": "res://assets/models/props/post_apoc/sleeping_bag.glb", "h": 0.32, "off": Vector2(0.4, -0.7), "yaw": 0.9},
-	{"path": "res://assets/models/props/post_apoc/table_wood.glb", "h": 0.92, "off": Vector2(2.0, -0.4), "yaw": -0.35},
-	{"path": "res://assets/models/props/post_apoc/shelf_metal.glb", "h": 1.95, "off": Vector2(-2.2, -1.6), "yaw": 0.55},
-	{"path": "res://assets/models/props/post_apoc/jerry_can.glb", "h": 0.62, "off": Vector2(1.1, 1.8), "yaw": 1.2},
-	{"path": "res://assets/models/props/post_apoc/medpack.glb", "h": 0.42, "off": Vector2(1.75, -0.15), "yaw": 0.25},
-	{"path": "res://assets/models/props/post_apoc/sharpened_stick.glb", "h": 1.55, "off": Vector2(-1.2, 2.4), "yaw": 0.2},
-]
 
 const CRATE_MODELS: Array[String] = [
 	"res://assets/models/weapons/kenney_blaster/crate-small.glb",
@@ -60,7 +36,6 @@ const BARREL_MODELS: Array[String] = [
 var _hollow_sphere: HollowSphere = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _spawn_point: Vector3 = Vector3.ZERO
-var _static_root: Node3D = null
 var _dynamic_root: Node3D = null
 var _pickups_root: Node3D = null
 var _weapons_root: Node3D = null
@@ -76,11 +51,13 @@ var _world_sync_requested: bool = false
 var _packed_cache: Dictionary = {}
 var _aabb_cache: Dictionary = {}
 var _mat_cache: Dictionary = {}
-var _shape_cache: Dictionary = {}
 var _convex_cache: Dictionary = {}
 var _baked_colliders: Dictionary = {}
 var _prop_normal_tex: Texture2D = null
 var _toon_shader: Shader = null
+const DESTRUCTIBLE_PROP_PREFAB_PATH: String = "res://scenes/prefabs/destructible_prop_prefab.tscn"
+
+var _destructible_prefab_packed: PackedScene = null
 var _prop_pool: Dictionary = {}
 
 
@@ -97,39 +74,61 @@ func get_weapon_pad_positions() -> Array[Vector3]:
 	return out
 
 
+var _available_weapon_pickups_cache: Array[Dictionary] = []
+var _weapon_pickups_cache_dirty: bool = true
+var _expired_energy_ids: Array[int] = []
+var _nm_ref: Node = null
+
+
 func get_available_weapon_pickups() -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	for rec_var: Variant in _weapon_pads.values():
-		var rec: Dictionary = rec_var as Dictionary
-		if bool(rec.get("available", false)):
-			var xf: Transform3D = rec["xf"] as Transform3D
-			out.append({"pos": xf.origin, "weapon_idx": int(rec["weapon_idx"])})
-	return out
+	if _weapon_pickups_cache_dirty:
+		_weapon_pickups_cache_dirty = false
+		_available_weapon_pickups_cache.clear()
+		for rec_var: Variant in _weapon_pads.values():
+			var rec: Dictionary = rec_var as Dictionary
+			if bool(rec.get("available", false)):
+				var xf: Transform3D = rec["xf"] as Transform3D
+				_available_weapon_pickups_cache.append({"pos": xf.origin, "weapon_idx": int(rec["weapon_idx"])})
+	return _available_weapon_pickups_cache
+
+
+func get_street_prop_counts() -> Dictionary:
+	return {
+		"static_nodes": 0,
+		"destructibles": _destructible_slots.size(),
+		"total_street": _destructible_slots.size(),
+		"weapon_pads": _weapon_pads.size(),
+	}
 
 
 func _get_map_index() -> int:
-	var nm: Node = get_node_or_null("/root/NetworkManager")
-	if nm != null:
-		return clampi(int(nm.call("get_active_map_index")), 0, 1)
+	if _nm_ref == null:
+		_nm_ref = get_node_or_null("/root/NetworkManager")
+	if _nm_ref != null:
+		return clampi(int(_nm_ref.call("get_active_map_index")), 0, 1)
 	return 0
 
 
 func _is_online() -> bool:
-	var nm: Node = get_node_or_null("/root/NetworkManager")
-	return nm != null and bool(nm.call("is_online"))
+	if _nm_ref == null:
+		_nm_ref = get_node_or_null("/root/NetworkManager")
+	return _nm_ref != null and bool(_nm_ref.call("is_online"))
 
 
 func _is_authority_host() -> bool:
-	var nm: Node = get_node_or_null("/root/NetworkManager")
-	return nm == null or (not bool(nm.call("is_online"))) or bool(nm.call("is_host"))
+	if _nm_ref == null:
+		_nm_ref = get_node_or_null("/root/NetworkManager")
+	return _nm_ref == null or (not bool(_nm_ref.call("is_online"))) or bool(_nm_ref.call("is_host"))
 
 
 func _get_local_peer_id() -> int:
-	var nm: Node = get_node_or_null("/root/NetworkManager")
-	return int(nm.call("get_local_peer_id")) if nm != null else 1
+	if _nm_ref == null:
+		_nm_ref = get_node_or_null("/root/NetworkManager")
+	return int(_nm_ref.call("get_local_peer_id")) if _nm_ref != null else 1
 
 
 func _ready() -> void:
+	_nm_ref = get_node_or_null("/root/NetworkManager")
 	_hollow_sphere = get_node_or_null(hollow_sphere_path) as HollowSphere
 	if _hollow_sphere == null:
 		push_warning("ShooterPropSpawner: HollowSphere not found at %s" % hollow_sphere_path)
@@ -140,10 +139,6 @@ func _ready() -> void:
 
 	_load_baked_assets()
 	_build_prop_pool()
-
-	_static_root = Node3D.new()
-	_static_root.name = "StaticCover"
-	add_child(_static_root)
 
 	_dynamic_root = Node3D.new()
 	_dynamic_root.name = "Destructibles"
@@ -159,8 +154,6 @@ func _ready() -> void:
 
 	_spawn_point = _hollow_sphere.get_pole_spawn_point()
 	_rng.seed = _eff_seed
-	_spawn_post_apoc_landmarks()
-	_spawn_static_cover()
 	_generate_destructible_slots()
 	_build_weapon_pads()
 	reset_props()
@@ -176,7 +169,7 @@ func _process(delta: float) -> void:
 		return
 
 	# Tick chain detonations and respawns for destructibles
-	for pid_var: Variant in _destructible_slots.keys():
+	for pid_var: Variant in _destructible_slots:
 		var slot: Dictionary = _destructible_slots[pid_var] as Dictionary
 		if bool(slot["alive"]):
 			var chain_t: float = float(slot.get("chain_rem", -1.0))
@@ -193,7 +186,7 @@ func _process(delta: float) -> void:
 				_host_respawn_prop(int(pid_var))
 
 	# Tick weapon pad respawns
-	for wid_var: Variant in _weapon_pads.keys():
+	for wid_var: Variant in _weapon_pads:
 		var pad_rec: Dictionary = _weapon_pads[wid_var] as Dictionary
 		if not bool(pad_rec["available"]):
 			var wr: float = float(pad_rec.get("respawn_rem", 0.0)) - delta
@@ -202,15 +195,16 @@ func _process(delta: float) -> void:
 				_host_respawn_weapon_pad(int(wid_var))
 
 	# Tick energy pickup TTL
-	var expired_ids: Array[int] = []
-	for eid_var: Variant in _energy_pickups.keys():
-		var e_rec: Dictionary = _energy_pickups[eid_var] as Dictionary
-		var ttl: float = float(e_rec.get("ttl", 0.0)) - delta
-		e_rec["ttl"] = ttl
-		if ttl <= 0.0:
-			expired_ids.append(int(eid_var))
-	for ex_id: int in expired_ids:
-		_host_despawn_energy_pickup(ex_id)
+	if not _energy_pickups.is_empty():
+		_expired_energy_ids.clear()
+		for eid_var: Variant in _energy_pickups:
+			var e_rec: Dictionary = _energy_pickups[eid_var] as Dictionary
+			var ttl: float = float(e_rec.get("ttl", 0.0)) - delta
+			e_rec["ttl"] = ttl
+			if ttl <= 0.0:
+				_expired_energy_ids.append(int(eid_var))
+		for ex_id: int in _expired_energy_ids:
+			_host_despawn_energy_pickup(ex_id)
 
 
 func _load_baked_assets() -> void:
@@ -224,6 +218,8 @@ func _load_baked_assets() -> void:
 		_prop_normal_tex = load(PROP_NORMAL_PATH) as Texture2D
 	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
 		_toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
+	if ResourceLoader.exists(DESTRUCTIBLE_PROP_PREFAB_PATH):
+		_destructible_prefab_packed = load(DESTRUCTIBLE_PROP_PREFAB_PATH) as PackedScene
 
 
 func _build_prop_pool() -> void:
@@ -316,17 +312,19 @@ func reset_props() -> void:
 		var wnode: WeaponPickup = pad_rec.get("node") as WeaponPickup
 		if is_instance_valid(wnode):
 			wnode.set_available(true, false)
+	_weapon_pickups_cache_dirty = true
 
 
 func _generate_destructible_slots() -> void:
 	_destructible_slots.clear()
 	_rng.seed = _eff_seed + 19
+	var eff_crates: int = 14 if _is_night_map else supply_crate_count
+	var eff_barrels: int = 10 if _is_night_map else explosive_barrel_count
 	var next_id: int = 1
-	for _i: int in range(supply_crate_count):
+	for _i: int in range(eff_crates):
 		next_id = _register_destructible_slot(next_id, DestructibleProp.PropKind.SUPPLY_CRATE, false)
-	for _i: int in range(explosive_barrel_count):
-		var near_cover: bool = _rng.randf() < 0.60
-		next_id = _register_destructible_slot(next_id, DestructibleProp.PropKind.EXPLOSIVE_BARREL, near_cover)
+	for _i: int in range(eff_barrels):
+		next_id = _register_destructible_slot(next_id, DestructibleProp.PropKind.EXPLOSIVE_BARREL, false)
 
 
 func _register_destructible_slot(next_id: int, kind: int, prefer_cover_cluster: bool) -> int:
@@ -353,7 +351,7 @@ func _register_destructible_slot(next_id: int, kind: int, prefer_cover_cluster: 
 		var surface_pos: Vector3 = hit["pos"] as Vector3
 		if surface_pos.distance_to(_spawn_point) < spawn_clear_radius:
 			continue
-		if not _hollow_sphere.is_space_free(dir, 0.90):
+		if not _hollow_sphere.is_space_free(dir, 1.15):
 			continue
 		chosen_dir = dir
 		found = true
@@ -382,10 +380,11 @@ func _register_destructible_slot(next_id: int, kind: int, prefer_cover_cluster: 
 	}
 	next_id += 1
 
-	# Occasionally place a partner explosive barrel nearby for chain reactions.
-	if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL and _rng.randf() < 0.35:
-		var mate_dir: Vector3 = (chosen_dir + xf.basis.x * 0.022).normalized()
-		if _is_valid_land_dir(mate_dir) and float(_hollow_sphere.get_exact_surface_hit(mate_dir)["slope_deg"]) <= 24.0:
+	# Occasionally place a partner explosive barrel nearby for chain reactions (disabled on clean Night streets).
+	var mate_dir_placed: Vector3 = Vector3.ZERO
+	if (not _is_night_map) and kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL and _rng.randf() < 0.35:
+		var mate_dir: Vector3 = (chosen_dir + xf.basis.x * 0.026).normalized()
+		if _is_valid_land_dir(mate_dir) and float(_hollow_sphere.get_exact_surface_hit(mate_dir)["slope_deg"]) <= 24.0 and _hollow_sphere.is_space_free(mate_dir, 1.05):
 			var mate_xf: Transform3D = _hollow_sphere.compute_grounded_transform(mate_dir, _rng.randf_range(0.0, TAU), Vector3.ONE, 0.94, 0.45, 0.03)
 			_destructible_slots[next_id] = {
 				"kind": DestructibleProp.PropKind.EXPLOSIVE_BARREL,
@@ -400,7 +399,11 @@ func _register_destructible_slot(next_id: int, kind: int, prefer_cover_cluster: 
 				"last_attacker": 0,
 				"node": null,
 			}
+			mate_dir_placed = mate_dir
 			next_id += 1
+	_hollow_sphere.register_obstacle(chosen_dir, 1.15)
+	if mate_dir_placed.length_squared() > 0.5:
+		_hollow_sphere.register_obstacle(mate_dir_placed, 1.05)
 	return next_id
 
 
@@ -412,7 +415,7 @@ func _instantiate_destructible_slot(p_id: int) -> void:
 	if is_instance_valid(old_n):
 		old_n.queue_free()
 
-	var prop: DestructibleProp = DestructibleProp.new()
+	var prop: DestructibleProp = (_destructible_prefab_packed.instantiate() as DestructibleProp) if _destructible_prefab_packed != null else DestructibleProp.new()
 	prop.name = "Destructible_%d" % p_id
 	prop.prop_id = p_id
 	prop.network_controlled = true
@@ -455,51 +458,89 @@ func _build_weapon_pads() -> void:
 	var rng_w: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng_w.seed = _eff_seed + 311
 	var weapon_cycle: Array[int] = [3, 4, 5]
-	var pad_positions: Array[Vector3] = []
-	var placed: int = 0
+	var candidates: Array[Dictionary] = []
 	var attempts: int = 0
 
-	while placed < weapon_pad_count and attempts < 850:
+	# Build a deterministic pool of valid open ground spots using local rng_w.
+	while candidates.size() < 240 and attempts < 1100:
 		attempts += 1
-		var dir: Vector3 = _random_dir()
-		if _hollow_sphere.is_underwater_at(dir, 0.45):
+		var u: float = rng_w.randf_range(-1.0, 1.0)
+		var phi: float = rng_w.randf_range(0.0, TAU)
+		var rad: float = sqrt(maxf(0.0, 1.0 - u * u))
+		var dir: Vector3 = Vector3(cos(phi) * rad, u, sin(phi) * rad).normalized()
+		if _hollow_sphere.is_underwater_at(dir, 0.50):
 			continue
 		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
-		var max_slope: float = 15.5 if attempts < 450 else 22.0
-		if float(hit["slope_deg"]) > max_slope:
+		if float(hit["slope_deg"]) > 17.5:
 			continue
 		var surf_pos: Vector3 = hit["pos"] as Vector3
-		# Prefer open arid plazas & trails on early attempts so pedestals stand in plain sight.
-		if attempts < 360:
-			var arid_v: float = _hollow_sphere.get_arid_mask_at(dir)
-			var trail_v: float = _hollow_sphere.get_trail_mask_at(dir)
-			if arid_v < 0.16 and trail_v < 0.20:
-				continue
-
-		var too_close: bool = false
-		var min_pad_d: float = 24.0 if attempts < 450 else 16.0
-		for pp: Vector3 in pad_positions:
-			if surf_pos.distance_to(pp) < min_pad_d:
-				too_close = true
+		var near_static: bool = false
+		for bp: Vector3 in building_positions:
+			if surf_pos.distance_to(bp) < 6.5:
+				near_static = true
 				break
-		if not too_close:
-			for bp: Vector3 in building_positions:
-				if surf_pos.distance_to(bp) < 5.5:
-					too_close = true
-					break
-		if not too_close:
+		if not near_static:
 			for gp: Vector3 in geyser_positions:
-				if surf_pos.distance_to(gp) < 5.0:
-					too_close = true
+				if surf_pos.distance_to(gp) < 6.0:
+					near_static = true
 					break
-		if too_close:
+		if near_static or not _hollow_sphere.is_space_free(dir, 1.85):
 			continue
-		if attempts < 500 and not _hollow_sphere.is_space_free(dir, 1.85):
-			continue
+		var open_score: float = _hollow_sphere.get_arid_mask_at(dir) + _hollow_sphere.get_trail_mask_at(dir)
+		candidates.append({"dir": dir, "pos": surf_pos, "open_score": open_score, "used": false})
 
+	# Farthest-point / max-min dispersion across the sphere (same-weapon pairs penalized 0.72x).
+	var placed_records: Array[Dictionary] = []
+	var placed: int = 0
+	while placed < weapon_pad_count and not candidates.is_empty():
 		var w_idx: int = weapon_cycle[placed % weapon_cycle.size()]
-		var xf: Transform3D = _hollow_sphere.compute_grounded_transform(dir, rng_w.randf_range(0.0, TAU), Vector3.ONE, 0.92, 0.85, 0.04)
-		var wp: WeaponPickup = WeaponPickup.new()
+		var best_ci: int = -1
+		var best_metric: float = -1.0
+		if placed == 0:
+			var limit_first: int = mini(candidates.size(), 60)
+			for ci: int in range(limit_first):
+				var c_rec: Dictionary = candidates[ci] as Dictionary
+				var sc: float = float(c_rec["open_score"])
+				if sc > best_metric:
+					best_metric = sc
+					best_ci = ci
+		else:
+			for ci: int in range(candidates.size()):
+				var c_rec: Dictionary = candidates[ci] as Dictionary
+				if bool(c_rec["used"]):
+					continue
+				var c_pos: Vector3 = c_rec["pos"] as Vector3
+				var min_d: float = 9999.0
+				for pr: Dictionary in placed_records:
+					var d: float = c_pos.distance_to(pr["pos"] as Vector3)
+					if int(pr["weapon_idx"]) == w_idx:
+						d *= 0.72
+					if d < min_d:
+						min_d = d
+				var tie_break: float = float(c_rec["open_score"]) * 0.8
+				var metric: float = min_d + tie_break
+				if metric > best_metric:
+					best_metric = metric
+					best_ci = ci
+		if best_ci < 0:
+			break
+		var chosen: Dictionary = candidates[best_ci] as Dictionary
+		chosen["used"] = true
+		candidates[best_ci] = chosen
+		var chosen_dir: Vector3 = chosen["dir"] as Vector3
+		var chosen_pos: Vector3 = chosen["pos"] as Vector3
+		var xf: Transform3D = _hollow_sphere.compute_grounded_transform(chosen_dir, rng_w.randf_range(0.0, TAU), Vector3.ONE, 0.92, 0.85, 0.04)
+		var wp: WeaponPickup = null
+		const WP_PREFAB_PATH: String = "res://scenes/prefabs/weapon_pickup_prefab.tscn"
+		if ResourceLoader.exists(WP_PREFAB_PATH):
+			var wp_packed: PackedScene = load(WP_PREFAB_PATH) as PackedScene
+			if wp_packed != null:
+				var inst_wp: Area3D = wp_packed.instantiate() as Area3D
+				if inst_wp != null:
+					inst_wp.set_script(WeaponPickup)
+					wp = inst_wp as WeaponPickup
+		if wp == null:
+			wp = WeaponPickup.new()
 		wp.name = "WeaponPickup_%d" % placed
 		wp.pad_id = placed
 		wp.weapon_idx = w_idx
@@ -515,8 +556,9 @@ func _build_weapon_pads() -> void:
 			"respawn_rem": 0.0,
 			"node": wp,
 		}
-		pad_positions.append(surf_pos)
-		_hollow_sphere.register_obstacle(dir, 1.95)
+		_weapon_pickups_cache_dirty = true
+		placed_records.append({"pos": chosen_pos, "weapon_idx": w_idx})
+		_hollow_sphere.register_obstacle(chosen_dir, 2.05)
 		placed += 1
 
 
@@ -549,6 +591,7 @@ func _host_try_claim_weapon(collector_peer_id: int, pad_id: int) -> void:
 		return
 	pad_rec["available"] = false
 	pad_rec["respawn_rem"] = weapon_respawn_delay
+	_weapon_pickups_cache_dirty = true
 	_apply_weapon_claimed(pad_id, collector_peer_id)
 	if _is_online():
 		_rpc_weapon_claimed.rpc(pad_id, collector_peer_id)
@@ -559,6 +602,7 @@ func _apply_weapon_claimed(pad_id: int, collector_peer_id: int) -> void:
 		return
 	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
 	pad_rec["available"] = false
+	_weapon_pickups_cache_dirty = true
 	var wnode: WeaponPickup = pad_rec.get("node") as WeaponPickup
 	if is_instance_valid(wnode):
 		wnode.set_available(false, true)
@@ -572,6 +616,7 @@ func _host_respawn_weapon_pad(pad_id: int) -> void:
 	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
 	pad_rec["available"] = true
 	pad_rec["respawn_rem"] = 0.0
+	_weapon_pickups_cache_dirty = true
 	_apply_weapon_respawned(pad_id)
 	if _is_online():
 		_rpc_weapon_respawned.rpc(pad_id)
@@ -582,6 +627,7 @@ func _apply_weapon_respawned(pad_id: int) -> void:
 		return
 	var pad_rec: Dictionary = _weapon_pads[pad_id] as Dictionary
 	pad_rec["available"] = true
+	_weapon_pickups_cache_dirty = true
 	var wnode: WeaponPickup = pad_rec.get("node") as WeaponPickup
 	if is_instance_valid(wnode):
 		wnode.set_available(true, true)
@@ -711,6 +757,7 @@ func _host_try_collect_energy(collector_peer_id: int, eid: int) -> void:
 	_apply_energy_collected(eid, collector_peer_id)
 	if _is_online():
 		_rpc_energy_collected.rpc(eid, collector_peer_id)
+		authoritative_energy_collected.emit(collector_peer_id, 35.0)
 
 
 func _apply_energy_collected(eid: int, collector_peer_id: int) -> void:
@@ -857,204 +904,10 @@ func _rpc_apply_world_sync(dead_ids: Array, taken_pads: Array, energy_arr: Array
 			var wn: WeaponPickup = pad_rec.get("node") as WeaponPickup
 			if is_instance_valid(wn):
 				wn.set_available(false, false)
+	_weapon_pickups_cache_dirty = true
 	for e_var: Variant in energy_arr:
 		var er: Dictionary = e_var as Dictionary
 		_spawn_energy_pickup_synced(int(er["id"]), er["pos"] as Vector3, er["up"] as Vector3)
-
-
-func _spawn_post_apoc_landmarks() -> void:
-	if _hollow_sphere == null or _static_root == null:
-		return
-
-	var placed_camps: int = 0
-	var attempts: int = 0
-	while placed_camps < 4 and attempts < 140:
-		attempts += 1
-		var dir: Vector3 = _random_dir()
-		if not _is_valid_land_dir(dir):
-			continue
-		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
-		if float(hit["slope_deg"]) > 16.0:
-			continue
-		var surf_pos: Vector3 = hit["pos"] as Vector3
-		if surf_pos.distance_to(_spawn_point) < 16.0:
-			continue
-		if not _hollow_sphere.is_space_free(dir, 4.8):
-			continue
-
-		var up: Vector3 = -dir
-		var ref_axis: Vector3 = Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
-		var right: Vector3 = ref_axis.cross(up).normalized()
-		var fwd: Vector3 = up.cross(right).normalized()
-		var camp_yaw: float = _rng.randf_range(0.0, TAU)
-		var camp_basis: Basis = Basis(right, up, fwd).rotated(up, camp_yaw)
-
-		for entry: Dictionary in POST_APOC_CAMP_PROPS:
-			var p_path: String = entry["path"] as String
-			if not ResourceLoader.exists(p_path):
-				continue
-			var off2: Vector2 = entry["off"] as Vector2
-			var h_val: float = float(entry["h"])
-			var local_off: Vector3 = camp_basis.x * off2.x + camp_basis.z * off2.y
-			var prop_dir: Vector3 = (dir + local_off / maxf(_hollow_sphere.sphere_radius, 10.0)).normalized()
-			if _hollow_sphere.is_underwater_at(prop_dir, 0.14):
-				continue
-			var built: Dictionary = _build_static_cover_body(p_path, h_val)
-			if built.is_empty():
-				continue
-			var prop_body: StaticBody3D = built["body"] as StaticBody3D
-			var fp_r: float = float(built["footprint_r"])
-			prop_body.transform = _hollow_sphere.compute_grounded_transform(prop_dir, camp_yaw + float(entry["yaw"]), Vector3.ONE, 0.92, fp_r, 0.025)
-			_static_root.add_child(prop_body)
-			_hollow_sphere.register_obstacle(prop_dir, maxf(fp_r + 0.15, 0.45))
-
-		_hollow_sphere.register_obstacle(dir, 3.6)
-		_cover_anchors.append(dir)
-		placed_camps += 1
-
-
-func _spawn_static_cover() -> void:
-	if _hollow_sphere == null or _static_root == null:
-		return
-
-	var valid_covers: Array[String] = _filter_existing(COVER_MODELS)
-	if valid_covers.is_empty():
-		return
-
-	var placed: int = 0
-	var attempts: int = 0
-	while placed < static_cover_count and attempts < static_cover_count * 24:
-		attempts += 1
-		var dir: Vector3 = _random_dir()
-		if not _is_valid_land_dir(dir):
-			continue
-
-		# Prefer trail borders and tactical meadow lanes.
-		var trail: float = _hollow_sphere.get_trail_mask_at(dir)
-		if trail > 0.52 and _rng.randf() < 0.85:
-			continue
-
-		var hit: Dictionary = _hollow_sphere.get_exact_surface_hit(dir)
-		if float(hit["slope_deg"]) > 23.0:
-			continue
-		var surface_pos: Vector3 = hit["pos"] as Vector3
-		if surface_pos.distance_to(_spawn_point) < spawn_clear_radius:
-			continue
-		if not _hollow_sphere.is_space_free(dir, 1.65):
-			continue
-
-		var chosen_path: String = valid_covers[_rng.randi_range(0, valid_covers.size() - 1)]
-		var target_h: float = _rng.randf_range(1.28, 1.50)
-		var built: Dictionary = _build_static_cover_body(chosen_path, target_h)
-		if built.is_empty():
-			continue
-		var cover_node: StaticBody3D = built["body"] as StaticBody3D
-		var fp_r: float = float(built["footprint_r"])
-		var yaw: float = _rng.randf_range(0.0, TAU)
-		cover_node.transform = _hollow_sphere.compute_grounded_transform(dir, yaw, Vector3.ONE, 0.94, fp_r, 0.03)
-		_static_root.add_child(cover_node)
-		_hollow_sphere.register_obstacle(dir, maxf(fp_r + 0.55, 1.55))
-		_cover_anchors.append(dir)
-
-		# Harmonious micro-composition: place a companion crate beside cargo cover.
-		if chosen_path.contains("box") and _rng.randf() < 0.45:
-			var side_dir: Vector3 = (dir + cover_node.transform.basis.x * 0.028).normalized()
-			if _is_valid_land_dir(side_dir) and float(_hollow_sphere.get_exact_surface_hit(side_dir)["slope_deg"]) <= 24.0:
-				var extra_h: float = _rng.randf_range(1.05, 1.32)
-				var extra_built: Dictionary = _build_static_cover_body(chosen_path, extra_h)
-				if not extra_built.is_empty():
-					var extra_node: StaticBody3D = extra_built["body"] as StaticBody3D
-					var e_fp: float = float(extra_built["footprint_r"])
-					extra_node.transform = _hollow_sphere.compute_grounded_transform(side_dir, yaw + _rng.randf_range(-0.35, 0.35), Vector3.ONE, 0.94, e_fp, 0.03)
-					_static_root.add_child(extra_node)
-					_hollow_sphere.register_obstacle(side_dir, maxf(e_fp + 0.35, 1.15))
-
-		placed += 1
-
-
-func _build_static_cover_body(asset_path: String, target_h: float) -> Dictionary:
-	var packed: PackedScene = _get_cached_packed(asset_path)
-	if packed == null:
-		return {}
-	var model: Node3D = packed.instantiate() as Node3D
-	if model == null:
-		return {}
-
-	var body: StaticBody3D = StaticBody3D.new()
-	body.collision_layer = 2
-	body.collision_mask = 0
-	body.add_child(model)
-	_fix_static_materials(model)
-
-	var raw_aabb: AABB = _get_cached_aabb(asset_path, model)
-	var raw_h: float = maxf(raw_aabb.size.y, 0.05)
-	var s: float = target_h / raw_h
-	var center: Vector3 = (raw_aabb.position + raw_aabb.size * 0.5) * s
-	var model_offset: Vector3 = Vector3(-center.x, -raw_aabb.position.y * s, -center.z)
-	model.scale = Vector3.ONE * s
-	model.position = model_offset
-
-	var convex_entries: Array = _get_cached_convex_entries(asset_path, model)
-	for entry_var: Variant in convex_entries:
-		var entry: Dictionary = entry_var as Dictionary
-		var col: CollisionShape3D = CollisionShape3D.new()
-		col.shape = entry["shape"] as Shape3D
-		var rel_xf: Transform3D = entry["xform"] as Transform3D
-		col.transform = Transform3D(rel_xf.basis.scaled(Vector3.ONE * s), model_offset + rel_xf.origin * s)
-		body.add_child(col)
-
-	var fp_r: float = maxf(raw_aabb.size.x, raw_aabb.size.z) * s * 0.5
-	return {"body": body, "footprint_r": fp_r}
-
-
-func _get_cached_convex_entries(asset_path: String, model: Node3D) -> Array:
-	if _shape_cache.has(asset_path):
-		return _shape_cache[asset_path] as Array
-
-	var out: Array = []
-	if _baked_colliders.has(asset_path) and _baked_colliders[asset_path] is Array:
-		for hull_var: Variant in (_baked_colliders[asset_path] as Array):
-			if not (hull_var is Array):
-				continue
-			var hull_arr: Array = hull_var as Array
-			if hull_arr.size() < 4:
-				continue
-			var pts: PackedVector3Array = PackedVector3Array()
-			pts.resize(hull_arr.size())
-			for i: int in range(hull_arr.size()):
-				var p: Array = hull_arr[i] as Array
-				pts[i] = Vector3(float(p[0]), float(p[1]), float(p[2]))
-			var baked_shape: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
-			baked_shape.points = pts
-			out.append({
-				"shape": baked_shape,
-				"xform": Transform3D.IDENTITY,
-			})
-		if not out.is_empty():
-			_shape_cache[asset_path] = out
-			return out
-
-	var list: Array[MeshInstance3D] = []
-	_collect_meshes(model, list)
-	for mi: MeshInstance3D in list:
-		if mi.mesh == null:
-			continue
-		var convex: ConvexPolygonShape3D = mi.mesh.create_convex_shape(true, true)
-		if convex != null:
-			out.append({
-				"shape": convex,
-				"xform": _rel_transform(model, mi),
-			})
-
-	if out.is_empty():
-		var box: BoxShape3D = BoxShape3D.new()
-		box.size = Vector3.ONE
-		out.append({
-			"shape": box,
-			"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.5, 0.0)),
-		})
-	_shape_cache[asset_path] = out
-	return out
 
 
 func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
@@ -1093,7 +946,7 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 	if not found:
 		return
 
-	var prop: DestructibleProp = DestructibleProp.new()
+	var prop: DestructibleProp = (_destructible_prefab_packed.instantiate() as DestructibleProp) if _destructible_prefab_packed != null else DestructibleProp.new()
 	prop.kind = kind
 	prop.asset_path = models[_rng.randi_range(0, models.size() - 1)] if not models.is_empty() else ""
 	prop.resource_pool = _prop_pool
@@ -1112,7 +965,7 @@ func _spawn_destructible(kind: int, prefer_cover_cluster: bool) -> void:
 	if kind == DestructibleProp.PropKind.EXPLOSIVE_BARREL and _rng.randf() < 0.35:
 		var mate_dir: Vector3 = (chosen_dir + prop.transform.basis.x * 0.022).normalized()
 		if _is_valid_land_dir(mate_dir) and float(_hollow_sphere.get_exact_surface_hit(mate_dir)["slope_deg"]) <= 24.0:
-			var mate: DestructibleProp = DestructibleProp.new()
+			var mate: DestructibleProp = (_destructible_prefab_packed.instantiate() as DestructibleProp) if _destructible_prefab_packed != null else DestructibleProp.new()
 			mate.kind = DestructibleProp.PropKind.EXPLOSIVE_BARREL
 			mate.asset_path = prop.asset_path
 			mate.resource_pool = _prop_pool
@@ -1197,14 +1050,19 @@ func _get_cached_aabb(asset_path: String, model: Node3D) -> AABB:
 	return box
 
 
-func _fix_static_materials(node: Node) -> void:
+func _fix_static_materials(node: Node, asset_path: String = "") -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
 		if mi.mesh != null:
 			for s: int in range(mi.mesh.get_surface_count()):
 				var src_mat: Material = mi.get_active_material(s)
 				if src_mat is BaseMaterial3D:
-					var key: String = "toon|" + (src_mat.resource_name if src_mat.resource_name != "" else str(src_mat.get_rid()))
+					var base: BaseMaterial3D = src_mat as BaseMaterial3D
+					var tex_path: String = base.albedo_texture.resource_path if base.albedo_texture != null else ""
+					var pack_dir: String = asset_path.get_base_dir().get_file()
+					var key: String = "toon_st|%s|%s|%s|%d" % [pack_dir, tex_path, base.albedo_color.to_html(true), base.cull_mode]
+					if tex_path == "":
+						key += "|%s" % str(src_mat.get_rid())
 					var cached: Material
 					if _mat_cache.has(key):
 						cached = _mat_cache[key] as Material
@@ -1222,17 +1080,20 @@ func _fix_static_materials(node: Node) -> void:
 							null,
 							0.0,
 							false,
-							0.0
+							0.0,
+							-1.0,
+							true
 						)
 						if cached == src_mat:
 							var dup: BaseMaterial3D = src_mat.duplicate() as BaseMaterial3D
 							dup.metallic = 0.0
 							dup.roughness = 0.82
+							dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 							cached = dup
-							_mat_cache[key] = cached
+						_mat_cache[key] = cached
 					mi.set_surface_override_material(s, cached)
 	for child: Node in node.get_children():
-		_fix_static_materials(child)
+		_fix_static_materials(child, asset_path)
 
 
 func _compute_model_aabb(root: Node3D) -> AABB:

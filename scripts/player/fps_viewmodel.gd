@@ -20,9 +20,11 @@ const SCOPE_LARGE_PATH: String = "res://assets/models/weapons/kenney_blaster/sco
 const GRAPPLE_LAUNCHER_PATH: String = "res://assets/models/blender/grapple_wrist_launcher.glb"
 const HOLO_SIGHT_SMALL_PATH: String = "res://assets/models/blender/holo_sight_small.glb"
 const HOLO_SIGHT_LARGE_PATH: String = "res://assets/models/blender/holo_sight_large.glb"
+const DISSOLVE_SHADER_PATH: String = "res://shaders/player_dissolve.gdshader"
+const DEATH_DISSOLVE_DURATION: float = 0.62
 const RAIL_YS: Array[float] = [0.184, 0.153, 0.1134, 0.171, 0.100, 0.133]
 const SCOPE_ZS: Array[float] = [0.04, 0.02, 0.02, 0.02, 0.04, 0.04]
-const ADS_FOVS: Array[float] = [55.0, 55.0, 55.0, 55.0, 23.0, 20.0]
+const ADS_FOVS: Array[float] = [37.0, 41.0, 80.0, 40.0, 23.0, 20.0]
 
 @export var player_path: NodePath
 @export var arms_assets_dir: String = "res://assets/models/arms"
@@ -54,6 +56,7 @@ var _equip_offset: float = 0.0
 var _land_dip: float = 0.0
 var _land_vel: float = 0.0
 var _flash_timer: float = 0.0
+var _muzzle_light_enabled: bool = true
 var _trigger_pull: float = 0.0
 var _trigger_finger: Node3D = null
 var _trigger_base_z: float = -0.025
@@ -61,6 +64,7 @@ var _left_arm_root: Node3D = null
 var _left_foregrip_z: float = 0.0
 var _grapple_blend: float = 0.0
 var _grapple_kick: float = 0.0
+var _mantle_blend: float = 0.0
 var _grapple_launcher: Node3D = null
 var _docked_grapple_claw: Node3D = null
 var _grapple_muzzle: Marker3D = null
@@ -74,6 +78,10 @@ var _charge_ratio: float = 0.0
 var _optic_offset: Vector3 = Vector3(0.0, 0.24, 0.04)
 var _toon_shader: Shader = null
 var _toon_mat_cache: Dictionary = {}
+var _dissolve_mat: ShaderMaterial = null
+var _was_player_dead: bool = false
+var _vm_dissolve_active: bool = false
+var _death_dissolve_t: float = 0.0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -84,9 +92,21 @@ func _ready() -> void:
 	if _player != null:
 		_player.landed.connect(_on_player_landed)
 		_player.grapple_fired.connect(_on_player_grapple_fired)
+		_player.mantle_started.connect(cancel_reload)
 
 	if ResourceLoader.exists(ToonMaterialHelper.TOON_SHADER_PATH):
 		_toon_shader = load(ToonMaterialHelper.TOON_SHADER_PATH) as Shader
+	if ResourceLoader.exists(DISSOLVE_SHADER_PATH):
+		var d_sh: Shader = load(DISSOLVE_SHADER_PATH) as Shader
+		if d_sh != null:
+			_dissolve_mat = ShaderMaterial.new()
+			_dissolve_mat.shader = d_sh
+			_dissolve_mat.set_shader_parameter("voxel_density", 26.0)
+			_dissolve_mat.set_shader_parameter("vertical_span", 0.75)
+			_dissolve_mat.set_shader_parameter("float_drift", 0.10)
+			_dissolve_mat.set_shader_parameter("base_color", Color(0.10, 0.16, 0.24, 1.0))
+			_dissolve_mat.set_shader_parameter("edge_color", Color(0.18, 0.92, 1.0, 1.0))
+			_dissolve_mat.set_shader_parameter("dissolve_amount", 0.0)
 
 	if _weapon_rig != null:
 		_weapon_rig.position = base_position
@@ -117,6 +137,8 @@ func _build_muzzle_star() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _player != null and _player.is_dead:
+		return
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
 		if ke.pressed and not ke.echo:
@@ -173,8 +195,61 @@ func unlock_weapon(index: int, auto_equip: bool = true) -> bool:
 	return was_locked
 
 
+func is_weapon_busy_for_mantle() -> bool:
+	return _mantle_blend > 0.08
+
+
+static func _exp_smooth(rate: float, dt: float) -> float:
+	return clampf(1.0 - exp(-rate * dt), 0.0, 1.0)
+
+
 func _process(delta: float) -> void:
 	_time += delta
+
+	var player_dead: bool = _player != null and _player.is_dead
+	if player_dead and not _was_player_dead:
+		_was_player_dead = true
+		_vm_dissolve_active = true
+		_death_dissolve_t = 0.0
+		cancel_reload()
+		_charge_ratio = 0.0
+		_flash_timer = 0.0
+		if _muzzle_flash != null:
+			_muzzle_flash.visible = false
+		if _muzzle_light != null:
+			_muzzle_light.light_energy = 0.0
+		if _dissolve_mat != null:
+			_dissolve_mat.set_shader_parameter("dissolve_amount", 0.0)
+			_set_vm_dissolve_recursive(self, true)
+		var vp: Viewport = get_viewport()
+		var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+		var scene_root: Node = get_tree().current_scene if get_tree().current_scene != null else (_player.get_parent() if _player != null else null)
+		if cam != null and scene_root != null:
+			var pool: CombatFXPool = CombatFXPool.get_or_create(scene_root)
+			if pool != null:
+				pool.spawn_first_person_death_fx(cam.global_transform, Color(0.20, 0.92, 1.0, 1.0))
+	elif not player_dead and _was_player_dead:
+		_restore_from_death_dissolve()
+
+	if player_dead:
+		_death_dissolve_t = minf(_death_dissolve_t + delta / DEATH_DISSOLVE_DURATION, 1.0)
+		var ease_p: float = _death_dissolve_t * _death_dissolve_t * (3.0 - 2.0 * _death_dissolve_t)
+		if _dissolve_mat != null:
+			_dissolve_mat.set_shader_parameter("dissolve_amount", _death_dissolve_t)
+		if _death_dissolve_t >= 1.0:
+			_vm_dissolve_active = false
+			if _weapon_rig != null:
+				_weapon_rig.visible = false
+			if _left_arm_root != null:
+				_left_arm_root.visible = false
+		else:
+			if _weapon_rig != null:
+				_weapon_rig.visible = true
+				_weapon_rig.position = base_position + Vector3(-0.06, -0.22, 0.08) * ease_p
+				_weapon_rig.rotation = Vector3(0.38, 0.18, -0.48) * ease_p
+			if _left_arm_root != null:
+				_left_arm_root.visible = true
+		return
 
 	var speed_ratio: float = 0.0
 	var vertical_vel: float = 0.0
@@ -226,20 +301,21 @@ func _process(delta: float) -> void:
 		clampf(-mouse_delta.x * sway_rot_amount, -0.12, 0.12),
 		clampf(mouse_delta.x * sway_rot_amount * 1.2, -0.12, 0.12)
 	)
-	_sway_pos = _sway_pos.lerp(target_sway_pos, clampf(delta * 12.0, 0.0, 1.0))
-	_sway_rot = _sway_rot.lerp(target_sway_rot, clampf(delta * 12.0, 0.0, 1.0))
+	_sway_pos = _sway_pos.lerp(target_sway_pos, _exp_smooth(12.0, delta))
+	_sway_rot = _sway_rot.lerp(target_sway_rot, _exp_smooth(12.0, delta))
 
 	# Jump / air tilt and spring-damped landing dip
 	var air_offset_y: float = clampf(-vertical_vel * 0.0045, -0.05, 0.045) if not grounded else 0.0
+	var sim_dt: float = minf(delta, 0.033)
 	var spring_force: float = (-_land_dip * 95.0) - (_land_vel * 14.0)
-	_land_vel += spring_force * delta
-	_land_dip += _land_vel * delta
+	_land_vel += spring_force * sim_dt
+	_land_dip += _land_vel * sim_dt
 
 	# Recoil & equip recovery
-	_recoil_pos = _recoil_pos.lerp(Vector3.ZERO, clampf(delta * 14.0, 0.0, 1.0))
-	_recoil_rot = _recoil_rot.lerp(Vector3.ZERO, clampf(delta * 13.0, 0.0, 1.0))
-	_equip_offset = lerpf(_equip_offset, 0.0, clampf(delta * 9.0, 0.0, 1.0))
-	_trigger_pull = lerpf(_trigger_pull, 0.0, clampf(delta * 18.0, 0.0, 1.0))
+	_recoil_pos = _recoil_pos.lerp(Vector3.ZERO, _exp_smooth(14.0, delta))
+	_recoil_rot = _recoil_rot.lerp(Vector3.ZERO, _exp_smooth(13.0, delta))
+	_equip_offset = lerpf(_equip_offset, 0.0, _exp_smooth(9.0, delta))
+	_trigger_pull = lerpf(_trigger_pull, 0.0, _exp_smooth(18.0, delta))
 	if _trigger_finger != null:
 		_trigger_finger.rotation.x = _trigger_pull * 0.45
 		_trigger_finger.position.z = _trigger_base_z + _trigger_pull * 0.018
@@ -251,7 +327,7 @@ func _process(delta: float) -> void:
 
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var motion_scale: float = lerpf(1.0, 0.12, ads_blend)
-	var ads_z: float = -0.24 if is_sniper_optic() else -0.34
+	var ads_z: float = -0.24 if is_sniper_optic() else -0.31
 	var ads_pos: Vector3 = Vector3(-_optic_offset.x, -_optic_offset.y, ads_z)
 	var target_base: Vector3 = base_position.lerp(ads_pos, ads_blend)
 
@@ -264,8 +340,8 @@ func _process(delta: float) -> void:
 	else:
 		var grapple_target: float = 1.0 if grappling_now else 0.0
 		var grapple_speed: float = 15.0 if grappling_now else 11.5
-		_grapple_blend = lerpf(_grapple_blend, grapple_target, clampf(delta * grapple_speed, 0.0, 1.0))
-		_grapple_kick = lerpf(_grapple_kick, 0.0, clampf(delta * 14.0, 0.0, 1.0))
+		_grapple_blend = lerpf(_grapple_blend, grapple_target, _exp_smooth(grapple_speed, delta))
+		_grapple_kick = lerpf(_grapple_kick, 0.0, _exp_smooth(14.0, delta))
 	var g_smooth: float = _grapple_blend * _grapple_blend * (3.0 - 2.0 * _grapple_blend)
 
 	var want_sprint_pose: bool = (
@@ -278,9 +354,9 @@ func _process(delta: float) -> void:
 		and _player.is_sprinting
 		and speed_ratio > 0.9
 	)
-	_sprint_blend = lerpf(_sprint_blend, 1.0 if want_sprint_pose else 0.0, clampf(delta * 9.5, 0.0, 1.0))
+	_sprint_blend = lerpf(_sprint_blend, 1.0 if want_sprint_pose else 0.0, _exp_smooth(9.5, delta))
 	var want_crouch: bool = _player != null and _player.is_crouching
-	_crouch_blend = lerpf(_crouch_blend, 1.0 if want_crouch else 0.0, clampf(delta * 10.0, 0.0, 1.0))
+	_crouch_blend = lerpf(_crouch_blend, 1.0 if want_crouch else 0.0, _exp_smooth(10.0, delta))
 
 	var reload_pos: Vector3 = Vector3.ZERO
 	var reload_rot: Vector3 = Vector3.ZERO
@@ -310,6 +386,12 @@ func _process(delta: float) -> void:
 	var crouch_rot: Vector3 = Vector3(0.0, 0.0, -0.075) * _crouch_blend * (1.0 - ads_blend)
 	var air_pitch: float = clampf(-vertical_vel * 0.006, -0.08, 0.08) * (0.0 if grounded else motion_scale)
 
+	var mantling_now: bool = _player != null and _player.is_mantling()
+	var mantle_p: float = _player.get_mantle_progress() if mantling_now else 0.0
+	var mantle_target: float = 1.0 if mantling_now else 0.0
+	_mantle_blend = lerpf(_mantle_blend, mantle_target, _exp_smooth(18.0 if mantling_now else 12.0, delta))
+	var m_smooth: float = _mantle_blend * _mantle_blend * (3.0 - 2.0 * _mantle_blend)
+
 	var normal_rig_pos: Vector3 = target_base + sprint_pos + crouch_pos + slide_pos + reload_pos + charge_vib + (idle_pos + bob_pos + _sway_pos) * motion_scale + _recoil_pos + Vector3(0.0, (air_offset_y + _land_dip) * motion_scale - _equip_offset, 0.0)
 	var normal_rig_rot: Vector3 = sprint_rot + crouch_rot + slide_rot + reload_rot + (idle_rot + bob_rot + _sway_rot) * motion_scale + _recoil_rot + Vector3(-_equip_offset * 1.4 + air_pitch, 0.0, 0.0)
 
@@ -317,10 +399,20 @@ func _process(delta: float) -> void:
 	var raised_rig_pos: Vector3 = Vector3(0.40, -0.19, -0.52) + (idle_pos + bob_pos * 0.45 + _sway_pos * 0.65) + Vector3(0.0, air_offset_y * 0.6, 0.0)
 	var raised_rig_rot: Vector3 = Vector3(0.88, 0.30, -0.30) + (idle_rot + _sway_rot * 0.5) + Vector3(air_pitch * 0.6, 0.0, 0.0)
 
+	# Tucked low right-hand weapon carry while climbing a ledge / roof corner.
+	var heave_dip: float = sin(clampf((mantle_p - 0.14) / 0.72, 0.0, 1.0) * PI)
+	var mantle_rig_pos: Vector3 = Vector3(0.32, -0.39 - 0.10 * heave_dip, -0.44)
+	var mantle_rig_rot: Vector3 = Vector3(0.52 + 0.16 * heave_dip, 0.44, -0.48)
+
 	if _weapon_rig != null:
-		var in_sniper_scope: bool = is_sniper_optic() and ads_blend >= 0.76 and g_smooth <= 0.02 and not _reload_active
+		var in_sniper_scope: bool = is_sniper_optic() and ads_blend >= 0.76 and g_smooth <= 0.02 and m_smooth <= 0.02 and not _reload_active
 		_weapon_rig.visible = not in_sniper_scope
-		if g_smooth <= 0.001:
+		if m_smooth > 0.001:
+			var m_base_pos: Vector3 = normal_rig_pos.lerp(raised_rig_pos, g_smooth)
+			var m_base_rot: Basis = Basis.from_euler(normal_rig_rot).slerp(Basis.from_euler(raised_rig_rot), g_smooth)
+			_weapon_rig.position = m_base_pos.lerp(mantle_rig_pos, m_smooth)
+			_weapon_rig.basis = m_base_rot.slerp(Basis.from_euler(mantle_rig_rot), m_smooth)
+		elif g_smooth <= 0.001:
 			_weapon_rig.position = normal_rig_pos
 			_weapon_rig.rotation = normal_rig_rot
 		else:
@@ -330,7 +422,21 @@ func _process(delta: float) -> void:
 			_weapon_rig.basis = normal_basis.slerp(raised_basis, g_smooth)
 
 	if _left_arm_root != null:
-		if g_smooth <= 0.001:
+		if m_smooth > 0.001:
+			var base_fore_xf: Transform3D = Transform3D(Basis.from_euler(normal_rig_rot), normal_rig_pos) * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _left_foregrip_z))
+			var s_l: Vector3 = Vector3(-0.46, -0.38, 0.46)
+			var w_l: Vector3 = Vector3(-0.04, -0.06, -0.18)
+			var u_l: Vector3 = (w_l - s_l).normalized()
+			var s_c: Vector3 = Vector3(-0.42, -0.38, -0.02)
+			# Left hand reaches UP to grab the roof corner, then pushes DOWN past the chest as player climbs over!
+			var pull_t: float = smoothstep(0.18, 0.78, mantle_p)
+			var w_cam_m: Vector3 = Vector3(-0.14, 0.09, -0.60).lerp(Vector3(-0.20, -0.33, -0.45), pull_t)
+			var m_aim: Vector3 = (w_cam_m - s_c).normalized()
+			var m_rot: Basis = Basis(Quaternion(m_aim, 0.45) * Quaternion(u_l, m_aim))
+			var m_orig: Vector3 = s_c - (m_rot * s_l)
+			var mantle_cam_xf: Transform3D = Transform3D(m_rot, m_orig)
+			_left_arm_root.global_transform = global_transform * base_fore_xf.interpolate_with(mantle_cam_xf, m_smooth)
+		elif g_smooth <= 0.001:
 			if _reload_active:
 				var hand_dip: float = sin(clampf(reload_p * 1.15, 0.0, 1.0) * PI)
 				_left_arm_root.transform = Transform3D(Basis.IDENTITY, Vector3(0.03 * reload_env, -0.14 * hand_dip, _left_foregrip_z + 0.08 * reload_env))
@@ -377,7 +483,7 @@ func _process(delta: float) -> void:
 		if _muzzle_flash != null:
 			_muzzle_flash.visible = active
 		if _muzzle_light != null:
-			_muzzle_light.light_energy = 3.2 if active else 0.0
+			_muzzle_light.light_energy = (3.2 if active else 0.0) if _muzzle_light_enabled else 0.0
 	elif _charge_ratio > 0.05:
 		if _muzzle_flash != null:
 			_muzzle_flash.visible = true
@@ -388,7 +494,7 @@ func _process(delta: float) -> void:
 				fm.albedo_color = Color(0.86, 0.42, 1.0, 0.92)
 		if _muzzle_light != null:
 			_muzzle_light.light_color = Color(0.86, 0.42, 1.0)
-			_muzzle_light.light_energy = _charge_ratio * 2.1
+			_muzzle_light.light_energy = (_charge_ratio * 2.1) if _muzzle_light_enabled else 0.0
 	else:
 		if _muzzle_flash != null and _muzzle_flash.visible:
 			_muzzle_flash.visible = false
@@ -396,7 +502,38 @@ func _process(delta: float) -> void:
 			_muzzle_light.light_energy = 0.0
 
 
+func _restore_from_death_dissolve() -> void:
+	_was_player_dead = false
+	_vm_dissolve_active = false
+	_death_dissolve_t = 0.0
+	_set_vm_dissolve_recursive(self, false)
+	if _dissolve_mat != null:
+		_dissolve_mat.set_shader_parameter("dissolve_amount", 0.0)
+	if _weapon_rig != null:
+		_weapon_rig.visible = true
+	if _left_arm_root != null:
+		_left_arm_root.visible = true
+
+
+func _set_vm_dissolve_recursive(node: Node, enable: bool) -> void:
+	if node == null or node == _muzzle_point:
+		return
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if enable:
+			if not mi.has_meta("orig_mat_ov"):
+				mi.set_meta("orig_mat_ov", mi.material_override)
+			mi.material_override = _dissolve_mat
+		else:
+			if mi.has_meta("orig_mat_ov"):
+				mi.material_override = mi.get_meta("orig_mat_ov") as Material
+	for c: Node in node.get_children():
+		_set_vm_dissolve_recursive(c, enable)
+
+
 func equip_blaster(index: int, animate: bool = true) -> void:
+	if _was_player_dead and (_player == null or not _player.is_dead):
+		_restore_from_death_dissolve()
 	if _weapon_anchor == null:
 		return
 	var clamped_idx: int = clampi(index, 0, BLASTER_PATHS.size() - 1)
@@ -424,8 +561,11 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 				(builtin_scope as Node3D).visible = false
 		_weapon_anchor.add_child(blaster_node)
 
-	var is_large_optic: bool = clamped_idx >= 4
-	_optic_offset = _build_holo_sight(_weapon_anchor, RAIL_YS[clamped_idx], SCOPE_ZS[clamped_idx], is_large_optic)
+	if clamped_idx == 2:
+		_optic_offset = Vector3.ZERO
+	else:
+		var is_large_optic: bool = clamped_idx >= 4
+		_optic_offset = _build_holo_sight(_weapon_anchor, RAIL_YS[clamped_idx], SCOPE_ZS[clamped_idx], is_large_optic)
 	_apply_toon_recursive(_weapon_anchor)
 	_disable_shadows_recursive(_weapon_anchor)
 
@@ -433,6 +573,7 @@ func equip_blaster(index: int, animate: bool = true) -> void:
 		_weapon_rig.visible = true
 	if _player != null:
 		_player.custom_ads_fov = ADS_FOVS[clamped_idx]
+		_player.ads_allowed = (clamped_idx != 2)
 
 	if _muzzle_point != null:
 		var muzzle_offsets: Array[Vector3] = [
@@ -465,6 +606,10 @@ func is_sniper_optic() -> bool:
 	return _current_blaster_index >= 4
 
 
+func weapon_has_optic() -> bool:
+	return _current_blaster_index != 2
+
+
 func trigger_fire(recoil_mult: float = 1.0, muzzle_color: Color = Color(1.0, 0.85, 0.35, 1.0)) -> void:
 	var ads_blend: float = _player.ads_blend if _player != null else 0.0
 	var recoil_scale: float = lerpf(1.0, 0.42, ads_blend) * recoil_mult
@@ -483,8 +628,11 @@ func trigger_fire(recoil_mult: float = 1.0, muzzle_color: Color = Color(1.0, 0.8
 		if fm != null:
 			fm.albedo_color = muzzle_color
 	if _muzzle_light != null:
-		_muzzle_light.light_color = Color(muzzle_color.r, muzzle_color.g, muzzle_color.b)
-		_muzzle_light.light_energy = 3.2 * flash_scale
+		if _muzzle_light_enabled:
+			_muzzle_light.light_color = Color(muzzle_color.r, muzzle_color.g, muzzle_color.b)
+			_muzzle_light.light_energy = 3.2 * flash_scale
+		else:
+			_muzzle_light.light_energy = 0.0
 
 
 func start_reload(duration: float) -> void:
@@ -839,9 +987,9 @@ func _build_holo_sight(parent: Node3D, rail_y: float, scope_z: float, is_large: 
 	lens.position = Vector3(0.0, center_y, 0.0)
 	sight_root.add_child(lens)
 
-	# Glowing central reticle dot.
+	# Glowing central reticle dot (2x smaller on non-sniper weapons 0..3).
 	var dot_mesh: SphereMesh = SphereMesh.new()
-	dot_mesh.radius = 0.0022 if is_large else 0.0026
+	dot_mesh.radius = 0.0022 if is_large else 0.0013
 	dot_mesh.height = dot_mesh.radius * 2.0
 	dot_mesh.radial_segments = 8
 	dot_mesh.rings = 4
@@ -849,6 +997,7 @@ func _build_holo_sight(parent: Node3D, rail_y: float, scope_z: float, is_large: 
 	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dot_mat.albedo_color = Color(0.22, 1.0, 0.86) if is_large else Color(1.0, 0.30, 0.22)
 	var dot: MeshInstance3D = MeshInstance3D.new()
+	dot.name = "ReticleDot"
 	dot.mesh = dot_mesh
 	dot.material_override = dot_mat
 	dot.position = Vector3(0.0, center_y, 0.001)
@@ -908,8 +1057,16 @@ func _apply_toon_recursive(node: Node) -> void:
 		_apply_toon_recursive(child)
 
 
+func set_low_power_mode(enabled: bool) -> void:
+	_muzzle_light_enabled = not enabled
+	if _muzzle_light != null and not _muzzle_light_enabled:
+		_muzzle_light.light_energy = 0.0
+
+
 func _disable_shadows_recursive(node: Node) -> void:
 	if node is GeometryInstance3D:
-		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var gi: GeometryInstance3D = node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	for child: Node in node.get_children():
 		_disable_shadows_recursive(child)

@@ -1,5 +1,7 @@
 shader_type spatial;
 
+#include "res://shaders/util/world_shadows.gdshaderinc"
+
 group_uniforms Shader.Albedo;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform sampler2D albedo_texture : source_color, hint_default_white;
@@ -37,6 +39,9 @@ uniform float pattern_smoothness : hint_range(0.0, 1.0, 0.05) = 0.5;
 uniform float pattern_blend : hint_range(0.0, 1.0, 0.05) = 0.2;
 
 varying vec4 node_position;
+varying vec3 v_world_pos;
+varying vec3 v_world_normal;
+varying vec3 v_cam_world_pos;
 
 float fresnel(float amount, vec3 normal, vec3 view)
 {
@@ -59,7 +64,10 @@ float shape_value(float value, vec2 uv, vec2 screen_size){
 }
 
 void vertex() {
-	 node_position = (PROJECTION_MATRIX * vec4(NODE_POSITION_VIEW, 1.0));
+	node_position = (PROJECTION_MATRIX * vec4(NODE_POSITION_VIEW, 1.0));
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_cam_world_pos = CAMERA_POSITION_WORLD;
 }
 
 void fragment() {
@@ -68,11 +76,20 @@ void fragment() {
 	ALBEDO = albedo.rgb;
 	ROUGHNESS = 0.72;
 	SPECULAR = specular;
+	if (normal_strength > 0.001) {
+		NORMAL_MAP = texture(normal_texture, UV).rgb;
+		NORMAL_MAP_DEPTH = normal_strength;
+	}
 }
 
 void light() {
-	float ndotl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION;
-	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * ATTENUATION, 0.0, 1.5);
+	bool is_vm = distance(v_world_pos, v_cam_world_pos) < 0.75;
+	vec3 sample_pos = is_vm ? v_cam_world_pos : v_world_pos;
+	vec3 sample_n = is_vm ? normalize(-v_cam_world_pos) : normalize(v_world_normal);
+	float bias_val = is_vm ? 0.25 : 0.04;
+	float eff_atten = apply_world_sun_shadows(ATTENUATION, LIGHT, VIEW_MATRIX, sample_pos, sample_n, bias_val);
+	float ndotl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * eff_atten;
+	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * eff_atten, 0.0, 1.5);
 	float light_weight = clamp(light_lum / 1.95, 0.0, 1.0);
 
 	float light = ndotl;

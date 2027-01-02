@@ -17,26 +17,60 @@ const OVERCHARGE_MAX_SEC: float = 8.0
 const HP_BAR_WIDTH: float = 236.0
 const GRAPPLE_MAX_COOLDOWN: float = 3.5
 
+const HUD_CARD_BG_TOP: Color = Color(0.04, 0.08, 0.12, 0.84)
+const HUD_CARD_BG_BOT: Color = Color(0.02, 0.04, 0.07, 0.90)
+const HUD_CARD_BORDER: Color = Color(0.26, 0.88, 0.62, 0.56)
+const HUD_CARD_ACCENT: Color = Color(0.28, 0.96, 0.68, 0.95)
+const HUD_BAR_GREEN: Color = Color(0.22, 0.88, 0.48, 0.98)
+
+const SCORE_BLUE_MAIN: Color = Color(0.20, 0.66, 1.0, 1.0)
+const SCORE_BLUE_TEXT: Color = Color(0.36, 0.78, 1.0, 1.0)
+const SCORE_RED_MAIN: Color = Color(1.0, 0.26, 0.24, 1.0)
+const SCORE_RED_TEXT: Color = Color(1.0, 0.38, 0.34, 1.0)
+
 var _current_gap: float = 5.0
 var _target_gap: float = 5.0
+var _last_drawn_gap: float = -1.0
+var _last_drawn_ads: float = -1.0
+var _last_drawn_w_idx: int = -1
+var _last_drawn_grapple: bool = false
+var _last_scope_visible: bool = false
 var _ads_blend: float = 0.0
 var _overcharge_glow: float = 0.0
 var _damage_flash: float = 0.0
+var _shield_break_flash: float = 0.0
 var _hp_ratio: float = 1.0
 var _hp_lag_ratio: float = 1.0
+var _shield_ratio: float = 1.0
+var _shield_lag_ratio: float = 1.0
+var _last_hp_label_val: int = -999
+var _last_shield_label_val: int = -999
+var _last_hp_bar_px: float = -1.0
+var _last_hp_lag_px: float = -1.0
+var _last_shield_bar_px: float = -1.0
+var _last_shield_lag_px: float = -1.0
 var _gfx_mode_label: String = "Высокое GI"
 var _hitmarker_timer: float = 0.0
 var _hitmarker_is_crit: bool = false
 var _hitmarker_is_kill: bool = false
 var _ammo_cur: int = 24
 var _ammo_max: int = 24
+var _all_ammo_counts: Array[int] = [24, 36, 8, 4, 10, 4]
 var _is_reloading: bool = false
 var _reload_progress: float = 0.0
 var _reload_rem_sec: float = 0.0
 var _slot_ammo_empty: Array[bool] = [false, false, false, false, false, false]
 var _slot_unlocked: Array[bool] = [true, true, true, false, false, false]
+var _pickup_toast_panel: PanelContainer = null
+var _pickup_toast_icon_rect: TextureRect = null
 var _pickup_toast_lbl: Label = null
 var _pickup_toast_timer: float = 0.0
+var _score_val: int = 0
+var _targets_val: int = 0
+var _combo_val: int = 1
+var _solo_kills_val: int = 0
+var _solo_deaths_val: int = 0
+var _mode_summary_text: String = ""
 var _charge_ratio: float = 0.0
 var _pulse_time: float = 0.0
 var _scope_kick_pos: Vector2 = Vector2.ZERO
@@ -44,6 +78,8 @@ var _scope_kick_vel: Vector2 = Vector2.ZERO
 var _scope_flare: float = 0.0
 var _rng_hud: RandomNumberGenerator = RandomNumberGenerator.new()
 var _fps_timer: float = 0.0
+var _last_ammo_label_val: int = -999
+var _last_ammo_color_state: int = -1
 var _weapon_index: int = 0
 var _weapon_total: int = 6
 
@@ -67,20 +103,31 @@ var _charge_fill: ColorRect = null
 var _reload_hint_label: Label = null
 
 var _stop_btn: Button = null
-var _stats_panel: PanelContainer = null
-var _stats_card_mat: ShaderMaterial = null
-var _score_val_label: Label = null
-var _targets_val_label: Label = null
-var _combo_pill: PanelContainer = null
-var _combo_label: Label = null
-var _mode_val_label: Label = null
-var _kd_val_label: Label = null
-var _weapon_icon_rect: TextureRect = null
-var _weapon_name_label: Label = null
-var _weapon_ammo_label: Label = null
-var _weapon_slot_pills: Array[PanelContainer] = []
-var _weapon_slot_labels: Array[Label] = []
+var _top_score_panel: PanelContainer = null
+var _top_score_mat: ShaderMaterial = null
+var _top_left_bar: ColorRect = null
+var _top_right_bar: ColorRect = null
+var _top_left_icon: TextureRect = null
+var _top_right_icon: TextureRect = null
+var _top_left_dot: ColorRect = null
+var _top_right_dot: ColorRect = null
+var _top_left_val_lbl: Label = null
+var _top_right_val_lbl: Label = null
+var _top_center_icon: TextureRect = null
+var _top_center_lbl: Label = null
+var _top_combo_pill: PanelContainer = null
+var _top_combo_lbl: Label = null
+
+var _telemetry_panel: PanelContainer = null
+var _fps_dot: ColorRect = null
 var _fps_label: Label = null
+
+var _weapon_panel: PanelContainer = null
+var _weapon_card_mat: ShaderMaterial = null
+var _weapon_icon_rect: TextureRect = null
+var _weapon_ammo_label: Label = null
+var _weapon_ammo_inf_lbl: Label = null
+var _weapon_ammo_fill: ColorRect = null
 
 var _overcharge_panel: PanelContainer = null
 var _overcharge_mat: ShaderMaterial = null
@@ -92,6 +139,12 @@ var _hp_card_mat: ShaderMaterial = null
 var _hp_val_label: Label = null
 var _hp_lag_bar: ColorRect = null
 var _hp_fill_bar: ColorRect = null
+
+var _shield_panel: PanelContainer = null
+var _shield_card_mat: ShaderMaterial = null
+var _shield_val_label: Label = null
+var _shield_lag_bar: ColorRect = null
+var _shield_fill_bar: ColorRect = null
 
 var _radar: SphericalRadar = null
 var _grapple_panel: PanelContainer = null
@@ -123,7 +176,10 @@ var _killfeed_entries: Array[Dictionary] = []
 var _scoreboard_card: PanelContainer = null
 var _scoreboard_list: VBoxContainer = null
 var _scoreboard_hdr_info: Label = null
+var _shield_badge_panel: PanelContainer = null
 var _shield_badge_label: Label = null
+var _last_sb_roster: Dictionary = {}
+var _last_sb_server: String = ""
 
 
 class _CrosshairAccent extends Control:
@@ -142,8 +198,8 @@ class _CrosshairAccent extends Control:
 		var col: Color = Color(0.88, 0.96, 1.0, alpha * 0.85)
 		var g: float = hud._current_gap
 		if w_idx == 2:
-			# Shotgun pellet ring arcs
-			var rad: float = maxf(g + 8.0, 15.0)
+			# Shotgun pellet ring arcs (tighter to match +30% accuracy buff)
+			var rad: float = maxf(g + 5.5, 12.0)
 			for q: int in range(4):
 				var a0: float = float(q) * PI * 0.5 + 0.36
 				var a1: float = float(q + 1) * PI * 0.5 - 0.36
@@ -181,8 +237,8 @@ class _SniperScopeOverlay extends Control:
 		var vp: Vector2 = size
 		var c: Vector2 = vp * 0.5
 		var rad: float = minf(vp.x, vp.y) * 0.38 * (1.0 - clampf(hud._scope_flare, 0.0, 1.2) * 0.042)
-		var ring_c: Vector2 = c + hud._scope_kick_pos
-		var ret_c: Vector2 = c + hud._scope_kick_pos * 0.58
+		var ring_c: Vector2 = c + hud._scope_kick_pos * 0.65
+		var ret_c: Vector2 = c + hud._scope_kick_pos * 0.18
 		var gap_in: float = 7.0 + hud._scope_flare * 13.0
 		var is_rail: bool = (hud._weapon_index == 5)
 		var pri: Color = Color(0.88, 0.46, 1.0, a * 0.92) if is_rail else Color(0.42, 1.0, 0.62, a * 0.92)
@@ -254,22 +310,33 @@ func _process(delta: float) -> void:
 	var spring_acc: Vector2 = -_scope_kick_pos * 165.0 - _scope_kick_vel * 16.5
 	_scope_kick_vel += spring_acc * delta
 	_scope_kick_pos += _scope_kick_vel * delta
-	if _scope_kick_pos.length() > 48.0:
-		_scope_kick_pos = _scope_kick_pos.normalized() * 48.0
+	if _scope_kick_pos.length() > 24.0:
+		_scope_kick_pos = _scope_kick_pos.normalized() * 24.0
 	_scope_flare = lerpf(_scope_flare, 0.0, clampf(delta * 9.5, 0.0, 1.0))
-	_update_crosshair_rects()
 
 	if _hitmarker_timer > 0.0:
 		_hitmarker_timer = maxf(_hitmarker_timer - delta, 0.0)
 	_apply_crosshair_visuals()
-	if _crosshair_accent != null:
-		_crosshair_accent.queue_redraw()
+	var grap_now: bool = _player_ref != null and is_instance_valid(_player_ref) and _player_ref.is_grappling()
+	if absf(_current_gap - _last_drawn_gap) > 0.04 or absf(_ads_blend - _last_drawn_ads) > 0.005 or _weapon_index != _last_drawn_w_idx or grap_now != _last_drawn_grapple:
+		_last_drawn_gap = _current_gap
+		_last_drawn_ads = _ads_blend
+		_last_drawn_w_idx = _weapon_index
+		_last_drawn_grapple = grap_now
+		_update_crosshair_rects()
+		if _crosshair_accent != null:
+			_crosshair_accent.queue_redraw()
 	if _sniper_scope != null:
-		_sniper_scope.queue_redraw()
+		var scope_vis: bool = _get_sniper_scope_alpha() > 0.005
+		if scope_vis or _last_scope_visible:
+			_sniper_scope.queue_redraw()
+		_last_scope_visible = scope_vis
 	_update_reload_bar()
 
 	if _damage_flash > 0.0:
 		_damage_flash = maxf(_damage_flash - delta * 2.4, 0.0)
+	if _shield_break_flash > 0.0:
+		_shield_break_flash = maxf(_shield_break_flash - delta * 2.1, 0.0)
 
 	var critical_pulse: float = 0.0
 	if _hp_ratio < 0.25 and _hp_ratio > 0.0:
@@ -278,19 +345,22 @@ func _process(delta: float) -> void:
 	if _vignette_mat != null:
 		var scope_a: float = _get_sniper_scope_alpha()
 		_vignette_mat.set_shader_parameter("vignette_intensity", clampf(lerpf(lerpf(0.17, 0.31, _ads_blend), 0.56, scope_a) + scope_a * _scope_flare * 0.20, 0.0, 0.85))
-		_vignette_mat.set_shader_parameter("overcharge_glow", _overcharge_glow)
+		_vignette_mat.set_shader_parameter("overcharge_glow", maxf(_overcharge_glow, _shield_break_flash * 0.72))
 		_vignette_mat.set_shader_parameter("damage_flash", maxf(_damage_flash, critical_pulse))
 
-	# Smooth trailing HP bar animation & dynamic card rim color.
+	# Smooth trailing HP & Shield bars (dirty-checked inside helpers).
 	_hp_lag_ratio = lerpf(_hp_lag_ratio, _hp_ratio, clampf(delta * 3.8, 0.0, 1.0))
+	_shield_lag_ratio = lerpf(_shield_lag_ratio, _shield_ratio, clampf(delta * 4.5, 0.0, 1.0))
 	_update_hp_bars()
+	_update_shield_bars()
+	_update_weapon_card_visuals()
 	_update_grapple_badge()
 	_update_killfeed(delta)
-	if _shield_badge_label != null and _player_ref != null and is_instance_valid(_player_ref):
+	if _shield_badge_panel != null and _player_ref != null and is_instance_valid(_player_ref):
 		var sh_rem: float = _player_ref.spawn_shield_timer
-		_shield_badge_label.visible = sh_rem > 0.05 and not _player_ref.is_dead
-		if _shield_badge_label.visible:
-			_shield_badge_label.text = "ЩИТ ВОЗРОЖДЕНИЯ: %.1f С" % sh_rem
+		_shield_badge_panel.visible = sh_rem > 0.05 and not _player_ref.is_dead
+		if _shield_badge_panel.visible and _shield_badge_label != null:
+			_shield_badge_label.text = "%.1f" % sh_rem
 
 	if _overcharge_mat != null and _overcharge_panel != null and _overcharge_panel.visible:
 		var glow_p: float = 0.72 + 0.28 * sin(_pulse_time * 8.0)
@@ -303,13 +373,20 @@ func _process(delta: float) -> void:
 			var fps: int = Engine.get_frames_per_second()
 			var ms: float = 1000.0 / maxf(float(fps), 1.0)
 			var dc: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-			_fps_label.text = "%d FPS  •  %.1f мс  •  DC %d  •  %s" % [fps, ms, dc, _gfx_mode_label]
+			_fps_label.text = "%d FPS  │  %.1f ms  │  DC %d" % [fps, ms, dc]
+			if _fps_dot != null:
+				if fps >= 90:
+					_fps_dot.color = Color(0.28, 0.96, 0.56, 0.98)
+				elif fps >= 50:
+					_fps_dot.color = Color(1.0, 0.78, 0.24, 0.98)
+				else:
+					_fps_dot.color = Color(1.0, 0.30, 0.24, 0.98)
 
-	if _pickup_toast_timer > 0.0 and _pickup_toast_lbl != null:
+	if _pickup_toast_timer > 0.0 and _pickup_toast_panel != null:
 		_pickup_toast_timer = maxf(_pickup_toast_timer - delta, 0.0)
-		_pickup_toast_lbl.modulate.a = clampf(_pickup_toast_timer / 0.5, 0.0, 1.0)
+		_pickup_toast_panel.modulate.a = clampf(_pickup_toast_timer / 0.5, 0.0, 1.0)
 		if _pickup_toast_timer <= 0.0:
-			_pickup_toast_lbl.visible = false
+			_pickup_toast_panel.visible = false
 
 
 func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
@@ -320,9 +397,9 @@ func set_ads_and_spread(ads_blend: float, spread_deg: float) -> void:
 func pulse_recoil(strength: float = 1.0) -> void:
 	var kick_s: float = clampf(strength, 0.4, 2.5)
 	_current_gap = minf(_current_gap + recoil_gap_boost * clampf(strength, 0.5, 2.4) * lerpf(1.0, 0.25, _ads_blend), base_gap + recoil_gap_boost * 2.8)
-	_scope_kick_vel += Vector2(_rng_hud.randf_range(-95.0, 95.0), -260.0) * kick_s
-	_scope_kick_pos.y = clampf(_scope_kick_pos.y - 7.5 * kick_s, -46.0, 24.0)
-	_scope_flare = clampf(_scope_flare + 0.58 * kick_s, 0.0, 1.35)
+	_scope_kick_vel += Vector2(_rng_hud.randf_range(-36.0, 36.0), -105.0) * kick_s
+	_scope_kick_pos.y = clampf(_scope_kick_pos.y - 3.2 * kick_s, -20.0, 10.0)
+	_scope_flare = clampf(_scope_flare + 0.26 * kick_s, 0.0, 0.65)
 	_update_crosshair_rects()
 
 
@@ -348,84 +425,191 @@ func set_ammo_and_reload(
 	_reload_progress = clampf(reload_prog, 0.0, 1.0)
 	_reload_rem_sec = maxf(reload_rem, 0.0)
 	_charge_ratio = clampf(charge, 0.0, 1.0)
-	var slots_dirty: bool = false
 	for i: int in range(mini(all_ammo.size(), _slot_ammo_empty.size())):
-		var is_empty: bool = all_ammo[i] <= 0
-		if _slot_ammo_empty[i] != is_empty:
-			_slot_ammo_empty[i] = is_empty
-			slots_dirty = true
+		_all_ammo_counts[i] = maxi(all_ammo[i], 0)
+		_slot_ammo_empty[i] = all_ammo[i] <= 0
 	if _weapon_ammo_label != null:
-		_weapon_ammo_label.text = "%d / ∞" % _ammo_cur
+		if _ammo_cur != _last_ammo_label_val:
+			_last_ammo_label_val = _ammo_cur
+			_weapon_ammo_label.text = "%d" % _ammo_cur
 		var ratio: float = float(_ammo_cur) / float(_ammo_max)
+		var color_state: int = 3
 		if _ammo_cur <= 0:
-			_weapon_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.26, 1.0))
+			color_state = 0
 		elif _is_reloading:
-			_weapon_ammo_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 1.0))
+			color_state = 1
 		elif ratio <= 0.25:
-			_weapon_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.24, 1.0))
+			color_state = 2
+		if color_state != _last_ammo_color_state:
+			_last_ammo_color_state = color_state
+			match color_state:
+				0:
+					_weapon_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.26, 1.0))
+				1:
+					_weapon_ammo_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 1.0))
+				2:
+					_weapon_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.24, 1.0))
+				_:
+					_weapon_ammo_label.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0, 1.0))
+	if _weapon_ammo_fill != null:
+		var bar_ratio: float = _reload_progress if _is_reloading else clampf(float(_ammo_cur) / float(_ammo_max), 0.0, 1.0)
+		_weapon_ammo_fill.size.x = 276.0 * bar_ratio
+		if _ammo_cur <= 0:
+			_weapon_ammo_fill.color = Color(1.0, 0.28, 0.24, 0.96)
+		elif _is_reloading:
+			_weapon_ammo_fill.color = Color(0.36, 0.96, 1.0, 0.96)
+		elif bar_ratio <= 0.25:
+			_weapon_ammo_fill.color = Color(1.0, 0.76, 0.22, 0.96)
 		else:
-			_weapon_ammo_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
-	if slots_dirty:
-		_refresh_weapon_slots()
+			_weapon_ammo_fill.color = HUD_BAR_GREEN
+	_update_weapon_card_visuals()
 
 
 func flash_damage() -> void:
 	_damage_flash = 0.92
 
 
+func flash_shield_break() -> void:
+	_shield_break_flash = 0.95
+
+
 func set_health(current: float, maximum: float) -> void:
 	_hp_ratio = clampf(current / maxf(maximum, 1.0), 0.0, 1.0)
-	if _hp_val_label != null:
-		_hp_val_label.text = "%d / %d" % [int(ceilf(maxf(current, 0.0))), int(roundf(maximum))]
+	var hp_int: int = int(ceilf(maxf(current, 0.0)))
+	if _hp_val_label != null and hp_int != _last_hp_label_val:
+		_last_hp_label_val = hp_int
+		_hp_val_label.text = "%d" % hp_int
 	_update_hp_bars()
 
 
+func set_shield(current: float, maximum: float) -> void:
+	_shield_ratio = clampf(current / maxf(maximum, 1.0), 0.0, 1.0)
+	var sh_int: int = int(ceilf(maxf(current, 0.0)))
+	if _shield_val_label != null and sh_int != _last_shield_label_val:
+		_last_shield_label_val = sh_int
+		_shield_val_label.text = "%d" % sh_int
+	_update_shield_bars()
+
+
 func set_score(score: int, destroyed_count: int, combo: int = 1) -> void:
-	if _score_val_label != null:
-		_score_val_label.text = "%d" % score
-	if _targets_val_label != null:
-		_targets_val_label.text = "МИШЕНИ: %d" % destroyed_count
-	if _combo_label != null:
-		_combo_label.text = "×%d" % combo
-	if _combo_pill != null:
-		var active_combo: bool = combo > 1
-		var sb: StyleBoxFlat = _combo_pill.get_theme_stylebox("panel") as StyleBoxFlat
-		if sb != null:
-			sb.bg_color = Color(0.95, 0.68, 0.12, 0.28) if active_combo else Color(0.10, 0.18, 0.28, 0.65)
-			sb.border_color = Color(1.0, 0.84, 0.28, 0.92) if active_combo else Color(0.32, 0.72, 0.86, 0.35)
-		if _combo_label != null:
-			_combo_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.34, 1.0) if active_combo else Color(0.75, 0.88, 0.96, 0.82))
+	_score_val = score
+	_targets_val = destroyed_count
+	_combo_val = maxi(combo, 1)
+	var nm_node: Node = get_node_or_null("/root/NetworkManager")
+	var online: bool = nm_node != null and bool(nm_node.call("is_online"))
+	if not online:
+		set_top_score_display(false, 0, _score_val, _targets_val, 0, SCORE_BLUE_MAIN, SCORE_RED_MAIN)
 
 
-func set_match_stats(mode_text: String, kills: int, deaths: int, custom_kd_text: String = "") -> void:
-	if _mode_val_label != null:
-		_mode_val_label.text = mode_text
-	if _kd_val_label != null:
-		_kd_val_label.text = custom_kd_text if custom_kd_text != "" else ("ФРАГИ: %d  •  СМЕРТИ: %d" % [kills, deaths])
+func set_match_stats(mode_text: String, kills: int, deaths: int, _custom_kd_text: String = "") -> void:
+	_mode_summary_text = mode_text
+	_solo_kills_val = kills
+	_solo_deaths_val = deaths
 
 
-func add_killfeed_entry(killer_name: String, victim_name: String, weapon_name: String, is_headshot: bool) -> void:
+func set_top_score_display(
+	is_online_match: bool,
+	game_mode: int,
+	left_val: int,
+	right_val: int,
+	limit_val: int,
+	_left_col: Color,
+	_right_col: Color
+) -> void:
+	if _top_score_panel == null:
+		return
+	var lim_f: float = maxf(float(limit_val), 1.0)
+	if _top_left_val_lbl != null:
+		_top_left_val_lbl.text = "%d" % left_val
+		_top_left_val_lbl.add_theme_color_override("font_color", SCORE_BLUE_TEXT)
+	if _top_right_val_lbl != null:
+		_top_right_val_lbl.text = "%d" % right_val
+		_top_right_val_lbl.add_theme_color_override("font_color", SCORE_RED_TEXT)
+	if _top_left_dot != null:
+		_top_left_dot.color = SCORE_BLUE_MAIN
+	if _top_right_dot != null:
+		_top_right_dot.color = SCORE_RED_MAIN
+	if _top_left_bar != null:
+		var lf: float = clampf(float(left_val) / lim_f, 0.0, 1.0) if (is_online_match and limit_val > 0) else 0.0
+		_top_left_bar.visible = is_online_match and limit_val > 0
+		_top_left_bar.anchor_left = 1.0 - lf
+		_top_left_bar.anchor_right = 1.0
+		_top_left_bar.offset_left = 0.0
+		_top_left_bar.offset_right = 0.0
+		_top_left_bar.color = SCORE_BLUE_MAIN
+	if _top_right_bar != null:
+		var rf: float = clampf(float(right_val) / lim_f, 0.0, 1.0) if (is_online_match and limit_val > 0) else 0.0
+		_top_right_bar.visible = is_online_match and limit_val > 0
+		_top_right_bar.anchor_left = 0.0
+		_top_right_bar.anchor_right = rf
+		_top_right_bar.offset_left = 0.0
+		_top_right_bar.offset_right = 0.0
+		_top_right_bar.color = SCORE_RED_MAIN
+	if _top_left_icon != null and _top_right_icon != null and _top_center_icon != null and _top_center_lbl != null:
+		# Keep top score strictly two-color: Blue (left: you / your team) vs Red (right: enemies / other team)
+		_top_left_icon.visible = false
+		_top_right_icon.visible = false
+		if not is_online_match:
+			_top_center_icon.texture = load("res://assets/ui/weapons/hollow_planet_emblem.png") as Texture2D
+			_top_center_lbl.visible = false
+			if _top_combo_pill != null:
+				_top_combo_pill.visible = _combo_val > 1
+			if _top_combo_lbl != null:
+				_top_combo_lbl.text = "×%d" % _combo_val
+		elif game_mode == 1:
+			_top_center_icon.texture = load("res://assets/ui/icons/icon_crown_trophy.png") as Texture2D
+			_top_center_lbl.text = "%d" % limit_val
+			_top_center_lbl.visible = true
+			if _top_combo_pill != null:
+				_top_combo_pill.visible = false
+		else:
+			_top_center_icon.texture = load("res://assets/ui/icons/icon_duel_blades.png") as Texture2D
+			_top_center_lbl.text = "%d" % limit_val
+			_top_center_lbl.visible = true
+			if _top_combo_pill != null:
+				_top_combo_pill.visible = false
+	if _top_score_mat != null:
+		_top_score_mat.set_shader_parameter("border_color", HUD_CARD_BORDER)
+		_top_score_mat.set_shader_parameter("accent_color", HUD_CARD_ACCENT)
+
+
+func add_killfeed_entry(killer_name: String, victim_name: String, _weapon_name: String, is_headshot: bool, weapon_idx: int = -1) -> void:
 	if _killfeed_vbox == null:
 		return
-	var star: String = " ★" if is_headshot else ""
 	var card: PanelContainer = PanelContainer.new()
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.08, 0.14, 0.80)
-	sb.border_color = Color(1.0, 0.82, 0.24, 0.72) if is_headshot else Color(0.32, 0.86, 0.98, 0.48)
+	sb.bg_color = Color(0.04, 0.08, 0.12, 0.80)
+	sb.border_color = Color(1.0, 0.82, 0.24, 0.78) if is_headshot else Color(0.26, 0.88, 0.62, 0.45)
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 10.0
-	sb.content_margin_right = 10.0
-	sb.content_margin_top = 4.0
-	sb.content_margin_bottom = 4.0
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
 	card.add_theme_stylebox_override("panel", sb)
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var lbl: Label = Label.new()
-	lbl.text = "%s  [%s%s]  %s" % [killer_name, weapon_name, star, victim_name]
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.62, 1.0) if is_headshot else Color(0.94, 0.97, 1.0, 0.96))
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(lbl)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var kl: Label = Label.new()
+	kl.text = killer_name
+	kl.add_theme_font_size_override("font_size", 12)
+	kl.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0, 0.98))
+	kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(kl)
+	if weapon_idx >= 0 and weapon_idx < WeaponShooter.WEAPON_SPECS.size():
+		row.add_child(UIThemeHelper.make_icon_rect("%sblaster_icon_%d.png" % [UIThemeHelper.WEAPONS_DIR, weapon_idx], Vector2(44.0, 20.0)))
+	if is_headshot:
+		row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_score_star.png", Vector2(14.0, 14.0)))
+	row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_elim_skull.png", Vector2(14.0, 14.0)))
+	var vl: Label = Label.new()
+	vl.text = victim_name
+	vl.add_theme_font_size_override("font_size", 12)
+	vl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.66, 0.96))
+	vl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(vl)
+	card.add_child(row)
 	_killfeed_vbox.add_child(card)
 	_killfeed_entries.append({"node": card, "ttl": 5.5})
 	while _killfeed_entries.size() > 4:
@@ -472,16 +656,21 @@ func hide_respawn_banner() -> void:
 func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server_info: String = "") -> void:
 	if _scoreboard_card == null:
 		return
+	_last_sb_roster = roster
+	_last_sb_server = server_info
 	_scoreboard_card.visible = visible_state
 	if not visible_state:
 		return
 	var nm_node: Node = get_node_or_null("/root/NetworkManager")
+	var is_net: bool = nm_node != null and bool(nm_node.call("is_online"))
 	var my_pid: int = int(nm_node.call("get_local_peer_id")) if nm_node != null else 1
 	var game_mode: int = int(nm_node.call("get_active_game_mode")) if nm_node != null else 0
 	var lim: int = int(nm_node.get("score_limit")) if nm_node != null else 40
-	var is_tdm_sb: bool = (game_mode == 1)
+	var is_tdm_sb: bool = is_net and (game_mode == 1)
 	if _scoreboard_hdr_info != null:
-		if is_tdm_sb and nm_node != null:
+		if not is_net:
+			_scoreboard_hdr_info.text = "ТРЕНИРОВКА (СОЛО) • ОЧКИ: %d • МИШЕНИ: %d" % [_score_val, _targets_val]
+		elif is_tdm_sb and nm_node != null:
 			var tk: Array = nm_node.get("team_kills") as Array
 			var bk: int = int(tk[0]) if tk.size() > 0 else 0
 			var rk: int = int(tk[1]) if tk.size() > 1 else 0
@@ -520,7 +709,7 @@ func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server
 		var sw: ColorRect = ColorRect.new()
 		sw.custom_minimum_size = Vector2(10.0, 16.0)
 		if is_tdm_sb:
-			sw.color = Color(0.20, 0.64, 1.0, 1.0) if r_team == 0 else Color(1.0, 0.26, 0.24, 1.0)
+			sw.color = SCORE_BLUE_MAIN if r_team == 0 else SCORE_RED_MAIN
 		else:
 			sw.color = (nm_node.call("get_player_color", int(r_item["color_idx"])) as Color) if nm_node != null else Color(0.2, 0.9, 1.0)
 		h.add_child(sw)
@@ -537,7 +726,7 @@ func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server
 		n_lbl.add_theme_color_override("font_color", name_col)
 		h.add_child(n_lbl)
 		var k_lbl: Label = Label.new()
-		k_lbl.text = ("%d" % int(r_item["kills"])) if is_tdm_sb else ("%d/%d" % [int(r_item["kills"]), lim])
+		k_lbl.text = ("%d" % int(r_item["kills"])) if (is_tdm_sb or not is_net) else ("%d/%d" % [int(r_item["kills"]), lim])
 		k_lbl.custom_minimum_size = Vector2(56.0, 0.0)
 		k_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		k_lbl.add_theme_font_size_override("font_size", 14)
@@ -560,48 +749,52 @@ func set_scoreboard_visible(visible_state: bool, roster: Dictionary = {}, server
 		_scoreboard_list.add_child(h)
 
 
-func set_weapon_index(index: int, total: int, weapon_name: String = "") -> void:
+func set_weapon_index(index: int, total: int, _weapon_name: String = "") -> void:
 	_weapon_index = clampi(index, 0, maxi(total - 1, 0))
 	_weapon_total = maxi(total, 1)
-	if _weapon_name_label != null:
-		var display_name: String = weapon_name if weapon_name != "" else WeaponShooter.get_weapon_name(_weapon_index)
-		_weapon_name_label.text = display_name.to_upper()
 	if _weapon_icon_rect != null:
 		_weapon_icon_rect.texture = UIThemeHelper.load_weapon_icon(_weapon_index)
-	_refresh_weapon_slots()
+	_update_center_dot_size()
+	_update_weapon_card_visuals()
 
 
 func set_unlocked_weapons(unlocked: Array[bool]) -> void:
 	for i: int in range(mini(unlocked.size(), _slot_unlocked.size())):
 		_slot_unlocked[i] = unlocked[i]
-	_refresh_weapon_slots()
 
 
-func show_pickup_toast(msg: String, col: Color = Color(0.45, 1.0, 0.80, 1.0)) -> void:
-	if _pickup_toast_lbl == null:
+func show_pickup_toast(msg: String, col: Color = Color(0.45, 1.0, 0.80, 1.0), weapon_idx: int = -1) -> void:
+	if _pickup_toast_panel == null or _pickup_toast_lbl == null:
 		return
-	_pickup_toast_lbl.text = msg
+	var is_locked_msg: bool = msg.begins_with("НАЙДИТЕ")
+	if _pickup_toast_icon_rect != null:
+		if weapon_idx >= 0 and weapon_idx < WeaponShooter.WEAPON_SPECS.size():
+			_pickup_toast_icon_rect.visible = true
+			_pickup_toast_icon_rect.texture = UIThemeHelper.load_weapon_icon(weapon_idx)
+			_pickup_toast_icon_rect.modulate = Color(0.6, 0.6, 0.6, 0.55) if is_locked_msg else Color.WHITE
+			_pickup_toast_lbl.text = ("× [%d]" if is_locked_msg else "+ [%d]") % (weapon_idx + 1)
+		else:
+			_pickup_toast_icon_rect.visible = false
+			_pickup_toast_lbl.text = msg
+	else:
+		_pickup_toast_lbl.text = msg
 	_pickup_toast_lbl.add_theme_color_override("font_color", col)
-	_pickup_toast_lbl.modulate.a = 1.0
-	_pickup_toast_lbl.visible = true
-	_pickup_toast_timer = 2.4
+	_pickup_toast_panel.modulate.a = 1.0
+	_pickup_toast_panel.visible = true
+	_pickup_toast_timer = 2.1
 
 
 func set_overcharge(remaining: float) -> void:
-	if _overcharge_label == null:
+	if _overcharge_panel == null or _overcharge_label == null:
 		return
 	if remaining > 0.01:
-		if _overcharge_panel != null:
-			_overcharge_panel.visible = true
-		_overcharge_label.visible = true
-		_overcharge_label.text = "ЭНЕРГОЗАРЯД: %.1f С" % remaining
+		_overcharge_panel.visible = true
+		_overcharge_label.text = "%.1f" % remaining
 		if _overcharge_fill != null:
-			_overcharge_fill.size.x = 270.0 * clampf(remaining / OVERCHARGE_MAX_SEC, 0.0, 1.0)
+			_overcharge_fill.size.x = 56.0 * clampf(remaining / OVERCHARGE_MAX_SEC, 0.0, 1.0)
 		_overcharge_glow = clampf(remaining / 2.0, 0.35, 1.0)
 	else:
-		if _overcharge_panel != null:
-			_overcharge_panel.visible = false
-		_overcharge_label.visible = false
+		_overcharge_panel.visible = false
 		_overcharge_glow = 0.0
 
 
@@ -719,18 +912,24 @@ func hide_game_over() -> void:
 
 func get_hud_bounds_report() -> Dictionary:
 	var blocks: Dictionary = {}
-	if _stop_btn != null:
-		blocks["stop_btn"] = _stop_btn.get_global_rect()
-	if _stats_panel != null:
-		blocks["stats_panel"] = _stats_panel.get_global_rect()
-	if _hp_panel != null:
+	if _top_score_panel != null and _top_score_panel.visible:
+		blocks["top_score_panel"] = _top_score_panel.get_global_rect()
+	if _telemetry_panel != null and _telemetry_panel.visible:
+		blocks["telemetry_panel"] = _telemetry_panel.get_global_rect()
+	if _weapon_panel != null and _weapon_panel.visible:
+		blocks["weapon_panel"] = _weapon_panel.get_global_rect()
+	if _shield_panel != null and _shield_panel.visible:
+		blocks["shield_panel"] = _shield_panel.get_global_rect()
+	if _hp_panel != null and _hp_panel.visible:
 		blocks["hp_panel"] = _hp_panel.get_global_rect()
-	if _radar != null:
+	if _radar != null and _radar.visible:
 		blocks["radar"] = _radar.get_global_rect()
-	if _grapple_panel != null:
+	if _grapple_panel != null and _grapple_panel.visible:
 		blocks["grapple_panel"] = _grapple_panel.get_global_rect()
 	if _overcharge_panel != null and _overcharge_panel.visible:
 		blocks["overcharge_panel"] = _overcharge_panel.get_global_rect()
+	if _shield_badge_panel != null and _shield_badge_panel.visible:
+		blocks["shield_badge_panel"] = _shield_badge_panel.get_global_rect()
 	return blocks
 
 
@@ -770,157 +969,272 @@ func _build_ui() -> void:
 	# Center precision crosshair + weapon-specific reticle overlay
 	_build_crosshair(disp_font)
 
-	# Top-Left: Sleek sci-fi Stop/Pause button with proportional Esc icon
-	_stop_btn = UIThemeHelper.make_scifi_button(
-		"СТОП",
-		Vector2(148.0, 42.0),
-		16,
-		Color(0.05, 0.11, 0.18, 0.88),
-		Color(0.10, 0.22, 0.34, 0.96),
-		Color(0.32, 0.86, 0.96, 0.65),
-		Color(1.0, 0.78, 0.32, 0.98)
+	# Top-Left: Pause button intentionally removed (Esc / P is intuitive).
+	_stop_btn = null
+
+	# Top-Center: Visual Mode Scoreboard Bar (HP-bar emerald card + strictly Blue vs Red score!)
+	var ts_card: Dictionary = UIThemeHelper.create_scifi_card(
+		HUD_CARD_BG_TOP,
+		HUD_CARD_BG_BOT,
+		HUD_CARD_BORDER,
+		HUD_CARD_ACCENT,
+		12.0,
+		14,
+		14,
+		6,
+		6
 	)
-	if ResourceLoader.exists("res://assets/ui/controls/escape_white.png"):
-		_stop_btn.icon = load("res://assets/ui/controls/escape_white.png") as Texture2D
-		_stop_btn.expand_icon = true
-		_stop_btn.add_theme_constant_override("icon_max_width", 32)
-		_stop_btn.add_theme_constant_override("h_separation", 10)
-	_stop_btn.position = Vector2(20.0, 18.0)
-	_stop_btn.focus_mode = Control.FOCUS_NONE
-	_stop_btn.pressed.connect(func() -> void: stop_pressed.emit())
-	_ui_root.add_child(_stop_btn)
+	_top_score_panel = ts_card["panel"] as PanelContainer
+	_top_score_mat = ts_card["mat"] as ShaderMaterial
+	_top_score_panel.anchor_left = 0.5
+	_top_score_panel.anchor_right = 0.5
+	_top_score_panel.anchor_top = 0.0
+	_top_score_panel.anchor_bottom = 0.0
+	_top_score_panel.offset_left = -182.0
+	_top_score_panel.offset_right = 182.0
+	_top_score_panel.offset_top = 10.0
+	_top_score_panel.offset_bottom = 58.0
+	_top_score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_top_score_panel)
 
-	# Top-Right: Tactical Telemetry & Arsenal Card + Overcharge Banner
-	var top_right_stack: VBoxContainer = VBoxContainer.new()
-	top_right_stack.anchor_left = 1.0
-	top_right_stack.anchor_right = 1.0
-	top_right_stack.anchor_top = 0.0
-	top_right_stack.anchor_bottom = 0.0
-	top_right_stack.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	top_right_stack.offset_left = -364.0
-	top_right_stack.offset_right = -20.0
-	top_right_stack.offset_top = 18.0
-	top_right_stack.add_theme_constant_override("separation", 8)
-	top_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(top_right_stack)
+	var ts_row: HBoxContainer = HBoxContainer.new()
+	ts_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ts_row.add_theme_constant_override("separation", 10)
+	ts_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(ts_card["margin"] as MarginContainer).add_child(ts_row)
 
-	var stats_card: Dictionary = UIThemeHelper.create_scifi_card(
-		Color(0.04, 0.09, 0.16, 0.84),
-		Color(0.02, 0.05, 0.10, 0.90),
-		Color(0.28, 0.86, 0.96, 0.50),
-		Color(0.32, 0.96, 1.0, 0.94),
-		15.0,
-		15,
-		16,
-		10,
-		10
+	# Left Wing (You / Your Team)
+	var left_wing: VBoxContainer = VBoxContainer.new()
+	left_wing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_wing.alignment = BoxContainer.ALIGNMENT_CENTER
+	left_wing.add_theme_constant_override("separation", 3)
+	left_wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ts_row.add_child(left_wing)
+
+	var lw_top: HBoxContainer = HBoxContainer.new()
+	lw_top.alignment = BoxContainer.ALIGNMENT_END
+	lw_top.add_theme_constant_override("separation", 6)
+	lw_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_wing.add_child(lw_top)
+
+	_top_combo_pill = PanelContainer.new()
+	var tcb_sb: StyleBoxFlat = StyleBoxFlat.new()
+	tcb_sb.bg_color = Color(0.95, 0.68, 0.12, 0.28)
+	tcb_sb.border_color = Color(1.0, 0.84, 0.28, 0.92)
+	tcb_sb.set_border_width_all(1)
+	tcb_sb.set_corner_radius_all(3)
+	tcb_sb.content_margin_left = 5.0
+	tcb_sb.content_margin_right = 5.0
+	tcb_sb.content_margin_top = 0.0
+	tcb_sb.content_margin_bottom = 0.0
+	_top_combo_pill.add_theme_stylebox_override("panel", tcb_sb)
+	_top_combo_pill.visible = false
+	_top_combo_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_combo_lbl = Label.new()
+	_top_combo_lbl.text = "×2"
+	if disp_font != null:
+		_top_combo_lbl.add_theme_font_override("font", disp_font)
+	_top_combo_lbl.add_theme_font_size_override("font_size", 11)
+	_top_combo_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.36, 1.0))
+	_top_combo_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_combo_pill.add_child(_top_combo_lbl)
+	lw_top.add_child(_top_combo_pill)
+
+	_top_left_icon = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_score_star.png", Vector2(20.0, 20.0))
+	_top_left_icon.visible = false
+	lw_top.add_child(_top_left_icon)
+
+	_top_left_dot = ColorRect.new()
+	_top_left_dot.custom_minimum_size = Vector2(6.0, 14.0)
+	_top_left_dot.color = SCORE_BLUE_MAIN
+	_top_left_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_top_left_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lw_top.add_child(_top_left_dot)
+
+	_top_left_val_lbl = Label.new()
+	_top_left_val_lbl.text = "0"
+	if disp_font != null:
+		_top_left_val_lbl.add_theme_font_override("font", disp_font)
+	_top_left_val_lbl.add_theme_font_size_override("font_size", 24)
+	_top_left_val_lbl.add_theme_color_override("font_color", SCORE_BLUE_TEXT)
+	_top_left_val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lw_top.add_child(_top_left_val_lbl)
+
+	var lw_track: ColorRect = ColorRect.new()
+	lw_track.custom_minimum_size = Vector2(112.0, 4.0)
+	lw_track.color = Color(0.08, 0.10, 0.14, 0.85)
+	lw_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_wing.add_child(lw_track)
+	_top_left_bar = ColorRect.new()
+	_top_left_bar.anchor_left = 1.0
+	_top_left_bar.anchor_right = 1.0
+	_top_left_bar.anchor_top = 0.0
+	_top_left_bar.anchor_bottom = 1.0
+	_top_left_bar.offset_left = 0.0
+	_top_left_bar.offset_right = 0.0
+	_top_left_bar.offset_top = 0.0
+	_top_left_bar.offset_bottom = 0.0
+	_top_left_bar.color = SCORE_BLUE_MAIN
+	_top_left_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lw_track.add_child(_top_left_bar)
+
+	# Center Goal Emblem
+	var center_box: VBoxContainer = VBoxContainer.new()
+	center_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	center_box.add_theme_constant_override("separation", 0)
+	center_box.custom_minimum_size = Vector2(46.0, 0.0)
+	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ts_row.add_child(center_box)
+
+	_top_center_icon = UIThemeHelper.make_icon_rect("res://assets/ui/weapons/hollow_planet_emblem.png", Vector2(22.0, 22.0))
+	_top_center_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	center_box.add_child(_top_center_icon)
+
+	_top_center_lbl = Label.new()
+	_top_center_lbl.text = "40"
+	_top_center_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if disp_font != null:
+		_top_center_lbl.add_theme_font_override("font", disp_font)
+	_top_center_lbl.add_theme_font_size_override("font_size", 11)
+	_top_center_lbl.add_theme_color_override("font_color", Color(0.86, 0.96, 0.92, 0.92))
+	_top_center_lbl.visible = false
+	_top_center_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center_box.add_child(_top_center_lbl)
+
+	# Right Wing (Rivals / Enemy Team / Solo Targets)
+	var right_wing: VBoxContainer = VBoxContainer.new()
+	right_wing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_wing.alignment = BoxContainer.ALIGNMENT_CENTER
+	right_wing.add_theme_constant_override("separation", 3)
+	right_wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ts_row.add_child(right_wing)
+
+	var rw_top: HBoxContainer = HBoxContainer.new()
+	rw_top.alignment = BoxContainer.ALIGNMENT_BEGIN
+	rw_top.add_theme_constant_override("separation", 6)
+	rw_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_wing.add_child(rw_top)
+
+	_top_right_val_lbl = Label.new()
+	_top_right_val_lbl.text = "0"
+	if disp_font != null:
+		_top_right_val_lbl.add_theme_font_override("font", disp_font)
+	_top_right_val_lbl.add_theme_font_size_override("font_size", 24)
+	_top_right_val_lbl.add_theme_color_override("font_color", SCORE_RED_TEXT)
+	_top_right_val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rw_top.add_child(_top_right_val_lbl)
+
+	_top_right_dot = ColorRect.new()
+	_top_right_dot.custom_minimum_size = Vector2(6.0, 14.0)
+	_top_right_dot.color = SCORE_RED_MAIN
+	_top_right_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_top_right_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rw_top.add_child(_top_right_dot)
+
+	_top_right_icon = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_target_reticle.png", Vector2(20.0, 20.0))
+	_top_right_icon.visible = false
+	rw_top.add_child(_top_right_icon)
+
+	var rw_track: ColorRect = ColorRect.new()
+	rw_track.custom_minimum_size = Vector2(112.0, 4.0)
+	rw_track.color = Color(0.08, 0.10, 0.14, 0.85)
+	rw_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_wing.add_child(rw_track)
+	_top_right_bar = ColorRect.new()
+	_top_right_bar.anchor_left = 0.0
+	_top_right_bar.anchor_right = 0.0
+	_top_right_bar.anchor_top = 0.0
+	_top_right_bar.anchor_bottom = 1.0
+	_top_right_bar.offset_left = 0.0
+	_top_right_bar.offset_right = 0.0
+	_top_right_bar.offset_top = 0.0
+	_top_right_bar.offset_bottom = 0.0
+	_top_right_bar.color = SCORE_RED_MAIN
+	_top_right_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rw_track.add_child(_top_right_bar)
+
+	# Far Top-Right: Compact pinned FPS / ms / DC telemetry pill
+	_telemetry_panel = PanelContainer.new()
+	var tel_sb: StyleBoxFlat = StyleBoxFlat.new()
+	tel_sb.bg_color = Color(0.03, 0.06, 0.09, 0.72)
+	tel_sb.border_color = Color(0.26, 0.88, 0.62, 0.38)
+	tel_sb.set_border_width_all(1)
+	tel_sb.set_corner_radius_all(4)
+	tel_sb.content_margin_left = 8.0
+	tel_sb.content_margin_right = 8.0
+	tel_sb.content_margin_top = 3.0
+	tel_sb.content_margin_bottom = 3.0
+	_telemetry_panel.add_theme_stylebox_override("panel", tel_sb)
+	_telemetry_panel.anchor_left = 1.0
+	_telemetry_panel.anchor_right = 1.0
+	_telemetry_panel.anchor_top = 0.0
+	_telemetry_panel.anchor_bottom = 0.0
+	_telemetry_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_telemetry_panel.offset_right = -10.0
+	_telemetry_panel.offset_top = 8.0
+	_telemetry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_telemetry_panel)
+
+	var tel_row: HBoxContainer = HBoxContainer.new()
+	tel_row.add_theme_constant_override("separation", 6)
+	tel_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	tel_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_telemetry_panel.add_child(tel_row)
+
+	_fps_dot = ColorRect.new()
+	_fps_dot.custom_minimum_size = Vector2(7.0, 7.0)
+	_fps_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_fps_dot.color = Color(0.28, 0.96, 0.56, 0.98)
+	_fps_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tel_row.add_child(_fps_dot)
+
+	_fps_label = Label.new()
+	_fps_label.text = "60 FPS  │  16.7 ms  │  DC 0"
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_label.add_theme_font_size_override("font_size", 11)
+	_fps_label.add_theme_color_override("font_color", Color(0.84, 0.92, 0.88, 0.88))
+	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tel_row.add_child(_fps_label)
+
+	# Bottom-Left (ABOVE Health): Original 3D Weapon Icon + LARGE Ammo Count (HP-bar emerald card!)
+	var wp_card: Dictionary = UIThemeHelper.create_scifi_card(
+		HUD_CARD_BG_TOP,
+		HUD_CARD_BG_BOT,
+		HUD_CARD_BORDER,
+		HUD_CARD_ACCENT,
+		12.0,
+		12,
+		14,
+		6,
+		6
 	)
-	_stats_panel = stats_card["panel"] as PanelContainer
-	_stats_card_mat = stats_card["mat"] as ShaderMaterial
-	_stats_panel.custom_minimum_size = Vector2(368.0, 0.0)
-	_stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	top_right_stack.add_child(_stats_panel)
+	_weapon_panel = wp_card["panel"] as PanelContainer
+	_weapon_card_mat = wp_card["mat"] as ShaderMaterial
+	_weapon_panel.anchor_left = 0.0
+	_weapon_panel.anchor_top = 1.0
+	_weapon_panel.anchor_right = 0.0
+	_weapon_panel.anchor_bottom = 1.0
+	_weapon_panel.offset_left = 20.0
+	_weapon_panel.offset_right = 324.0
+	_weapon_panel.offset_top = -212.0
+	_weapon_panel.offset_bottom = -142.0
+	_ui_root.add_child(_weapon_panel)
 
-	var stats_vbox: VBoxContainer = VBoxContainer.new()
-	stats_vbox.add_theme_constant_override("separation", 6)
-	stats_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	(stats_card["margin"] as MarginContainer).add_child(stats_vbox)
+	var wp_vbox: VBoxContainer = VBoxContainer.new()
+	wp_vbox.add_theme_constant_override("separation", 3)
+	wp_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(wp_card["margin"] as MarginContainer).add_child(wp_vbox)
 
-	# Row 1: Score star + Score value + Targets + Combo pill
-	var r1: HBoxContainer = HBoxContainer.new()
-	r1.add_theme_constant_override("separation", 8)
-	r1.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r1.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_score_star.png", Vector2(22.0, 22.0)))
-
-	_score_val_label = Label.new()
-	_score_val_label.text = "0"
-	if disp_font != null:
-		_score_val_label.add_theme_font_override("font", disp_font)
-	_score_val_label.add_theme_font_size_override("font_size", 22)
-	_score_val_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42, 1.0))
-	_score_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r1.add_child(_score_val_label)
-
-	var r1_spacer: Control = Control.new()
-	r1_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r1_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r1.add_child(r1_spacer)
-
-	_targets_val_label = Label.new()
-	_targets_val_label.text = "МИШЕНИ: 0"
-	if bold_font != null:
-		_targets_val_label.add_theme_font_override("font", bold_font)
-	_targets_val_label.add_theme_font_size_override("font_size", 12)
-	_targets_val_label.add_theme_color_override("font_color", Color(0.84, 0.93, 1.0, 0.88))
-	_targets_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r1.add_child(_targets_val_label)
-
-	_combo_pill = PanelContainer.new()
-	var combo_sb: StyleBoxFlat = StyleBoxFlat.new()
-	combo_sb.bg_color = Color(0.10, 0.18, 0.28, 0.65)
-	combo_sb.border_color = Color(0.32, 0.72, 0.86, 0.35)
-	combo_sb.set_border_width_all(1)
-	combo_sb.set_corner_radius_all(4)
-	combo_sb.content_margin_left = 7.0
-	combo_sb.content_margin_right = 7.0
-	combo_sb.content_margin_top = 1.0
-	combo_sb.content_margin_bottom = 1.0
-	_combo_pill.add_theme_stylebox_override("panel", combo_sb)
-	_combo_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_combo_label = Label.new()
-	_combo_label.text = "×1"
-	if disp_font != null:
-		_combo_label.add_theme_font_override("font", disp_font)
-	_combo_label.add_theme_font_size_override("font_size", 13)
-	_combo_label.add_theme_color_override("font_color", Color(0.75, 0.88, 0.96, 0.82))
-	_combo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_combo_pill.add_child(_combo_label)
-	r1.add_child(_combo_pill)
-	stats_vbox.add_child(r1)
-
-	# Row 2: Elimination skull + Mode/Players + Frags/Deaths
-	var r2: HBoxContainer = HBoxContainer.new()
-	r2.add_theme_constant_override("separation", 8)
-	r2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_elim_skull.png", Vector2(20.0, 20.0)))
-
-	_mode_val_label = Label.new()
-	_mode_val_label.text = "СОЛО"
-	if bold_font != null:
-		_mode_val_label.add_theme_font_override("font", bold_font)
-	_mode_val_label.add_theme_font_size_override("font_size", 12)
-	_mode_val_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.98))
-	_mode_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(_mode_val_label)
-
-	var r2_spacer: Control = Control.new()
-	r2_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r2_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(r2_spacer)
-
-	_kd_val_label = Label.new()
-	_kd_val_label.text = "ФРАГИ: 0  •  СМЕРТИ: 0"
-	if bold_font != null:
-		_kd_val_label.add_theme_font_override("font", bold_font)
-	_kd_val_label.add_theme_font_size_override("font_size", 12)
-	_kd_val_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.62, 0.95))
-	_kd_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	r2.add_child(_kd_val_label)
-	stats_vbox.add_child(r2)
-
-	var sep: HSeparator = HSeparator.new()
-	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stats_vbox.add_child(sep)
-
-	# Row 3: Active Weapon 3D Silhouette Showcase + 6 Slot Selector Pills
-	var r3: HBoxContainer = HBoxContainer.new()
-	r3.add_theme_constant_override("separation", 10)
-	r3.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wp_row: HBoxContainer = HBoxContainer.new()
+	wp_row.add_theme_constant_override("separation", 10)
+	wp_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	wp_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wp_vbox.add_child(wp_row)
 
 	var w_frame: PanelContainer = PanelContainer.new()
 	var w_sb: StyleBoxFlat = StyleBoxFlat.new()
-	w_sb.bg_color = Color(0.02, 0.06, 0.11, 0.72)
-	w_sb.border_color = Color(0.28, 0.84, 0.96, 0.28)
+	w_sb.bg_color = Color(0.02, 0.05, 0.08, 0.65)
+	w_sb.border_color = Color(0.26, 0.88, 0.62, 0.28)
 	w_sb.set_border_width_all(1)
 	w_sb.set_corner_radius_all(6)
 	w_sb.content_margin_left = 4.0
@@ -929,149 +1243,133 @@ func _build_ui() -> void:
 	w_sb.content_margin_bottom = 2.0
 	w_frame.add_theme_stylebox_override("panel", w_sb)
 	w_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	_weapon_icon_rect = UIThemeHelper.make_icon_rect("res://assets/ui/weapons/blaster_icon_0.png", Vector2(96.0, 48.0))
+	_weapon_icon_rect = UIThemeHelper.make_icon_rect("res://assets/ui/weapons/blaster_icon_0.png", Vector2(116.0, 50.0))
 	w_frame.add_child(_weapon_icon_rect)
-	r3.add_child(w_frame)
+	wp_row.add_child(w_frame)
 
-	var w_info: VBoxContainer = VBoxContainer.new()
-	w_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	w_info.alignment = BoxContainer.ALIGNMENT_CENTER
-	w_info.add_theme_constant_override("separation", 6)
-	w_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wp_sp: Control = Control.new()
+	wp_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wp_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wp_row.add_child(wp_sp)
 
-	var w_hdr_row: HBoxContainer = HBoxContainer.new()
-	w_hdr_row.add_theme_constant_override("separation", 8)
-	w_hdr_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	_weapon_name_label = Label.new()
-	_weapon_name_label.text = "КАРАБИН"
-	_weapon_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_weapon_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if disp_font != null:
-		_weapon_name_label.add_theme_font_override("font", disp_font)
-	_weapon_name_label.add_theme_font_size_override("font_size", 14)
-	_weapon_name_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.98))
-	_weapon_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	w_hdr_row.add_child(_weapon_name_label)
+	var ammo_icon: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_ammo_mag.png", Vector2(24.0, 24.0))
+	ammo_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wp_row.add_child(ammo_icon)
 
 	_weapon_ammo_label = Label.new()
-	_weapon_ammo_label.text = "24 / ∞"
-	_weapon_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_weapon_ammo_label.text = "24"
 	if disp_font != null:
 		_weapon_ammo_label.add_theme_font_override("font", disp_font)
-	_weapon_ammo_label.add_theme_font_size_override("font_size", 16)
-	_weapon_ammo_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
+	_weapon_ammo_label.add_theme_font_size_override("font_size", 34)
+	_weapon_ammo_label.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0, 1.0))
 	_weapon_ammo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	w_hdr_row.add_child(_weapon_ammo_label)
-	w_info.add_child(w_hdr_row)
+	wp_row.add_child(_weapon_ammo_label)
 
-	var slots_row: HBoxContainer = HBoxContainer.new()
-	slots_row.alignment = BoxContainer.ALIGNMENT_END
-	slots_row.add_theme_constant_override("separation", 4)
-	slots_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_weapon_slot_pills.clear()
-	_weapon_slot_labels.clear()
-	for i: int in range(6):
-		var pill: PanelContainer = PanelContainer.new()
-		pill.custom_minimum_size = Vector2(24.0, 19.0)
-		var psb: StyleBoxFlat = StyleBoxFlat.new()
-		psb.bg_color = Color(0.08, 0.14, 0.22, 0.72)
-		psb.border_color = Color(0.32, 0.62, 0.78, 0.30)
-		psb.set_border_width_all(1)
-		psb.set_corner_radius_all(3)
-		pill.add_theme_stylebox_override("panel", psb)
-		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_ammo_inf_lbl = Label.new()
+	_weapon_ammo_inf_lbl.text = "∞"
+	if bold_font != null:
+		_weapon_ammo_inf_lbl.add_theme_font_override("font", bold_font)
+	_weapon_ammo_inf_lbl.add_theme_font_size_override("font_size", 18)
+	_weapon_ammo_inf_lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.96, 0.72))
+	_weapon_ammo_inf_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_weapon_ammo_inf_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wp_row.add_child(_weapon_ammo_inf_lbl)
 
-		var plbl: Label = Label.new()
-		plbl.text = str(i + 1)
-		plbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		plbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if disp_font != null:
-			plbl.add_theme_font_override("font", disp_font)
-		plbl.add_theme_font_size_override("font_size", 11)
-		plbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill.add_child(plbl)
+	var wp_track: ColorRect = ColorRect.new()
+	wp_track.custom_minimum_size = Vector2(276.0, 3.0)
+	wp_track.color = Color(0.08, 0.12, 0.18, 0.88)
+	wp_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wp_vbox.add_child(wp_track)
 
-		slots_row.add_child(pill)
-		_weapon_slot_pills.append(pill)
-		_weapon_slot_labels.append(plbl)
-	w_info.add_child(slots_row)
-	r3.add_child(w_info)
-	stats_vbox.add_child(r3)
-	_refresh_weapon_slots()
+	_weapon_ammo_fill = ColorRect.new()
+	_weapon_ammo_fill.size = Vector2(276.0, 3.0)
+	_weapon_ammo_fill.color = HUD_BAR_GREEN
+	_weapon_ammo_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wp_track.add_child(_weapon_ammo_fill)
 
-	# Row 4: Compact telemetry footer
-	_fps_label = Label.new()
-	_fps_label.text = "60 FPS  •  16.7 мс  •  DC 0  •  Высокое GI"
-	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_fps_label.add_theme_font_size_override("font_size", 11)
-	_fps_label.add_theme_color_override("font_color", Color(0.72, 0.92, 0.86, 0.76))
-	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stats_vbox.add_child(_fps_label)
-
-	# Separate Overcharge Banner (only visible when active)
-	var oc_card: Dictionary = UIThemeHelper.create_scifi_card(
-		Color(0.03, 0.16, 0.24, 0.90),
-		Color(0.02, 0.10, 0.18, 0.94),
-		Color(0.32, 0.96, 1.0, 0.86),
-		Color(1.0, 0.88, 0.30, 0.98),
-		11.0,
+	# Bottom-Left (ABOVE Health): 50-Unit Energy Shield Bar (5 armor-cell segments, cyan energy fill)
+	var sh_bar_card: Dictionary = UIThemeHelper.create_scifi_card(
+		HUD_CARD_BG_TOP,
+		HUD_CARD_BG_BOT,
+		HUD_CARD_BORDER,
+		HUD_CARD_ACCENT,
+		10.0,
 		12,
 		14,
 		6,
-		7
+		6
 	)
-	_overcharge_panel = oc_card["panel"] as PanelContainer
-	_overcharge_mat = oc_card["mat"] as ShaderMaterial
-	_overcharge_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_overcharge_panel.visible = false
-	top_right_stack.add_child(_overcharge_panel)
+	_shield_panel = sh_bar_card["panel"] as PanelContainer
+	_shield_card_mat = sh_bar_card["mat"] as ShaderMaterial
+	_shield_panel.anchor_left = 0.0
+	_shield_panel.anchor_top = 1.0
+	_shield_panel.anchor_right = 0.0
+	_shield_panel.anchor_bottom = 1.0
+	_shield_panel.offset_left = 20.0
+	_shield_panel.offset_right = 324.0
+	_shield_panel.offset_top = -134.0
+	_shield_panel.offset_bottom = -82.0
+	_ui_root.add_child(_shield_panel)
 
-	var oc_vbox: VBoxContainer = VBoxContainer.new()
-	oc_vbox.add_theme_constant_override("separation", 4)
-	oc_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	(oc_card["margin"] as MarginContainer).add_child(oc_vbox)
+	var sh_bar_hbox: HBoxContainer = HBoxContainer.new()
+	sh_bar_hbox.add_theme_constant_override("separation", 10)
+	sh_bar_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	sh_bar_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(sh_bar_card["margin"] as MarginContainer).add_child(sh_bar_hbox)
 
-	var oc_row: HBoxContainer = HBoxContainer.new()
-	oc_row.add_theme_constant_override("separation", 8)
-	oc_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	oc_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_overcharge_bolt.png", Vector2(22.0, 22.0)))
+	var sh_bar_icon: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_spawn_shield.png", Vector2(30.0, 30.0))
+	sh_bar_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sh_bar_hbox.add_child(sh_bar_icon)
 
-	_overcharge_label = Label.new()
-	_overcharge_label.text = "ЭНЕРГОЗАРЯД: 0.0 С"
+	var sh_track: ColorRect = ColorRect.new()
+	sh_track.custom_minimum_size = Vector2(180.0, 12.0)
+	sh_track.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sh_track.color = Color(0.06, 0.11, 0.18, 0.95)
+	sh_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh_bar_hbox.add_child(sh_track)
+
+	_shield_lag_bar = ColorRect.new()
+	_shield_lag_bar.size = Vector2(180.0, 12.0)
+	_shield_lag_bar.color = Color(0.76, 0.96, 1.0, 0.85)
+	_shield_lag_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh_track.add_child(_shield_lag_bar)
+
+	_shield_fill_bar = ColorRect.new()
+	_shield_fill_bar.size = Vector2(180.0, 12.0)
+	_shield_fill_bar.color = Color(0.20, 0.78, 1.0, 0.98)
+	_shield_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh_track.add_child(_shield_fill_bar)
+
+	for sseg: int in range(1, 5):
+		var stick: ColorRect = ColorRect.new()
+		stick.position = Vector2(180.0 * float(sseg) * 0.2 - 1.0, 0.0)
+		stick.size = Vector2(2.0, 12.0)
+		stick.color = Color(0.02, 0.05, 0.09, 0.78)
+		stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sh_track.add_child(stick)
+
+	_shield_val_label = Label.new()
+	_shield_val_label.text = "50"
+	_shield_val_label.custom_minimum_size = Vector2(46.0, 0.0)
+	_shield_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if disp_font != null:
-		_overcharge_label.add_theme_font_override("font", disp_font)
-	_overcharge_label.add_theme_font_size_override("font_size", 14)
-	_overcharge_label.add_theme_color_override("font_color", Color(0.45, 0.98, 1.0, 1.0))
-	_overcharge_label.visible = false
-	_overcharge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	oc_row.add_child(_overcharge_label)
-	oc_vbox.add_child(oc_row)
+		_shield_val_label.add_theme_font_override("font", disp_font)
+	_shield_val_label.add_theme_font_size_override("font_size", 22)
+	_shield_val_label.add_theme_color_override("font_color", Color(0.68, 0.94, 1.0, 1.0))
+	_shield_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh_bar_hbox.add_child(_shield_val_label)
 
-	var oc_track: ColorRect = ColorRect.new()
-	oc_track.custom_minimum_size = Vector2(270.0, 4.0)
-	oc_track.color = Color(0.06, 0.14, 0.22, 0.85)
-	oc_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	oc_vbox.add_child(oc_track)
-
-	_overcharge_fill = ColorRect.new()
-	_overcharge_fill.size = Vector2(270.0, 4.0)
-	_overcharge_fill.color = Color(0.32, 0.96, 1.0, 0.98)
-	_overcharge_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	oc_track.add_child(_overcharge_fill)
-
-	# Bottom-Left: Armored Vitality Module (isolated corner; bottom-center stays 100% empty!)
+	# Bottom-Left: Armored Vitality Module (icon + segmented bar + large HP number, NO words!)
 	var hp_card: Dictionary = UIThemeHelper.create_scifi_card(
-		Color(0.04, 0.09, 0.16, 0.84),
-		Color(0.02, 0.05, 0.10, 0.90),
-		Color(0.26, 0.88, 0.62, 0.56),
+		Color(0.04, 0.08, 0.12, 0.84),
+		Color(0.02, 0.04, 0.07, 0.90),
+		Color(0.24, 0.88, 0.62, 0.56),
 		Color(0.28, 0.96, 0.68, 0.95),
-		14.0,
+		12.0,
+		12,
 		14,
-		16,
-		10,
-		12
+		8,
+		8
 	)
 	_hp_panel = hp_card["panel"] as PanelContainer
 	_hp_card_mat = hp_card["mat"] as ShaderMaterial
@@ -1080,104 +1378,176 @@ func _build_ui() -> void:
 	_hp_panel.anchor_right = 0.0
 	_hp_panel.anchor_bottom = 1.0
 	_hp_panel.offset_left = 20.0
-	_hp_panel.offset_right = 344.0
-	_hp_panel.offset_top = -96.0
-	_hp_panel.offset_bottom = -20.0
+	_hp_panel.offset_right = 324.0
+	_hp_panel.offset_top = -74.0
+	_hp_panel.offset_bottom = -16.0
 	_ui_root.add_child(_hp_panel)
 
 	var hp_hbox: HBoxContainer = HBoxContainer.new()
-	hp_hbox.add_theme_constant_override("separation", 12)
-	hp_hbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+	hp_hbox.add_theme_constant_override("separation", 10)
+	hp_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	hp_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	(hp_card["margin"] as MarginContainer).add_child(hp_hbox)
 
-	var shield_icon: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_hp_shield.png", Vector2(44.0, 44.0))
+	var shield_icon: TextureRect = UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_vital_heart.png", Vector2(36.0, 36.0))
 	shield_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hp_hbox.add_child(shield_icon)
 
-	var hp_col: VBoxContainer = VBoxContainer.new()
-	hp_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hp_col.alignment = BoxContainer.ALIGNMENT_CENTER
-	hp_col.add_theme_constant_override("separation", 6)
-	hp_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_hbox.add_child(hp_col)
-
-	var hp_hdr: HBoxContainer = HBoxContainer.new()
-	hp_hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var hp_title: Label = Label.new()
-	hp_title.text = "ЗДОРОВЬЕ"
-	if bold_font != null:
-		hp_title.add_theme_font_override("font", bold_font)
-	hp_title.add_theme_font_size_override("font_size", 12)
-	hp_title.add_theme_color_override("font_color", Color(0.76, 0.94, 0.88, 0.86))
-	hp_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_hdr.add_child(hp_title)
-
-	var hp_sp: Control = Control.new()
-	hp_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hp_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_hdr.add_child(hp_sp)
-
-	_hp_val_label = Label.new()
-	_hp_val_label.text = "100 / 100"
-	if disp_font != null:
-		_hp_val_label.add_theme_font_override("font", disp_font)
-	_hp_val_label.add_theme_font_size_override("font_size", 19)
-	_hp_val_label.add_theme_color_override("font_color", Color(0.96, 1.0, 0.98, 1.0))
-	_hp_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_hdr.add_child(_hp_val_label)
-	hp_col.add_child(hp_hdr)
-
 	var track: ColorRect = ColorRect.new()
-	track.custom_minimum_size = Vector2(HP_BAR_WIDTH, 14.0)
-	track.color = Color(0.08, 0.13, 0.18, 0.95)
+	track.custom_minimum_size = Vector2(180.0, 14.0)
+	track.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	track.color = Color(0.08, 0.12, 0.16, 0.95)
 	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_col.add_child(track)
+	hp_hbox.add_child(track)
 
 	_hp_lag_bar = ColorRect.new()
-	_hp_lag_bar.size = Vector2(HP_BAR_WIDTH, 14.0)
+	_hp_lag_bar.size = Vector2(180.0, 14.0)
 	_hp_lag_bar.color = Color(1.0, 0.86, 0.44, 0.88)
 	_hp_lag_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	track.add_child(_hp_lag_bar)
 
 	_hp_fill_bar = ColorRect.new()
-	_hp_fill_bar.size = Vector2(HP_BAR_WIDTH, 14.0)
+	_hp_fill_bar.size = Vector2(180.0, 14.0)
 	_hp_fill_bar.color = Color(0.22, 0.88, 0.48, 0.98)
 	_hp_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	track.add_child(_hp_fill_bar)
 
-	# 10% armor segment dividers overlaid cleanly over HP bar
 	for seg: int in range(1, 10):
 		var tick: ColorRect = ColorRect.new()
-		tick.position = Vector2(HP_BAR_WIDTH * float(seg) * 0.1 - 0.5, 0.0)
+		tick.position = Vector2(180.0 * float(seg) * 0.1 - 0.5, 0.0)
 		tick.size = Vector2(1.5, 14.0)
-		tick.color = Color(0.02, 0.06, 0.10, 0.62)
+		tick.color = Color(0.02, 0.05, 0.08, 0.65)
 		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		track.add_child(tick)
 
-	# Bottom-Right: Holographic Spherical Radar + Styled Grapple Claw Module
+	_hp_val_label = Label.new()
+	_hp_val_label.text = "100"
+	_hp_val_label.custom_minimum_size = Vector2(46.0, 0.0)
+	_hp_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if disp_font != null:
+		_hp_val_label.add_theme_font_override("font", disp_font)
+	_hp_val_label.add_theme_font_size_override("font_size", 24)
+	_hp_val_label.add_theme_color_override("font_color", Color(0.96, 1.0, 0.98, 1.0))
+	_hp_val_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_hbox.add_child(_hp_val_label)
+
+	# Compact Icon-Only Buff Badges next to HP card (Overcharge & Spawn Shield)
+	var oc_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.03, 0.14, 0.22, 0.88),
+		Color(0.02, 0.08, 0.14, 0.92),
+		Color(0.32, 0.96, 1.0, 0.82),
+		Color(1.0, 0.88, 0.30, 0.96),
+		8.0,
+		10,
+		10,
+		5,
+		5
+	)
+	_overcharge_panel = oc_card["panel"] as PanelContainer
+	_overcharge_mat = oc_card["mat"] as ShaderMaterial
+	_overcharge_panel.anchor_left = 0.0
+	_overcharge_panel.anchor_top = 1.0
+	_overcharge_panel.anchor_right = 0.0
+	_overcharge_panel.anchor_bottom = 1.0
+	_overcharge_panel.offset_left = 334.0
+	_overcharge_panel.offset_right = 416.0
+	_overcharge_panel.offset_top = -62.0
+	_overcharge_panel.offset_bottom = -16.0
+	_overcharge_panel.visible = false
+	_ui_root.add_child(_overcharge_panel)
+
+	var oc_vbox: VBoxContainer = VBoxContainer.new()
+	oc_vbox.add_theme_constant_override("separation", 3)
+	oc_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	oc_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(oc_card["margin"] as MarginContainer).add_child(oc_vbox)
+
+	var oc_row: HBoxContainer = HBoxContainer.new()
+	oc_row.add_theme_constant_override("separation", 5)
+	oc_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	oc_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_overcharge_bolt.png", Vector2(20.0, 20.0)))
+	_overcharge_label = Label.new()
+	_overcharge_label.text = "0.0"
+	if disp_font != null:
+		_overcharge_label.add_theme_font_override("font", disp_font)
+	_overcharge_label.add_theme_font_size_override("font_size", 15)
+	_overcharge_label.add_theme_color_override("font_color", Color(0.45, 0.98, 1.0, 1.0))
+	_overcharge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_row.add_child(_overcharge_label)
+	oc_vbox.add_child(oc_row)
+
+	var oc_track: ColorRect = ColorRect.new()
+	oc_track.custom_minimum_size = Vector2(56.0, 3.0)
+	oc_track.color = Color(0.06, 0.14, 0.22, 0.85)
+	oc_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_vbox.add_child(oc_track)
+	_overcharge_fill = ColorRect.new()
+	_overcharge_fill.size = Vector2(56.0, 3.0)
+	_overcharge_fill.color = Color(0.32, 0.96, 1.0, 0.98)
+	_overcharge_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oc_track.add_child(_overcharge_fill)
+
+	var sh_card: Dictionary = UIThemeHelper.create_scifi_card(
+		Color(0.04, 0.12, 0.20, 0.88),
+		Color(0.02, 0.07, 0.14, 0.92),
+		Color(0.34, 0.82, 1.0, 0.78),
+		Color(0.45, 0.92, 1.0, 0.96),
+		8.0,
+		10,
+		10,
+		5,
+		5
+	)
+	_shield_badge_panel = sh_card["panel"] as PanelContainer
+	_shield_badge_panel.anchor_left = 0.0
+	_shield_badge_panel.anchor_top = 1.0
+	_shield_badge_panel.anchor_right = 0.0
+	_shield_badge_panel.anchor_bottom = 1.0
+	_shield_badge_panel.offset_left = 334.0
+	_shield_badge_panel.offset_right = 408.0
+	_shield_badge_panel.offset_top = -114.0
+	_shield_badge_panel.offset_bottom = -74.0
+	_shield_badge_panel.visible = false
+	_ui_root.add_child(_shield_badge_panel)
+	var sh_row: HBoxContainer = HBoxContainer.new()
+	sh_row.add_theme_constant_override("separation", 5)
+	sh_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sh_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/icons/icon_spawn_shield.png", Vector2(20.0, 20.0)))
+	_shield_badge_label = Label.new()
+	_shield_badge_label.text = "2.0"
+	if disp_font != null:
+		_shield_badge_label.add_theme_font_override("font", disp_font)
+	_shield_badge_label.add_theme_font_size_override("font_size", 15)
+	_shield_badge_label.add_theme_color_override("font_color", Color(0.56, 0.92, 1.0, 1.0))
+	_shield_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sh_row.add_child(_shield_badge_label)
+	(sh_card["margin"] as MarginContainer).add_child(sh_row)
+
+	# Bottom-Right: Warm Graphite-Amber Spherical Radar + Minimal Icon Grapple Module
 	_radar = SphericalRadar.new()
 	_radar.name = "SphericalRadar"
 	_radar.anchor_left = 1.0
 	_radar.anchor_top = 1.0
 	_radar.anchor_right = 1.0
 	_radar.anchor_bottom = 1.0
-	_radar.offset_left = -168.0
-	_radar.offset_right = -32.0
-	_radar.offset_top = -198.0
-	_radar.offset_bottom = -62.0
+	_radar.offset_left = -160.0
+	_radar.offset_right = -24.0
+	_radar.offset_top = -194.0
+	_radar.offset_bottom = -58.0
 	_ui_root.add_child(_radar)
 
 	var gr_card: Dictionary = UIThemeHelper.create_scifi_card(
-		Color(0.04, 0.10, 0.17, 0.86),
-		Color(0.02, 0.06, 0.11, 0.92),
-		Color(0.32, 0.90, 1.0, 0.62),
-		Color(0.36, 0.96, 1.0, 0.96),
-		10.0,
+		HUD_CARD_BG_TOP,
+		HUD_CARD_BG_BOT,
+		HUD_CARD_BORDER,
+		HUD_CARD_ACCENT,
+		9.0,
 		10,
-		12,
-		5,
-		7
+		10,
+		4,
+		5
 	)
 	_grapple_panel = gr_card["panel"] as PanelContainer
 	_grapple_mat = gr_card["mat"] as ShaderMaterial
@@ -1185,10 +1555,10 @@ func _build_ui() -> void:
 	_grapple_panel.anchor_top = 1.0
 	_grapple_panel.anchor_right = 1.0
 	_grapple_panel.anchor_bottom = 1.0
-	_grapple_panel.offset_left = -188.0
+	_grapple_panel.offset_left = -164.0
 	_grapple_panel.offset_right = -20.0
-	_grapple_panel.offset_top = -54.0
-	_grapple_panel.offset_bottom = -16.0
+	_grapple_panel.offset_top = -50.0
+	_grapple_panel.offset_bottom = -14.0
 	_ui_root.add_child(_grapple_panel)
 
 	var gr_vbox: VBoxContainer = VBoxContainer.new()
@@ -1200,80 +1570,79 @@ func _build_ui() -> void:
 	gr_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	gr_row.add_theme_constant_override("separation", 6)
 	gr_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	gr_row.add_child(UIThemeHelper.make_keycap_icon("q_white.png", 17.0))
-	gr_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/weapons/grapple_claw_icon.png", Vector2(20.0, 20.0)))
+	gr_row.add_child(UIThemeHelper.make_keycap_icon("q_white.png", 16.0))
+	gr_row.add_child(UIThemeHelper.make_icon_rect("res://assets/ui/weapons/grapple_claw_icon.png", Vector2(18.0, 18.0)))
 
 	_grapple_label = Label.new()
-	_grapple_label.text = "КРЮК ГОТОВ"
+	_grapple_label.text = ""
 	if disp_font != null:
 		_grapple_label.add_theme_font_override("font", disp_font)
-	_grapple_label.add_theme_font_size_override("font_size", 11)
-	_grapple_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.98))
+	_grapple_label.add_theme_font_size_override("font_size", 12)
+	_grapple_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.34, 0.98))
+	_grapple_label.visible = false
 	_grapple_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gr_row.add_child(_grapple_label)
 	gr_vbox.add_child(gr_row)
 
 	var gr_track: ColorRect = ColorRect.new()
-	gr_track.custom_minimum_size = Vector2(142.0, 3.0)
-	gr_track.color = Color(0.08, 0.14, 0.22, 0.90)
+	gr_track.custom_minimum_size = Vector2(120.0, 3.0)
+	gr_track.color = Color(0.10, 0.10, 0.12, 0.90)
 	gr_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gr_vbox.add_child(gr_track)
 
 	_grapple_cd_fill = ColorRect.new()
-	_grapple_cd_fill.size = Vector2(142.0, 3.0)
-	_grapple_cd_fill.color = Color(0.32, 0.96, 1.0, 0.95)
+	_grapple_cd_fill.size = Vector2(120.0, 3.0)
+	_grapple_cd_fill.color = HUD_BAR_GREEN
 	_grapple_cd_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gr_track.add_child(_grapple_cd_fill)
 
-	# Top-Left Killfeed stack directly below Stop button
+	# Top-Left Killfeed stack directly at top corner (no Pause button above it!)
 	_killfeed_vbox = VBoxContainer.new()
 	_killfeed_vbox.anchor_left = 0.0
 	_killfeed_vbox.anchor_top = 0.0
-	_killfeed_vbox.offset_left = 20.0
-	_killfeed_vbox.offset_top = 72.0
-	_killfeed_vbox.offset_right = 360.0
-	_killfeed_vbox.offset_bottom = 220.0
+	_killfeed_vbox.offset_left = 18.0
+	_killfeed_vbox.offset_top = 14.0
+	_killfeed_vbox.offset_right = 340.0
+	_killfeed_vbox.offset_bottom = 170.0
 	_killfeed_vbox.add_theme_constant_override("separation", 4)
 	_killfeed_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_root.add_child(_killfeed_vbox)
 
-	# Spawn shield indicator above bottom-left health card
-	_shield_badge_label = Label.new()
-	_shield_badge_label.anchor_left = 0.0
-	_shield_badge_label.anchor_top = 1.0
-	_shield_badge_label.offset_left = 24.0
-	_shield_badge_label.offset_top = -122.0
-	_shield_badge_label.offset_right = 320.0
-	_shield_badge_label.offset_bottom = -98.0
-	_shield_badge_label.text = "ЩИТ ВОЗРОЖДЕНИЯ: 2.0 С"
-	if disp_font != null:
-		_shield_badge_label.add_theme_font_override("font", disp_font)
-	_shield_badge_label.add_theme_font_size_override("font_size", 13)
-	_shield_badge_label.add_theme_color_override("font_color", Color(0.36, 0.96, 1.0, 1.0))
-	_shield_badge_label.visible = false
-	_shield_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(_shield_badge_label)
-
-	# Bottom-center non-blocking pickup / locked-weapon toast
+	# Bottom-center non-blocking pickup / locked-weapon visual toast
+	_pickup_toast_panel = PanelContainer.new()
+	var toast_sb: StyleBoxFlat = StyleBoxFlat.new()
+	toast_sb.bg_color = Color(0.04, 0.08, 0.12, 0.84)
+	toast_sb.border_color = HUD_CARD_BORDER
+	toast_sb.set_border_width_all(1)
+	toast_sb.set_corner_radius_all(6)
+	toast_sb.content_margin_left = 12.0
+	toast_sb.content_margin_right = 12.0
+	toast_sb.content_margin_top = 4.0
+	toast_sb.content_margin_bottom = 4.0
+	_pickup_toast_panel.add_theme_stylebox_override("panel", toast_sb)
+	_pickup_toast_panel.anchor_left = 0.5
+	_pickup_toast_panel.anchor_top = 1.0
+	_pickup_toast_panel.anchor_right = 0.5
+	_pickup_toast_panel.anchor_bottom = 1.0
+	_pickup_toast_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_pickup_toast_panel.offset_top = -126.0
+	_pickup_toast_panel.offset_bottom = -88.0
+	_pickup_toast_panel.visible = false
+	_pickup_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_pickup_toast_panel)
+	var toast_row: HBoxContainer = HBoxContainer.new()
+	toast_row.add_theme_constant_override("separation", 8)
+	toast_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	toast_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pickup_toast_panel.add_child(toast_row)
+	_pickup_toast_icon_rect = UIThemeHelper.make_icon_rect("res://assets/ui/weapons/blaster_icon_3.png", Vector2(56.0, 24.0))
+	toast_row.add_child(_pickup_toast_icon_rect)
 	_pickup_toast_lbl = Label.new()
-	_pickup_toast_lbl.anchor_left = 0.5
-	_pickup_toast_lbl.anchor_top = 1.0
-	_pickup_toast_lbl.anchor_right = 0.5
-	_pickup_toast_lbl.anchor_bottom = 1.0
-	_pickup_toast_lbl.offset_left = -220.0
-	_pickup_toast_lbl.offset_right = 220.0
-	_pickup_toast_lbl.offset_top = -124.0
-	_pickup_toast_lbl.offset_bottom = -94.0
-	_pickup_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if disp_font != null:
 		_pickup_toast_lbl.add_theme_font_override("font", disp_font)
-	_pickup_toast_lbl.add_theme_font_size_override("font_size", 14)
-	_pickup_toast_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.88))
-	_pickup_toast_lbl.add_theme_constant_override("shadow_offset_x", 1)
-	_pickup_toast_lbl.add_theme_constant_override("shadow_offset_y", 1)
-	_pickup_toast_lbl.visible = false
+	_pickup_toast_lbl.add_theme_font_size_override("font_size", 15)
 	_pickup_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(_pickup_toast_lbl)
+	toast_row.add_child(_pickup_toast_lbl)
 
 	# Non-pausing PvP Respawn Banner
 	var r_card: Dictionary = UIThemeHelper.create_scifi_card(
@@ -1314,12 +1683,12 @@ func _build_ui() -> void:
 	_respawn_sub.add_theme_color_override("font_color", Color(1.0, 0.90, 0.62, 0.96))
 	r_vbox.add_child(_respawn_sub)
 
-	# Hold-Tab Live PvP Scoreboard Overlay
+	# Hold-Tab Clean Classic Scoreboard Overlay (no weapon list!)
 	var sb_card: Dictionary = UIThemeHelper.create_scifi_card(
-		Color(0.03, 0.08, 0.15, 0.90),
-		Color(0.02, 0.04, 0.09, 0.94),
-		Color(0.32, 0.88, 0.98, 0.72),
-		Color(1.0, 0.84, 0.28, 0.96),
+		HUD_CARD_BG_TOP,
+		HUD_CARD_BG_BOT,
+		HUD_CARD_BORDER,
+		HUD_CARD_ACCENT,
 		18.0, 22, 22, 16, 16
 	)
 	_scoreboard_card = sb_card["panel"] as PanelContainer
@@ -1329,8 +1698,8 @@ func _build_ui() -> void:
 	_scoreboard_card.anchor_bottom = 0.5
 	_scoreboard_card.offset_left = -260.0
 	_scoreboard_card.offset_right = 260.0
-	_scoreboard_card.offset_top = -150.0
-	_scoreboard_card.offset_bottom = 150.0
+	_scoreboard_card.offset_top = -155.0
+	_scoreboard_card.offset_bottom = 155.0
 	_scoreboard_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_scoreboard_card.visible = false
 	_ui_root.add_child(_scoreboard_card)
@@ -1343,19 +1712,19 @@ func _build_ui() -> void:
 	if disp_font != null:
 		sb_title.add_theme_font_override("font", disp_font)
 	sb_title.add_theme_font_size_override("font_size", 20)
-	sb_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44, 1.0))
+	sb_title.add_theme_color_override("font_color", Color(0.88, 0.98, 0.94, 1.0))
 	sb_vbox.add_child(sb_title)
 	_scoreboard_hdr_info = Label.new()
 	_scoreboard_hdr_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_scoreboard_hdr_info.add_theme_font_size_override("font_size", 11)
-	_scoreboard_hdr_info.add_theme_color_override("font_color", Color(0.45, 0.95, 1.0, 0.88))
+	_scoreboard_hdr_info.add_theme_color_override("font_color", Color(0.45, 0.95, 0.78, 0.90))
 	sb_vbox.add_child(_scoreboard_hdr_info)
 	var col_hdr: HBoxContainer = HBoxContainer.new()
 	col_hdr.add_theme_constant_override("separation", 12)
-	var h_nm: Label = Label.new(); h_nm.text = "БОЕЦ"; h_nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h_nm.add_theme_font_size_override("font_size", 11); h_nm.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
-	var h_k: Label = Label.new(); h_k.text = "ФРАГИ"; h_k.custom_minimum_size = Vector2(56.0, 0.0); h_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h_k.add_theme_font_size_override("font_size", 11); h_k.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
-	var h_d: Label = Label.new(); h_d.text = "СМЕРТИ"; h_d.custom_minimum_size = Vector2(56.0, 0.0); h_d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h_d.add_theme_font_size_override("font_size", 11); h_d.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
-	var h_s: Label = Label.new(); h_s.text = "СТАТУС"; h_s.custom_minimum_size = Vector2(64.0, 0.0); h_s.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h_s.add_theme_font_size_override("font_size", 11); h_s.add_theme_color_override("font_color", Color(0.7, 0.85, 0.95, 0.7))
+	var h_nm: Label = Label.new(); h_nm.text = "БОЕЦ"; h_nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h_nm.add_theme_font_size_override("font_size", 11); h_nm.add_theme_color_override("font_color", Color(0.7, 0.88, 0.82, 0.78))
+	var h_k: Label = Label.new(); h_k.text = "ФРАГИ"; h_k.custom_minimum_size = Vector2(56.0, 0.0); h_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h_k.add_theme_font_size_override("font_size", 11); h_k.add_theme_color_override("font_color", Color(0.7, 0.88, 0.82, 0.78))
+	var h_d: Label = Label.new(); h_d.text = "СМЕРТИ"; h_d.custom_minimum_size = Vector2(56.0, 0.0); h_d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h_d.add_theme_font_size_override("font_size", 11); h_d.add_theme_color_override("font_color", Color(0.7, 0.88, 0.82, 0.78))
+	var h_s: Label = Label.new(); h_s.text = "СТАТУС"; h_s.custom_minimum_size = Vector2(64.0, 0.0); h_s.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h_s.add_theme_font_size_override("font_size", 11); h_s.add_theme_color_override("font_color", Color(0.7, 0.88, 0.82, 0.78))
 	col_hdr.add_child(h_nm); col_hdr.add_child(h_k); col_hdr.add_child(h_d); col_hdr.add_child(h_s)
 	sb_vbox.add_child(col_hdr)
 	sb_vbox.add_child(HSeparator.new())
@@ -1426,6 +1795,7 @@ func _build_crosshair(disp_font: Font) -> void:
 	_line_bottom = _make_rect(Vector2(line_thickness, line_length))
 	_line_left = _make_rect(Vector2(line_length, line_thickness))
 	_line_right = _make_rect(Vector2(line_length, line_thickness))
+	_update_center_dot_size()
 	_update_crosshair_rects()
 
 	# Diagonal dual-hitmarker ticks for headshots and kills.
@@ -1854,84 +2224,71 @@ func _build_victory_overlay() -> ColorRect:
 	return dim
 
 
-func _refresh_weapon_slots() -> void:
-	var accent_col: Color = Color(0.36, 0.94, 1.0, 1.0)
+func _get_active_weapon_accent() -> Color:
 	if _weapon_index >= 0 and _weapon_index < WeaponShooter.WEAPON_SPECS.size():
-		accent_col = WeaponShooter.WEAPON_SPECS[_weapon_index].get("color", accent_col) as Color
-	for i: int in range(_weapon_slot_pills.size()):
-		var is_active: bool = (i == _weapon_index)
-		var is_unlocked: bool = (i >= _slot_unlocked.size()) or _slot_unlocked[i]
-		var is_empty: bool = is_unlocked and i < _slot_ammo_empty.size() and _slot_ammo_empty[i]
-		var pill: PanelContainer = _weapon_slot_pills[i]
-		var lbl: Label = _weapon_slot_labels[i]
-		var sb: StyleBoxFlat = pill.get_theme_stylebox("panel") as StyleBoxFlat
-		if sb != null:
-			if not is_unlocked:
-				sb.bg_color = Color(0.02, 0.04, 0.08, 0.38)
-				sb.border_color = Color(0.18, 0.25, 0.34, 0.20)
-				sb.set_border_width_all(1)
-			elif is_active:
-				sb.bg_color = Color(accent_col.r * 0.35, accent_col.g * 0.35, accent_col.b * 0.35, 0.94)
-				sb.border_color = Color(1.0, 0.30, 0.26, 0.95) if is_empty else accent_col
-				sb.set_border_width_all(2)
-			elif is_empty:
-				sb.bg_color = Color(0.24, 0.06, 0.08, 0.82)
-				sb.border_color = Color(0.92, 0.30, 0.26, 0.72)
-				sb.set_border_width_all(1)
-			else:
-				sb.bg_color = Color(0.06, 0.12, 0.20, 0.72)
-				sb.border_color = Color(0.28, 0.56, 0.72, 0.30)
-				sb.set_border_width_all(1)
-		if lbl != null:
-			if not is_unlocked:
-				lbl.add_theme_color_override("font_color", Color(0.36, 0.44, 0.52, 0.34))
-			elif is_active:
-				lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.76, 1.0) if is_empty else Color(1.0, 1.0, 1.0, 1.0))
-			elif is_empty:
-				lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38, 0.90))
-			else:
-				lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.90, 0.72))
-	if _stats_card_mat != null:
-		_stats_card_mat.set_shader_parameter("accent_color", Color(accent_col.r, accent_col.g, accent_col.b, 0.92))
+		return WeaponShooter.WEAPON_SPECS[_weapon_index].get("color", Color(0.36, 0.94, 1.0, 1.0)) as Color
+	return Color(0.36, 0.94, 1.0, 1.0)
+
+
+func _update_weapon_card_visuals() -> void:
+	var is_empty: bool = (_ammo_cur <= 0)
+	if _weapon_icon_rect != null:
+		_weapon_icon_rect.modulate = Color(1.0, 0.55, 0.52, 0.92) if is_empty else Color.WHITE
+	if _weapon_card_mat != null:
+		if is_empty:
+			var blink: float = 0.70 + 0.30 * sin(_pulse_time * 9.0)
+			_weapon_card_mat.set_shader_parameter("border_color", Color(0.98, 0.28, 0.22, 0.65 + 0.30 * blink))
+			_weapon_card_mat.set_shader_parameter("accent_color", Color(1.0, 0.32, 0.26, 1.0))
+		else:
+			_weapon_card_mat.set_shader_parameter("border_color", HUD_CARD_BORDER)
+			_weapon_card_mat.set_shader_parameter("accent_color", HUD_CARD_ACCENT)
 
 
 func _update_grapple_badge() -> void:
 	if _grapple_label == null or _player_ref == null or not is_instance_valid(_player_ref):
 		return
-	var full_w: float = 142.0
+	var full_w: float = 120.0
 	if _player_ref.is_grappling():
-		_grapple_label.text = "ТРОС АКТИВЕН"
-		_grapple_label.add_theme_color_override("font_color", Color(0.32, 1.0, 0.88, 1.0))
+		_grapple_label.visible = false
 		if _grapple_cd_fill != null:
 			_grapple_cd_fill.size.x = full_w
-			_grapple_cd_fill.color = Color(0.32, 1.0, 0.88, 1.0)
+			_grapple_cd_fill.color = HUD_CARD_ACCENT
 		if _grapple_mat != null:
-			_grapple_mat.set_shader_parameter("border_color", Color(0.32, 1.0, 0.88, 0.90))
+			_grapple_mat.set_shader_parameter("border_color", HUD_CARD_BORDER)
+			_grapple_mat.set_shader_parameter("accent_color", HUD_CARD_ACCENT)
 	else:
 		var rem: float = _player_ref.get_grapple_cooldown_remaining()
 		if rem > 0.05:
-			_grapple_label.text = "КРЮК: %.1f С" % rem
-			_grapple_label.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94, 0.78))
+			_grapple_label.visible = true
+			_grapple_label.text = "%.1f" % rem
+			_grapple_label.add_theme_color_override("font_color", Color(0.76, 0.96, 0.86, 0.92))
 			if _grapple_cd_fill != null:
 				_grapple_cd_fill.size.x = full_w * clampf(1.0 - rem / GRAPPLE_MAX_COOLDOWN, 0.0, 1.0)
-				_grapple_cd_fill.color = Color(0.98, 0.72, 0.24, 0.85)
+				_grapple_cd_fill.color = Color(0.98, 0.72, 0.24, 0.88)
 			if _grapple_mat != null:
-				_grapple_mat.set_shader_parameter("border_color", Color(0.38, 0.56, 0.72, 0.48))
+				_grapple_mat.set_shader_parameter("border_color", Color(0.18, 0.58, 0.44, 0.48))
+				_grapple_mat.set_shader_parameter("accent_color", HUD_CARD_ACCENT)
 		else:
-			_grapple_label.text = "КРЮК ГОТОВ"
-			_grapple_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0, 0.98))
+			_grapple_label.visible = false
 			if _grapple_cd_fill != null:
 				_grapple_cd_fill.size.x = full_w
-				_grapple_cd_fill.color = Color(0.32, 0.96, 1.0, 0.96)
+				_grapple_cd_fill.color = HUD_BAR_GREEN
 			if _grapple_mat != null:
-				_grapple_mat.set_shader_parameter("border_color", Color(0.32, 0.90, 1.0, 0.68))
+				_grapple_mat.set_shader_parameter("border_color", HUD_CARD_BORDER)
+				_grapple_mat.set_shader_parameter("accent_color", HUD_CARD_ACCENT)
 
 
 func _update_hp_bars() -> void:
 	if _hp_lag_bar != null:
-		_hp_lag_bar.size.x = HP_BAR_WIDTH * _hp_lag_ratio
+		var lag_px: float = 180.0 * _hp_lag_ratio
+		if absf(lag_px - _last_hp_lag_px) > 0.1:
+			_last_hp_lag_px = lag_px
+			_hp_lag_bar.size.x = lag_px
 	if _hp_fill_bar != null:
-		_hp_fill_bar.size.x = HP_BAR_WIDTH * _hp_ratio
+		var fill_px: float = 180.0 * _hp_ratio
+		if absf(fill_px - _last_hp_bar_px) > 0.1:
+			_last_hp_bar_px = fill_px
+			_hp_fill_bar.size.x = fill_px
 		if _hp_ratio > 0.55:
 			_hp_fill_bar.color = Color(0.22, 0.88, 0.48, 0.98)
 			if _hp_card_mat != null:
@@ -1948,6 +2305,35 @@ func _update_hp_bars() -> void:
 			if _hp_card_mat != null:
 				_hp_card_mat.set_shader_parameter("border_color", Color(0.98, 0.28, 0.22, 0.65 + 0.30 * blink))
 				_hp_card_mat.set_shader_parameter("accent_color", Color(1.0, 0.32, 0.26, 1.0))
+
+
+func _update_shield_bars() -> void:
+	if _shield_lag_bar != null:
+		var lag_px: float = 180.0 * _shield_lag_ratio
+		if absf(lag_px - _last_shield_lag_px) > 0.1:
+			_last_shield_lag_px = lag_px
+			_shield_lag_bar.size.x = lag_px
+	if _shield_fill_bar != null:
+		var fill_px: float = 180.0 * _shield_ratio
+		if absf(fill_px - _last_shield_bar_px) > 0.1:
+			_last_shield_bar_px = fill_px
+			_shield_fill_bar.size.x = fill_px
+		if _shield_ratio <= 0.005:
+			_shield_fill_bar.color = Color(0.20, 0.45, 0.65, 0.35)
+			if _shield_card_mat != null:
+				_shield_card_mat.set_shader_parameter("border_color", Color(0.32, 0.56, 0.78, 0.42))
+				_shield_card_mat.set_shader_parameter("accent_color", Color(0.40, 0.76, 1.0, 0.45))
+		elif _shield_ratio < 0.30:
+			var sh_pulse: float = 0.76 + 0.24 * sin(_pulse_time * 10.0)
+			_shield_fill_bar.color = Color(0.28, 0.84, 1.0, 0.96 * sh_pulse)
+			if _shield_card_mat != null:
+				_shield_card_mat.set_shader_parameter("border_color", Color(0.32, 0.86, 1.0, 0.70))
+				_shield_card_mat.set_shader_parameter("accent_color", Color(0.46, 0.94, 1.0, 0.98))
+		else:
+			_shield_fill_bar.color = Color(0.20, 0.78, 1.0, 0.98)
+			if _shield_card_mat != null:
+				_shield_card_mat.set_shader_parameter("border_color", HUD_CARD_BORDER)
+				_shield_card_mat.set_shader_parameter("accent_color", HUD_CARD_ACCENT)
 
 
 func _apply_crosshair_visuals() -> void:
@@ -2015,13 +2401,13 @@ func _update_reload_bar() -> void:
 
 	if _reload_hint_label != null:
 		if _is_reloading:
-			_reload_hint_label.text = "ПЕРЕЗАРЯДКА %.1f С" % _reload_rem_sec
+			_reload_hint_label.text = "R  %.1f" % _reload_rem_sec
 			_reload_hint_label.add_theme_color_override("font_color", Color(0.38, 0.96, 1.0, 0.98))
 		elif _ammo_cur <= 0:
-			_reload_hint_label.text = "[R] НЕТ ПАТРОНОВ"
+			_reload_hint_label.text = "[R]"
 			_reload_hint_label.add_theme_color_override("font_color", Color(1.0, 0.34, 0.28, 0.98))
 		elif low_ammo:
-			_reload_hint_label.text = "[R] МАЛО"
+			_reload_hint_label.text = "[R]"
 			_reload_hint_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.24, 0.98))
 		else:
 			_reload_hint_label.text = ""
@@ -2034,6 +2420,18 @@ func _make_rect(rect_size: Vector2) -> ColorRect:
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair_root.add_child(r)
 	return r
+
+
+func _update_center_dot_size() -> void:
+	var is_sniper: bool = (_weapon_index >= 4)
+	var dot_sz: float = 2.0 if is_sniper else 1.0
+	var bg_sz: float = 4.0 if is_sniper else 2.0
+	if _dot != null:
+		_dot.size = Vector2(dot_sz, dot_sz)
+		_dot.position = Vector2(-dot_sz * 0.5, -dot_sz * 0.5)
+	if _dot_bg != null:
+		_dot_bg.size = Vector2(bg_sz, bg_sz)
+		_dot_bg.position = Vector2(-bg_sz * 0.5, -bg_sz * 0.5)
 
 
 func _update_crosshair_rects() -> void:

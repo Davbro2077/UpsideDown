@@ -61,6 +61,10 @@ func _ready() -> void:
 	_apply_gi_settings()
 	_built_map_idx = _selected_map_idx
 	_apply_map_atmosphere(_selected_map_idx == 1)
+	var am_ready: Node = get_node_or_null("/root/AmbientMusic")
+	if am_ready != null:
+		am_ready.call("set_map_mood", _selected_map_idx)
+		am_ready.call("set_gameplay_active", false)
 	_build_ui()
 	_update_camera(0.0)
 
@@ -125,6 +129,8 @@ func _apply_gi_settings() -> void:
 
 	if _sun_light != null:
 		_sun_light.shadow_enabled = (shadow_q > 0)
+	if _central_sun != null:
+		_central_sun.set_shadows_enabled(shadow_q > 0)
 	if _world_env != null and _world_env.environment != null:
 		if not _env_duplicated:
 			_world_env.environment = _world_env.environment.duplicate() as Environment
@@ -145,7 +151,9 @@ func _apply_gi_settings() -> void:
 	if _prop_scatter != null:
 		_prop_scatter.set_view_distance_scale(view_dist)
 	if _cel_outline_quad != null:
-		_cel_outline_quad.visible = outline_on
+		_cel_outline_quad.visible = outline_on and (RenderingServer.get_current_rendering_method() == "forward_plus")
+	if _water_sphere != null:
+		_water_sphere.set_low_power_mode(RenderingServer.get_current_rendering_method() != "forward_plus")
 
 
 func _apply_map_atmosphere(is_night: bool) -> void:
@@ -210,7 +218,12 @@ func set_selected_map(idx: int) -> void:
 			_grass_scatter.rebuild_grass()
 		if _lamp_spawner != null:
 			_lamp_spawner.rebuild_lamps()
+		if _central_sun != null:
+			_central_sun.request_static_shadow_bake()
 	_apply_map_atmosphere(_selected_map_idx == 1)
+	var am_sw: Node = get_node_or_null("/root/AmbientMusic")
+	if am_sw != null:
+		am_sw.call("set_map_mood", _selected_map_idx)
 
 
 func get_menu_bounds_report() -> Dictionary:

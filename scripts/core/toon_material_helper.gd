@@ -2,7 +2,10 @@ class_name ToonMaterialHelper
 extends RefCounted
 
 const TOON_SHADER_PATH: String = "res://shaders/toon/stylized.gdshader"
+const TOON_DOUBLE_SIDED_SHADER_PATH: String = "res://shaders/toon/stylized_double_sided.gdshader"
 const HALFTONE_CACHE_KEY: String = "__halftone_pattern_tex__"
+
+static var _double_sided_shader: Shader = null
 
 
 static func create_toon_material(
@@ -19,7 +22,8 @@ static func create_toon_material(
 	normal_strength: float = 0.38,
 	use_pattern: bool = false,
 	pattern_blend: float = 0.08,
-	max_specular: float = -1.0
+	max_specular: float = -1.0,
+	force_double_sided: bool = false
 ) -> Material:
 	if shader == null or src_mat == null:
 		return src_mat
@@ -33,11 +37,18 @@ static func create_toon_material(
 	if base.emission_enabled and base.emission_energy_multiplier > 0.5:
 		return src_mat
 
-	if cache.has(cache_key):
-		return cache[cache_key] as Material
+	var want_double_sided: bool = force_double_sided or (base.cull_mode == BaseMaterial3D.CULL_DISABLED)
+	var eff_key: String = cache_key + ("|2s" if want_double_sided else "")
+	if cache.has(eff_key):
+		return cache[eff_key] as Material
 
 	var smat: ShaderMaterial = ShaderMaterial.new()
-	smat.shader = shader
+	if want_double_sided:
+		if _double_sided_shader == null and ResourceLoader.exists(TOON_DOUBLE_SIDED_SHADER_PATH):
+			_double_sided_shader = load(TOON_DOUBLE_SIDED_SHADER_PATH) as Shader
+		smat.shader = _double_sided_shader if _double_sided_shader != null else shader
+	else:
+		smat.shader = shader
 	var final_col: Color = base.albedo_color * tint
 	smat.set_shader_parameter("albedo_color", final_col)
 	if base.albedo_texture != null:
@@ -52,7 +63,14 @@ static func create_toon_material(
 	if max_specular >= 0.0:
 		spec_val = minf(spec_val, max_specular)
 	smat.set_shader_parameter("specular", spec_val)
-	smat.set_shader_parameter("normal_strength", 0.0)
+	var eff_normal: Texture2D = fallback_normal
+	if eff_normal == null and base.normal_enabled and base.normal_texture != null:
+		eff_normal = base.normal_texture
+	if eff_normal != null and normal_strength > 0.001:
+		smat.set_shader_parameter("normal_texture", eff_normal)
+		smat.set_shader_parameter("normal_strength", normal_strength)
+	else:
+		smat.set_shader_parameter("normal_strength", 0.0)
 	smat.set_shader_parameter("use_rim", rim_blend > 0.01)
 	smat.set_shader_parameter("rim_color", rim_color)
 	smat.set_shader_parameter("rim_amount", 2.4)
@@ -63,7 +81,7 @@ static func create_toon_material(
 	smat.set_shader_parameter("use_pattern", false)
 	smat.set_shader_parameter("pattern_blend", 0.0)
 
-	cache[cache_key] = smat
+	cache[eff_key] = smat
 	return smat
 
 

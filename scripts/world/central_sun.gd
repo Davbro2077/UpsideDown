@@ -1,7 +1,10 @@
 class_name CentralSun
 extends Node3D
 
-@export var orbit_radius: float = 0.55
+const DAY_LIGHT_POS: Vector3 = Vector3(13.5, 9.0, 10.5)
+const NIGHT_LIGHT_POS: Vector3 = Vector3(-11.5, 9.5, 12.5)
+
+@export var orbit_radius: float = 0.0
 @export var orbit_speed: float = 0.22
 @export var shadow_light_offset_radius: float = 22.5
 @export var sky_bounce_path: NodePath
@@ -19,11 +22,33 @@ var _moon_tex: ImageTexture = null
 var _sun_mat_dup: StandardMaterial3D = null
 var _halo_mat_dup: StandardMaterial3D = null
 var _particle_mat_dup: StandardMaterial3D = null
-var _angle: float = 0.6
 var _time: float = 0.0
+var _is_night: bool = false
+var _shadows_enabled: bool = true
+var _has_baked: bool = false
+var _shadow_opacity: float = 0.74
+var _bake_serial: int = 0
+var _last_baked_night: int = -1
+
+
+func get_active_light_pos() -> Vector3:
+	return NIGHT_LIGHT_POS if _is_night else DAY_LIGHT_POS
+
+
+func set_shadows_enabled(enabled: bool) -> void:
+	_shadows_enabled = enabled
+	if _sun_light != null:
+		_sun_light.shadow_enabled = enabled
+	RenderingServer.global_shader_parameter_set(
+		"baked_shadow_params",
+		Vector4(1.0 if (enabled and _has_baked) else 0.0, _shadow_opacity, StaticShadowBaker.MAX_BAKE_DIST, StaticShadowBaker.HALF_TAN)
+	)
 
 
 func set_night_mode(is_night: bool) -> void:
+	var mode_changed: bool = (int(is_night) != _last_baked_night)
+	_is_night = is_night
+	_shadow_opacity = 0.78 if is_night else 0.74
 	orbit_speed = 0.075 if is_night else 0.22
 	if _sun_mesh != null:
 		if _sun_mat_dup == null and _sun_mesh.material_override is StandardMaterial3D:
@@ -60,6 +85,40 @@ func set_night_mode(is_night: bool) -> void:
 			_particle_mat_dup.albedo_color = Color(0.55, 1.0, 0.80, 0.78) if is_night else Color(1.0, 0.94, 0.65, 0.74)
 	if _god_rays != null:
 		_god_rays.set_night_mode(is_night)
+	_apply_fixed_light_transform()
+	if mode_changed and is_inside_tree():
+		request_static_shadow_bake()
+
+
+func request_static_shadow_bake() -> void:
+	_bake_serial += 1
+	var my_serial: int = _bake_serial
+	_last_baked_night = int(_is_night)
+	call_deferred("_run_bake_deferred", my_serial)
+
+
+func _run_bake_deferred(serial: int) -> void:
+	if not is_inside_tree() or serial != _bake_serial:
+		return
+	var tree: SceneTree = get_tree()
+	await tree.process_frame
+	if not is_inside_tree() or serial != _bake_serial:
+		return
+	await tree.process_frame
+	if not is_inside_tree() or serial != _bake_serial:
+		return
+	var scene_root: Node = get_parent()
+	if scene_root == null:
+		return
+	var ok: bool = await StaticShadowBaker.bake_scene_static_shadows(
+		scene_root,
+		get_active_light_pos(),
+		_is_night,
+		_shadows_enabled,
+		_shadow_opacity
+	)
+	if serial == _bake_serial:
+		_has_baked = ok
 
 
 func _get_or_create_moon_tex() -> ImageTexture:
@@ -87,14 +146,14 @@ func _ready() -> void:
 		_sky_bounce = get_node_or_null(sky_bounce_path) as OmniLight3D
 	if not meadow_bounce_path.is_empty():
 		_meadow_bounce = get_node_or_null(meadow_bounce_path) as OmniLight3D
-	_update_orbit()
+	_apply_fixed_light_transform()
+	request_static_shadow_bake()
 
 
 func _process(delta: float) -> void:
 	_time += delta
-	_angle += delta * orbit_speed
-	_update_orbit()
-
+	if _sun_mesh != null:
+		_sun_mesh.rotation.y += delta * (0.04 if _is_night else 0.08)
 	if _halo != null:
 		var pulse: float = 1.01 + sin(_time * 1.4) * 0.04
 		_halo.scale = Vector3.ONE * pulse
@@ -102,23 +161,15 @@ func _process(delta: float) -> void:
 		_halo.rotation.x += delta * 0.09
 
 
-func _update_orbit() -> void:
+func _apply_fixed_light_transform() -> void:
 	# Keep visual SunMesh/SunHalo/GodRays/SkyClouds centered inside the hollow sphere.
-	position = Vector3(
-		cos(_angle) * orbit_radius,
-		sin(_angle * 0.7) * (orbit_radius * 0.65),
-		sin(_angle) * orbit_radius
-	)
-	# Offset the shadow-casting OmniLight3D on a tilted orbit so shadows slant ~18-25 degrees instead of collapsing overhead.
-	var light_ang: float = _angle * 0.35 + 0.55
-	var light_world: Vector3 = Vector3(
-		cos(light_ang) * shadow_light_offset_radius,
-		sin(light_ang * 0.72) * (shadow_light_offset_radius * 0.52) + 5.5,
-		sin(light_ang) * shadow_light_offset_radius
-	)
+	position = Vector3.ZERO
+	# Stationary angled light position so baked static shadows match dynamic shadows identically.
+	var light_world: Vector3 = get_active_light_pos()
 	if _sun_light != null and is_inside_tree():
 		_sun_light.global_position = light_world
 	if _sky_bounce != null:
 		_sky_bounce.position = -light_world * 0.75
 	if _meadow_bounce != null:
 		_meadow_bounce.position = Vector3(-light_world.z * 0.65, -light_world.y * 0.45 - 4.0, light_world.x * 0.65)
+	RenderingServer.global_shader_parameter_set("baked_sun_light_pos", light_world)

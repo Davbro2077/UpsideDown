@@ -1,52 +1,49 @@
 [gd_scene format=3 uid="uid://bx15qmi6xrd2i"]
 
-[ext_resource type="PackedScene" path="res://scenes/world/hollow_sphere.tscn" id="1_hollow"]
+[ext_resource type="PackedScene" uid="uid://ctgnqchj5jhh5" path="res://scenes/world/hollow_sphere.tscn" id="1_hollow"]
 [ext_resource type="Script" uid="uid://cxmgwn8qlfufl" path="res://scripts/world/grass_scatter.gd" id="2_grass"]
 [ext_resource type="Script" uid="uid://dfhqim2r0b2po" path="res://scripts/world/prop_scatter.gd" id="3_props"]
 [ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="4_player"]
-[ext_resource type="Script" path="res://scripts/main.gd" id="5_main"]
-[ext_resource type="Script" path="res://scripts/world/target_spawner.gd" id="6_targets"]
-[ext_resource type="Script" path="res://scripts/audio/sfx_manager.gd" id="7_sfx"]
-[ext_resource type="Script" path="res://scripts/world/central_sun.gd" id="8_sun"]
-[ext_resource type="Script" path="res://scripts/world/shooter_prop_spawner.gd" id="9_shooter_props"]
-[ext_resource type="Script" path="res://scripts/world/water_sphere.gd" id="10_water"]
-[ext_resource type="Script" path="res://scripts/world/sun_god_rays.gd" id="11_god_rays"]
-[ext_resource type="Script" path="res://scripts/world/sky_clouds.gd" id="12_clouds"]
-[ext_resource type="Script" path="res://scripts/world/building_spawner.gd" id="13_buildings"]
-[ext_resource type="Script" path="res://scripts/world/gravity_geyser_spawner.gd" id="14_geysers"]
-[ext_resource type="Script" path="res://scripts/world/lamp_spawner.gd" id="15_lamps"]
+[ext_resource type="Script" uid="uid://bhtogr3n83gw7" path="res://scripts/main.gd" id="5_main"]
+[ext_resource type="Script" uid="uid://ys4bhv8cvxi5" path="res://scripts/world/target_spawner.gd" id="6_targets"]
+[ext_resource type="Script" uid="uid://dwm2bd4id4c1d" path="res://scripts/audio/sfx_manager.gd" id="7_sfx"]
+[ext_resource type="Script" uid="uid://mjom27xo7xwh" path="res://scripts/world/central_sun.gd" id="8_sun"]
+[ext_resource type="Script" uid="uid://bdnd7bk3m72cg" path="res://scripts/world/shooter_prop_spawner.gd" id="9_shooter_props"]
+[ext_resource type="Script" uid="uid://cxtm3qwcifrqm" path="res://scripts/world/water_sphere.gd" id="10_water"]
+[ext_resource type="Script" uid="uid://cufdjtxodpi57" path="res://scripts/world/sun_god_rays.gd" id="11_god_rays"]
+[ext_resource type="Script" uid="uid://dc6epwmle7ofh" path="res://scripts/world/sky_clouds.gd" id="12_clouds"]
+[ext_resource type="Script" uid="uid://dmqpttydhdb01" path="res://scripts/world/building_spawner.gd" id="13_buildings"]
+[ext_resource type="Script" uid="uid://y733xpp4jp4i" path="res://scripts/world/gravity_geyser_spawner.gd" id="14_geysers"]
+[ext_resource type="Script" uid="uid://c74b5ew4b63ox" path="res://scripts/world/lamp_spawner.gd" id="15_lamps"]
 
 [sub_resource type="Environment" id="Environment_main"]
 background_mode = 1
 background_color = Color(0.42, 0.76, 0.96, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.56, 0.70, 0.74, 1)
+ambient_light_color = Color(0.56, 0.7, 0.74, 1)
 ambient_light_energy = 0.64
 tonemap_mode = 2
-tonemap_exposure = 0.80
+tonemap_exposure = 0.8
 ssao_enabled = true
 ssao_radius = 1.15
 ssao_intensity = 0.85
 ssao_detail = 0.45
 ssao_light_affect = 0.18
-ssil_enabled = false
 ssil_radius = 3.2
 ssil_intensity = 0.82
 ssil_sharpness = 0.92
-ssil_normal_rejection = 1.0
-glow_enabled = false
 glow_intensity = 0.42
 glow_bloom = 0.02
 glow_hdr_threshold = 1.22
 fog_enabled = true
 fog_mode = 1
-fog_light_color = Color(0.70, 0.84, 0.90, 1)
+fog_light_color = Color(0.7, 0.84, 0.9, 1)
 fog_density = 0.19
 fog_depth_begin = 54.0
 fog_depth_end = 195.0
 adjustment_enabled = true
 adjustment_brightness = 0.88
-adjustment_contrast = 0.90
+adjustment_contrast = 0.9
 adjustment_saturation = 0.93
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sun"]
@@ -62,7 +59,7 @@ rings = 16
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_halo"]
 transparency = 1
 shading_mode = 0
-albedo_color = Color(1, 0.80, 0.34, 0.15)
+albedo_color = Color(1, 0.8, 0.34, 0.15)
 
 [sub_resource type="SphereMesh" id="SphereMesh_halo"]
 radius = 7.4
@@ -119,7 +116,7 @@ environment = SubResource("Environment_main")
 
 [node name="HollowSphere" parent="." unique_id=58526907 instance=ExtResource("1_hollow")]
 
-[node name="WaterSphere" type="Node3D" parent="."]
+[node name="WaterSphere" type="Node3D" parent="." unique_id=1596631822]
 script = ExtResource("10_water")
 hollow_sphere_path = NodePath("../HollowSphere")
 central_sun_path = NodePath("../CentralSun")
@@ -134,7 +131,7 @@ material_override = SubResource("StandardMaterial3D_sun")
 cast_shadow = 0
 mesh = SubResource("SphereMesh_sun")
 
-[node name="SunHalo" type="MeshInstance3D" parent="CentralSun"]
+[node name="SunHalo" type="MeshInstance3D" parent="CentralSun" unique_id=1589410066]
 material_override = SubResource("StandardMaterial3D_halo")
 cast_shadow = 0
 mesh = SubResource("SphereMesh_halo")
@@ -145,13 +142,12 @@ light_energy = 1.34
 shadow_enabled = true
 shadow_bias = 0.06
 shadow_normal_bias = 1.45
-shadow_blur = 1.65
 shadow_opacity = 0.74
+shadow_blur = 1.65
 omni_range = 195.0
 omni_attenuation = 0.0
-omni_shadow_mode = 1
 
-[node name="AmbientParticles" type="GPUParticles3D" parent="CentralSun"]
+[node name="AmbientParticles" type="GPUParticles3D" parent="CentralSun" unique_id=80963002]
 cast_shadow = 0
 amount = 220
 lifetime = 12.0
@@ -160,30 +156,30 @@ visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
 process_material = SubResource("ParticleProcessMaterial_pollen")
 draw_pass_1 = SubResource("SphereMesh_pollen")
 
-[node name="GodRays" type="Node3D" parent="CentralSun"]
+[node name="GodRays" type="Node3D" parent="CentralSun" unique_id=309659726]
 script = ExtResource("11_god_rays")
 
-[node name="SkyBounceLight" type="OmniLight3D" parent="."]
+[node name="SkyBounceLight" type="OmniLight3D" parent="." unique_id=1711055670]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, -9, 10)
 visible = false
-position = Vector3(-12, -9, 10)
 light_color = Color(0.42, 0.76, 0.96, 1)
 light_energy = 0.46
 omni_range = 190.0
 omni_attenuation = 0.0
 
-[node name="MeadowBounceLight" type="OmniLight3D" parent="."]
+[node name="MeadowBounceLight" type="OmniLight3D" parent="." unique_id=2008728536]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, -10, -12)
 visible = false
-position = Vector3(10, -10, -12)
 light_color = Color(0.58, 0.86, 0.36, 1)
-light_energy = 0.30
+light_energy = 0.3
 omni_range = 190.0
 omni_attenuation = 0.0
 
-[node name="SkyClouds" type="Node3D" parent="."]
+[node name="SkyClouds" type="Node3D" parent="." unique_id=489513399]
 script = ExtResource("12_clouds")
 central_sun_path = NodePath("../CentralSun")
 
-[node name="WindStreams" type="GPUParticles3D" parent="."]
+[node name="WindStreams" type="GPUParticles3D" parent="." unique_id=347239930]
 cast_shadow = 0
 amount = 48
 lifetime = 6.5
@@ -192,13 +188,17 @@ visibility_aabb = AABB(-80, -80, -80, 160, 160, 160)
 process_material = SubResource("ParticleProcessMaterial_wind")
 draw_pass_1 = SubResource("BoxMesh_wind")
 
-[node name="GravityGeyserSpawner" type="Node3D" parent="."]
+[node name="BuildingSpawner" type="Node3D" parent="." unique_id=1130894848]
+script = ExtResource("13_buildings")
+hollow_sphere_path = NodePath("../HollowSphere")
+
+[node name="GravityGeyserSpawner" type="Node3D" parent="." unique_id=1951935328]
 script = ExtResource("14_geysers")
 hollow_sphere_path = NodePath("../HollowSphere")
 player_path = NodePath("../Player")
 
-[node name="BuildingSpawner" type="Node3D" parent="."]
-script = ExtResource("13_buildings")
+[node name="ShooterPropSpawner" type="Node3D" parent="." unique_id=1580920805]
+script = ExtResource("9_shooter_props")
 hollow_sphere_path = NodePath("../HollowSphere")
 
 [node name="GrassScatter" type="MultiMeshInstance3D" parent="." unique_id=640995965]
@@ -209,26 +209,21 @@ hollow_sphere_path = NodePath("../HollowSphere")
 script = ExtResource("3_props")
 hollow_sphere_path = NodePath("../HollowSphere")
 
-[node name="ShooterPropSpawner" type="Node3D" parent="."]
-script = ExtResource("9_shooter_props")
-hollow_sphere_path = NodePath("../HollowSphere")
-
-[node name="LampSpawner" type="Node3D" parent="."]
+[node name="LampSpawner" type="Node3D" parent="." unique_id=796771108]
 script = ExtResource("15_lamps")
 hollow_sphere_path = NodePath("../HollowSphere")
 building_spawner_path = NodePath("../BuildingSpawner")
 shooter_props_path = NodePath("../ShooterPropSpawner")
 geyser_spawner_path = NodePath("../GravityGeyserSpawner")
-create_colliders = true
 
-[node name="Player" parent="." instance=ExtResource("4_player")]
+[node name="Player" parent="." unique_id=1298970234 instance=ExtResource("4_player")]
 hollow_sphere_path = NodePath("../HollowSphere")
 
-[node name="TargetSpawner" type="Node3D" parent="."]
+[node name="TargetSpawner" type="Node3D" parent="." unique_id=2036161462]
 script = ExtResource("6_targets")
 hollow_sphere_path = NodePath("../HollowSphere")
 
-[node name="RemotePlayers" type="Node3D" parent="."]
+[node name="RemotePlayers" type="Node3D" parent="." unique_id=527958214]
 
-[node name="SFXManager" type="Node" parent="."]
+[node name="SFXManager" type="Node" parent="." unique_id=1808489472]
 script = ExtResource("7_sfx")

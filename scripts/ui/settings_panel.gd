@@ -7,21 +7,25 @@ extends VBoxContainer
 const WINDOW_MODE_NAMES: Array[String] = ["Оконный", "Без рамки", "Полный экран"]
 const RESOLUTION_NAMES: Array[String] = ["Нативное", "1280×720", "1600×900", "1920×1080", "2560×1440"]
 const UPSCALER_NAMES: Array[String] = ["Билинейный", "FSR 1.0", "FSR 2.2"]
-const FPS_LIMIT_NAMES: Array[String] = ["Без лимита", "60", "120", "144", "165"]
-const PRESET_NAMES: Array[String] = ["Низкое", "Среднее", "Высокое", "Свои"]
+const RENDERER_NAMES: Array[String] = ["Forward+ (ПК)", "Mobile (ноутбук)", "Compatibility (старые ПК)"]
+const FPS_LIMIT_NAMES: Array[String] = ["Без лимита", "30", "45", "60", "120", "144", "165"]
+const PRESET_NAMES: Array[String] = ["Низкое", "Среднее", "Высокое", "Ноутбук (60 FPS)", "Свои"]
 const SHADOW_NAMES: Array[String] = ["Выкл", "Низкие (1024)", "Средние (2048)", "Высокие (4096)"]
 const GRASS_NAMES: Array[String] = ["25%", "55%", "75%", "100%"]
 const VIEW_DIST_NAMES: Array[String] = ["Ближняя", "Средняя", "Дальняя"]
 const AA_NAMES: Array[String] = ["Выкл", "FXAA", "MSAA 2×"]
-const PRESET_CUSTOM: int = 3
+const PRESET_CUSTOM: int = 4
 
 var _gs: Node = null
 var _refreshers: Array[Callable] = []
 var _scale_label: Label = null
 var _sens_label: Label = null
 var _vol_label: Label = null
+var _music_vol_label: Label = null
 var _sens_slider: HSlider = null
 var _vol_slider: HSlider = null
+var _music_vol_slider: HSlider = null
+var _restart_renderer_btn: Button = null
 
 
 func _ready() -> void:
@@ -128,9 +132,16 @@ func _refresh_all() -> void:
 			_sens_slider.set_value_no_signal(sv)
 	if _vol_label != null:
 		var vv: float = float(_gs.get("master_volume"))
-		_vol_label.text = "Громкость звука: %d%%" % int(roundf(vv * 100.0))
+		_vol_label.text = "Общая громкость: %d%%" % int(roundf(vv * 100.0))
 		if _vol_slider != null:
 			_vol_slider.set_value_no_signal(vv)
+	if _music_vol_label != null:
+		var mv: float = float(_gs.get("music_volume"))
+		_music_vol_label.text = "Громкость музыки (эмбиент): %d%%" % int(roundf(mv * 100.0))
+		if _music_vol_slider != null:
+			_music_vol_slider.set_value_no_signal(mv)
+	if _restart_renderer_btn != null and _gs.has_method("is_renderer_restart_needed"):
+		_restart_renderer_btn.visible = bool(_gs.call("is_renderer_restart_needed"))
 
 
 func _build_graphics_tab() -> Control:
@@ -161,6 +172,26 @@ func _build_graphics_tab() -> Control:
 	_add_option(box, "Апскейлер", UPSCALER_NAMES, func() -> int: return int(_gs.get("upscaler")), func(i: int) -> void: _gs.set("upscaler", i), false)
 	_add_option(box, "Лимит FPS", FPS_LIMIT_NAMES, func() -> int: return int(_gs.get("fps_limit_idx")), func(i: int) -> void: _gs.set("fps_limit_idx", i), false)
 	_add_check(box, "Вертикальная синхронизация", func() -> bool: return bool(_gs.get("vsync_enabled")), func(p: bool) -> void: _gs.set("vsync_enabled", p), false)
+	_add_option(box, "Рендерер (для ноутбуков)", RENDERER_NAMES, func() -> int: return int(_gs.get("renderer_mode")), func(i: int) -> void:
+		_gs.set("renderer_mode", i)
+		if _gs.has_method("write_renderer_override"):
+			_gs.call("write_renderer_override")
+	, false)
+	_restart_renderer_btn = UIThemeHelper.make_scifi_button(
+		"ПЕРЕЗАПУСТИТЬ С НОВЫМ РЕНДЕРЕРОМ",
+		Vector2(280.0, 32.0),
+		12,
+		Color(0.10, 0.34, 0.44, 0.95),
+		Color(0.14, 0.48, 0.62, 1.0),
+		Color(0.36, 0.90, 1.0, 0.78),
+		Color(0.55, 0.96, 1.0, 1.0)
+	)
+	_restart_renderer_btn.visible = bool(_gs.call("is_renderer_restart_needed")) if _gs.has_method("is_renderer_restart_needed") else false
+	_restart_renderer_btn.pressed.connect(func() -> void:
+		if _gs.has_method("restart_with_selected_renderer"):
+			_gs.call("restart_with_selected_renderer")
+	)
+	box.add_child(_restart_renderer_btn)
 
 	box.add_child(HSeparator.new())
 	_section(box, "КАЧЕСТВО ГРАФИКИ")
@@ -328,8 +359,10 @@ func _build_controls_tab() -> Control:
 func _build_sound_tab() -> Control:
 	var pair: Array = _make_scroll("Звук")
 	var box: VBoxContainer = pair[1] as VBoxContainer
+	_section(box, "ЗВУК И САУНДТРЕК")
+
 	_vol_label = Label.new()
-	_vol_label.text = "Громкость звука: %d%%" % int(roundf(float(_gs.get("master_volume")) * 100.0))
+	_vol_label.text = "Общая громкость: %d%%" % int(roundf(float(_gs.get("master_volume")) * 100.0))
 	_vol_label.add_theme_font_size_override("font_size", 12)
 	box.add_child(_vol_label)
 	var v: HSlider = HSlider.new()
@@ -341,8 +374,26 @@ func _build_sound_tab() -> Control:
 		_gs.set("master_volume", val)
 		_gs.call("apply_audio")
 		_gs.call("save_settings")
-		_vol_label.text = "Громкость звука: %d%%" % int(roundf(val * 100.0))
+		_vol_label.text = "Общая громкость: %d%%" % int(roundf(val * 100.0))
 	)
 	_vol_slider = v
 	box.add_child(v)
+
+	_music_vol_label = Label.new()
+	_music_vol_label.text = "Громкость музыки (эмбиент): %d%%" % int(roundf(float(_gs.get("music_volume")) * 100.0))
+	_music_vol_label.add_theme_font_size_override("font_size", 12)
+	box.add_child(_music_vol_label)
+	var mv: HSlider = HSlider.new()
+	mv.min_value = 0.0
+	mv.max_value = 1.0
+	mv.step = 0.05
+	mv.value = float(_gs.get("music_volume"))
+	mv.value_changed.connect(func(val: float) -> void:
+		_gs.set("music_volume", val)
+		_gs.call("apply_audio")
+		_gs.call("save_settings")
+		_music_vol_label.text = "Громкость музыки (эмбиент): %d%%" % int(roundf(val * 100.0))
+	)
+	_music_vol_slider = mv
+	box.add_child(mv)
 	return pair[0] as Control

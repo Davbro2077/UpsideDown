@@ -9,6 +9,8 @@ const CAPSULE_RADIUS: float = 0.44
 const OUTLINE_SHADER_PATH: String = "res://shaders/enemy_outline.gdshader"
 const ALLY_XRAY_SHADER_PATH: String = "res://shaders/ally_xray.gdshader"
 const ALLY_OUTLINE_SHADER_PATH: String = "res://shaders/ally_outline.gdshader"
+const DISSOLVE_SHADER_PATH: String = "res://shaders/player_dissolve.gdshader"
+const DEATH_DISSOLVE_DURATION: float = 0.68
 const OUTLINE_ENEMY_COLOR: Color = Color(0.80, 0.22, 0.22, 0.62)
 const OUTLINE_SHIELD_COLOR: Color = Color(0.26, 0.74, 0.86, 0.60)
 const OUTLINE_HIT_COLOR: Color = Color(0.92, 0.82, 0.70, 0.76)
@@ -33,6 +35,8 @@ var is_ally: bool = false
 var is_tdm_mode: bool = false
 var max_hp: float = 100.0
 var current_hp: float = 100.0
+var max_shield: float = 50.0
+var current_shield: float = 50.0
 var is_dead: bool = false
 var spawn_shield_active: bool = false
 
@@ -48,6 +52,10 @@ var _target_weapon_idx: int = 0
 var _target_grappling: bool = false
 var _target_grapple_pt: Vector3 = Vector3.ZERO
 var _has_state: bool = false
+var _last_net_pos: Vector3 = Vector3.ZERO
+var _net_velocity: Vector3 = Vector3.ZERO
+var _last_packet_usec: int = 0
+var _time_since_packet: float = 0.0
 
 var _hero_root: Node3D = null
 var _hero_model: Node3D = null
@@ -75,11 +83,17 @@ var _hp_bar_bg: MeshInstance3D = null
 var _hp_bar_bg_mat: StandardMaterial3D = null
 var _hp_bar_fill: MeshInstance3D = null
 var _hp_bar_mat: StandardMaterial3D = null
+var _shield_bar_fill: MeshInstance3D = null
+var _shield_bar_mat: StandardMaterial3D = null
 
 var _grapple_beam: MeshInstance3D = null
 var _grapple_core: MeshInstance3D = null
 var _grapple_claw: Node3D = null
 var _crouch_blend: float = 0.0
+var _was_dead: bool = false
+var _death_dissolve_active: bool = false
+var _death_dissolve_t: float = 0.0
+var _dissolve_mat: ShaderMaterial = null
 
 
 func _ready() -> void:
@@ -90,7 +104,22 @@ func _ready() -> void:
 	_build_overhead_ui()
 	_build_shield_shell()
 	_build_grapple_fx()
+	_build_dissolve_material()
 	_update_overhead_hp()
+
+
+func _build_dissolve_material() -> void:
+	if not ResourceLoader.exists(DISSOLVE_SHADER_PATH):
+		return
+	var d_sh: Shader = load(DISSOLVE_SHADER_PATH) as Shader
+	if d_sh == null:
+		return
+	_dissolve_mat = ShaderMaterial.new()
+	_dissolve_mat.shader = d_sh
+	_dissolve_mat.set_shader_parameter("voxel_density", 15.0)
+	_dissolve_mat.set_shader_parameter("vertical_span", 2.05)
+	_dissolve_mat.set_shader_parameter("float_drift", 0.26)
+	_dissolve_mat.set_shader_parameter("dissolve_amount", 0.0)
 
 
 func setup_identity(p_id: int, p_name: String, color_val: Color) -> void:
@@ -118,6 +147,9 @@ func set_team_affiliation(p_team: int, ally_flag: bool, tdm_active: bool) -> voi
 	if _hp_bar_mat != null:
 		_hp_bar_mat.no_depth_test = is_ally
 		_hp_bar_mat.render_priority = 11 if is_ally else 0
+	if _shield_bar_mat != null:
+		_shield_bar_mat.no_depth_test = is_ally
+		_shield_bar_mat.render_priority = 11 if is_ally else 0
 	_update_overhead_hp()
 	refresh_highlight_settings()
 	_update_outline_color()
@@ -154,6 +186,24 @@ func apply_net_state(
 	dead_flag: bool,
 	shield_flag: bool
 ) -> void:
+	var now_usec: int = Time.get_ticks_usec()
+	if not _has_state or dead_flag or pos.distance_to(_last_net_pos) > 14.0:
+		_net_velocity = Vector3.ZERO
+		_last_net_pos = pos
+		_time_since_packet = 0.0
+	else:
+		var dt_pkt: float = float(now_usec - _last_packet_usec) * 0.000001
+		if dt_pkt >= 0.008 and dt_pkt <= 0.25:
+			var raw_vel: Vector3 = (pos - _last_net_pos) / dt_pkt
+			if raw_vel.length() > 34.0:
+				raw_vel = raw_vel.normalized() * 34.0
+			if move_ratio < 0.05 and grounded and not grappling and raw_vel.length() < 0.8:
+				raw_vel = Vector3.ZERO
+			_net_velocity = _net_velocity.lerp(raw_vel, 0.65)
+		_last_net_pos = pos
+		_time_since_packet = 0.0
+	_last_packet_usec = now_usec
+
 	_target_pos = pos
 	_target_up = up_dir.normalized() if up_dir.length_squared() > 0.0001 else Vector3.UP
 	_target_fwd = fwd_dir.normalized() if fwd_dir.length_squared() > 0.0001 else Vector3.FORWARD
@@ -168,18 +218,101 @@ func apply_net_state(
 	is_dead = dead_flag
 	spawn_shield_active = shield_flag
 
-	if not _has_state:
+	var first_packet: bool = not _has_state
+	if first_packet:
 		_has_state = true
+		_was_dead = dead_flag
 		global_position = _target_pos
 		_apply_orientation_immediate(_target_up, _target_fwd)
-	_equip_weapon_visual(_target_weapon_idx)
+	elif not dead_flag and global_position.distance_to(_target_pos) > 14.0:
+		global_position = _target_pos
+		_apply_orientation_immediate(_target_up, _target_fwd)
+	if not is_dead:
+		_equip_weapon_visual(_target_weapon_idx)
+	_check_death_transition()
 
 
 func set_hp_state(new_hp: float, dead_flag: bool) -> void:
+	set_vitals_state(new_hp, current_shield, dead_flag)
+
+
+func set_vitals_state(new_hp: float, new_shield: float, dead_flag: bool) -> void:
 	current_hp = clampf(new_hp, 0.0, max_hp)
+	current_shield = clampf(new_shield, 0.0, max_shield)
 	is_dead = dead_flag
+	_check_death_transition()
 	_update_overhead_hp()
 	_apply_alive_visuals()
+
+
+func _check_death_transition() -> void:
+	if is_dead and not _was_dead:
+		_was_dead = true
+		_start_death_dissolve()
+	elif not is_dead and _was_dead:
+		_was_dead = false
+		_stop_death_dissolve_and_restore()
+		if _has_state:
+			global_position = _target_pos
+			_apply_orientation_immediate(_target_up, _target_fwd)
+		_equip_weapon_visual(_target_weapon_idx)
+
+
+func _start_death_dissolve() -> void:
+	_death_dissolve_active = true
+	_death_dissolve_t = 0.0
+	_hit_flash_timer = 0.0
+	var fx_col: Color = Color(0.20, 0.78, 1.0, 1.0) if is_ally else Color(1.0, 0.28, 0.22, 1.0)
+	if not is_ally and not is_tdm_mode:
+		fx_col = accent_color.lightened(0.18)
+	if _dissolve_mat != null:
+		_dissolve_mat.set_shader_parameter("base_color", accent_color.darkened(0.55))
+		_dissolve_mat.set_shader_parameter("edge_color", fx_col)
+		_dissolve_mat.set_shader_parameter("dissolve_amount", 0.0)
+		_set_dissolve_override_recursive(_hero_root, true)
+	if _anim_player != null:
+		_anim_player.speed_scale = 0.15
+	if is_inside_tree():
+		var tree: SceneTree = get_tree()
+		var scene_root: Node = tree.current_scene if tree != null and tree.current_scene != null else get_parent()
+		if scene_root != null:
+			var pool: CombatFXPool = CombatFXPool.get_or_create(scene_root)
+			if pool != null:
+				pool.spawn_player_death_fx(global_position, global_transform.basis.y, fx_col)
+			var sfx: SFXManager = scene_root.get_node_or_null("SFXManager") as SFXManager
+			if sfx == null and get_parent() != null and get_parent().get_parent() != null:
+				sfx = get_parent().get_parent().get_node_or_null("SFXManager") as SFXManager
+			if sfx != null:
+				sfx.play_remote_death_3d(global_position + global_transform.basis.y * 1.0)
+
+
+func _stop_death_dissolve_and_restore() -> void:
+	_death_dissolve_active = false
+	_death_dissolve_t = 0.0
+	_set_dissolve_override_recursive(_hero_root, false)
+	if _dissolve_mat != null:
+		_dissolve_mat.set_shader_parameter("dissolve_amount", 0.0)
+	if _hero_root != null:
+		_hero_root.position = Vector3.ZERO
+		_hero_root.rotation = Vector3.ZERO
+	if _anim_player != null:
+		_anim_player.speed_scale = 1.0
+
+
+func _set_dissolve_override_recursive(node: Node, enable: bool) -> void:
+	if node == null:
+		return
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if enable:
+			if not mi.has_meta("orig_mat_ov"):
+				mi.set_meta("orig_mat_ov", mi.material_override)
+			mi.material_override = _dissolve_mat
+		else:
+			if mi.has_meta("orig_mat_ov"):
+				mi.material_override = mi.get_meta("orig_mat_ov") as Material
+	for c: Node in node.get_children():
+		_set_dissolve_override_recursive(c, enable)
 
 
 func get_active_weapon_index() -> int:
@@ -209,7 +342,7 @@ func on_hit(
 		final_dmg = 0.0
 
 	_hit_flash_timer = 0.12
-	var predicted_kill: bool = (final_dmg > 0.0 and (current_hp - final_dmg) <= 0.0)
+	var predicted_kill: bool = (final_dmg > 0.0 and (current_hp + current_shield - final_dmg) <= 0.0)
 	local_hit_reported.emit(peer_id, final_dmg, is_hs, hit_pos, hit_normal, knockback)
 	return {
 		"hit": true,
@@ -223,27 +356,45 @@ func on_hit(
 
 
 func _process(delta: float) -> void:
-	if _has_state:
-		var t: float = clampf(delta * 18.0, 0.0, 1.0)
+	if _has_state and not is_dead:
+		_time_since_packet += delta
+		var extrap_t: float = minf(_time_since_packet, 0.055)
+		var stall_decay: float = clampf(1.0 - (_time_since_packet - 0.055) / 0.08, 0.0, 1.0) if _time_since_packet > 0.055 else 1.0
+		var predicted_pos: Vector3 = _target_pos + _net_velocity * (extrap_t * stall_decay)
 		if global_position.distance_to(_target_pos) > 14.0:
 			global_position = _target_pos
 			_apply_orientation_immediate(_target_up, _target_fwd)
 		else:
-			global_position = global_position.lerp(_target_pos, t)
-			_apply_orientation_smooth(_target_up, _target_fwd, t)
+			var pos_t: float = clampf(1.0 - exp(-24.0 * delta), 0.0, 1.0)
+			var rot_t: float = clampf(1.0 - exp(-22.0 * delta), 0.0, 1.0)
+			global_position = global_position.lerp(predicted_pos, pos_t)
+			_apply_orientation_smooth(_target_up, _target_fwd, rot_t)
 
-	_crouch_blend = lerpf(_crouch_blend, 1.0 if (_target_crouching or _target_slide_blend > 0.25) else 0.0, clampf(delta * 12.0, 0.0, 1.0))
-	_update_hitboxes()
-	_update_animation()
-	_update_hit_flash(delta)
-	_update_outline_color()
+	if _death_dissolve_active:
+		_death_dissolve_t += delta / DEATH_DISSOLVE_DURATION
+		if _death_dissolve_t >= 1.0:
+			_stop_death_dissolve_and_restore()
+		else:
+			var p: float = clampf(_death_dissolve_t, 0.0, 1.0)
+			var ease_p: float = 1.0 - pow(1.0 - p, 2.0)
+			if _dissolve_mat != null:
+				_dissolve_mat.set_shader_parameter("dissolve_amount", p)
+			if _hero_root != null:
+				_hero_root.position = Vector3(0.0, 0.24 * ease_p, 0.12 * ease_p)
+				_hero_root.rotation.x = -0.28 * ease_p
+	else:
+		_crouch_blend = lerpf(_crouch_blend, 1.0 if (_target_crouching or _target_slide_blend > 0.25) else 0.0, clampf(1.0 - exp(-13.0 * delta), 0.0, 1.0))
+		_update_hitboxes()
+		_update_animation()
+		_update_hit_flash(delta)
+		_update_outline_color()
 	_update_grapple_visual()
 	_apply_alive_visuals()
 
 
 func _apply_alive_visuals() -> void:
 	if _hero_root != null:
-		_hero_root.visible = not is_dead
+		_hero_root.visible = (not is_dead) or _death_dissolve_active
 	if _label_root != null:
 		_label_root.visible = not is_dead
 	if _body_col != null:
@@ -586,7 +737,7 @@ func _build_overhead_ui() -> void:
 	_label_root.add_child(_name_label)
 
 	var bg_mesh: QuadMesh = QuadMesh.new()
-	bg_mesh.size = Vector2(1.06, 0.115)
+	bg_mesh.size = Vector2(1.06, 0.155)
 	_hp_bar_bg_mat = StandardMaterial3D.new()
 	_hp_bar_bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_hp_bar_bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -598,8 +749,22 @@ func _build_overhead_ui() -> void:
 	_hp_bar_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_label_root.add_child(_hp_bar_bg)
 
+	var sh_mesh: QuadMesh = QuadMesh.new()
+	sh_mesh.size = Vector2(0.98, 0.048)
+	_shield_bar_mat = StandardMaterial3D.new()
+	_shield_bar_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shield_bar_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_shield_bar_mat.albedo_color = Color(0.22, 0.80, 1.0, 0.98)
+	_shield_bar_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shield_bar_fill = MeshInstance3D.new()
+	_shield_bar_fill.mesh = sh_mesh
+	_shield_bar_fill.material_override = _shield_bar_mat
+	_shield_bar_fill.position = Vector3(0.0, 0.036, 0.01)
+	_shield_bar_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hp_bar_bg.add_child(_shield_bar_fill)
+
 	var fill_mesh: QuadMesh = QuadMesh.new()
-	fill_mesh.size = Vector2(0.98, 0.072)
+	fill_mesh.size = Vector2(0.98, 0.068)
 	_hp_bar_mat = StandardMaterial3D.new()
 	_hp_bar_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_hp_bar_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -608,12 +773,17 @@ func _build_overhead_ui() -> void:
 	_hp_bar_fill = MeshInstance3D.new()
 	_hp_bar_fill.mesh = fill_mesh
 	_hp_bar_fill.material_override = _hp_bar_mat
-	_hp_bar_fill.position = Vector3(0.0, 0.0, 0.01)
+	_hp_bar_fill.position = Vector3(0.0, -0.028, 0.01)
 	_hp_bar_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_hp_bar_bg.add_child(_hp_bar_fill)
 
 
 func _update_overhead_hp() -> void:
+	if _shield_bar_fill != null:
+		var sh_ratio: float = clampf(current_shield / maxf(max_shield, 1.0), 0.0, 1.0)
+		_shield_bar_fill.visible = sh_ratio > 0.005
+		if _shield_bar_fill.visible:
+			_shield_bar_fill.scale = Vector3(maxf(sh_ratio, 0.001), 1.0, 1.0)
 	if _hp_bar_fill == null or _hp_bar_mat == null:
 		return
 	var ratio: float = clampf(current_hp / maxf(max_hp, 1.0), 0.0, 1.0)

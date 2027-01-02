@@ -103,7 +103,10 @@ func _update_hero_glb(_delta: float) -> void:
 
 	var desired_anim: String = "Idle"
 	var spd_scale: float = 1.0
-	if not _player.is_grounded:
+	if _player.is_mantling():
+		desired_anim = "Jump"
+		spd_scale = 1.25
+	elif not _player.is_grounded:
 		desired_anim = "Jump"
 		spd_scale = 1.0
 	elif _player.slide_blend > 0.15:

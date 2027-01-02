@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap;
 
+#include "res://shaders/util/world_shadows.gdshaderinc"
+
 // Exact 3-stop palette from Binbun Godot Grass (palette_01.tres).
 uniform vec3 binbun_light_color : source_color = vec3(0.40, 0.57, 0.21);
 uniform vec3 binbun_mid_color : source_color = vec3(0.25, 0.45, 0.17);
@@ -138,9 +140,10 @@ void fragment() {
 
 void light() {
 	// Stylized Cel-Banded lighting synced identically with grass_wind.gdshader.
+	float eff_atten = apply_world_sun_shadows(ATTENUATION, LIGHT, VIEW_MATRIX, v_world_pos, normalize(v_world_normal), 0.0);
 	float wrap_ndotl = clamp(dot(NORMAL, LIGHT) * 0.65 + 0.35, 0.0, 1.0);
-	float lit = wrap_ndotl * ATTENUATION;
-	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * ATTENUATION, 0.0, 2.0);
+	float lit = wrap_ndotl * eff_atten;
+	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * eff_atten, 0.0, 2.0);
 	float light_weight = clamp(light_lum / 1.95, 0.0, 1.0);
 
 	float scaled = lit * cel_steps;

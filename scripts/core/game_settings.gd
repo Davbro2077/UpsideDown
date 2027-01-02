@@ -5,8 +5,8 @@ signal settings_changed
 const SAVE_PATH: String = "user://settings.cfg"
 const RESOLUTION_HEIGHTS: Array[int] = [0, 720, 900, 1080, 1440]
 const RESOLUTION_NAMES: Array[String] = ["Нативное", "1280×720", "1600×900", "1920×1080", "2560×1440"]
-const FPS_LIMITS: Array[int] = [0, 60, 120, 144, 165]
-const FPS_LIMIT_NAMES: Array[String] = ["Без лимита", "60", "120", "144", "165"]
+const FPS_LIMITS: Array[int] = [0, 30, 45, 60, 120, 144, 165]
+const FPS_LIMIT_NAMES: Array[String] = ["Без лимита", "30", "45", "60", "120", "144", "165"]
 const SHADOW_ATLAS: Array[int] = [0, 1024, 2048, 4096]
 const SHADOW_NAMES: Array[String] = ["Выкл", "Низкие (1024)", "Средние (2048)", "Высокие (4096)"]
 const GRASS_STEPS: Array[float] = [0.25, 0.55, 0.75, 1.0]
@@ -16,15 +16,19 @@ const VIEW_DIST_NAMES: Array[String] = ["Ближняя", "Средняя", "Д�
 const AA_NAMES: Array[String] = ["Выкл", "FXAA", "MSAA 2×"]
 const WINDOW_MODE_NAMES: Array[String] = ["Оконный", "Без рамки", "Полный экран"]
 const UPSCALER_NAMES: Array[String] = ["Билинейный", "FSR 1.0", "FSR 2.2"]
-const PRESET_NAMES: Array[String] = ["Низкое", "Среднее", "Высокое", "Свои"]
+const RENDERER_METHODS: Array[String] = ["forward_plus", "mobile", "gl_compatibility"]
+const RENDERER_NAMES: Array[String] = ["Forward+ (ПК)", "Mobile (ноутбук)", "Compatibility (старые ПК)"]
+const PRESET_NAMES: Array[String] = ["Низкое", "Среднее", "Высокое", "Ноутбук (60 FPS)", "Свои"]
 const MAP_NAMES: Array[String] = ["1 • Солнечная сфера (День)", "2 • Лунная сфера (Ночь)"]
 const GAME_MODE_NAMES: Array[String] = ["Бой насмерть (Каждый за себя • до 40)", "Командный бой (Синие vs Красные • до 40)"]
 const TEAM_PREF_NAMES: Array[String] = ["Автобаланс", "Синие", "Красные"]
-const PRESET_CUSTOM: int = 3
+const PRESET_LAPTOP: int = 3
+const PRESET_CUSTOM: int = 4
 
 # Gameplay / profile
 var mouse_sensitivity_scale: float = 1.0
 var master_volume: float = 0.85
+var music_volume: float = 0.72
 var sprint_toggle_mode: bool = false
 var selected_map_index: int = 0
 var selected_game_mode: int = 0
@@ -41,6 +45,7 @@ var render_scale: float = 1.0
 var upscaler: int = 0
 var fps_limit_idx: int = 0
 var vsync_enabled: bool = false
+var renderer_mode: int = 0
 
 # Graphics
 var graphics_preset: int = 2
@@ -66,7 +71,10 @@ var _last_window_sig: String = ""
 
 
 func _ready() -> void:
+	# Disable coalesced mouse/button input accumulation for lowest input latency at 144+ Hz.
+	Input.set_use_accumulated_input(false)
 	if get_tree() != null and get_tree().root != null:
+		get_tree().root.use_occlusion_culling = true
 		get_tree().root.size_changed.connect(_on_root_viewport_resized)
 	_load_settings()
 	apply_audio()
@@ -104,6 +112,51 @@ func get_summary_label() -> String:
 	return preset_lbl
 
 
+func get_current_renderer_method() -> String:
+	return str(RenderingServer.get_current_rendering_method())
+
+
+func get_current_renderer_mode() -> int:
+	var cur: String = get_current_renderer_method()
+	var idx: int = RENDERER_METHODS.find(cur)
+	return idx if idx >= 0 else 0
+
+
+func is_forward_plus_active() -> bool:
+	return get_current_renderer_method() == "forward_plus"
+
+
+func is_renderer_restart_needed() -> bool:
+	return clampi(renderer_mode, 0, RENDERER_METHODS.size() - 1) != get_current_renderer_mode()
+
+
+func write_renderer_override() -> void:
+	var method: String = RENDERER_METHODS[clampi(renderer_mode, 0, RENDERER_METHODS.size() - 1)]
+	var cfg_path: String = OS.get_executable_path().get_base_dir().path_join("override.cfg")
+	if OS.has_feature("editor"):
+		return
+	var cf: ConfigFile = ConfigFile.new()
+	cf.load(cfg_path)
+	cf.set_value("rendering", "renderer/rendering_method", method)
+	cf.save(cfg_path)
+
+
+func restart_with_selected_renderer() -> void:
+	save_settings()
+	write_renderer_override()
+	if OS.has_feature("editor"):
+		return
+	var method: String = RENDERER_METHODS[clampi(renderer_mode, 0, RENDERER_METHODS.size() - 1)]
+	var args: PackedStringArray = PackedStringArray(["--rendering-method", method])
+	OS.create_process(OS.get_executable_path(), args)
+	if get_tree() != null:
+		get_tree().quit()
+
+
+func is_low_power_preset() -> bool:
+	return graphics_preset == PRESET_LAPTOP or graphics_preset == 0
+
+
 func apply_preset(preset: int) -> void:
 	graphics_preset = clampi(preset, 0, PRESET_CUSTOM)
 	match graphics_preset:
@@ -111,7 +164,7 @@ func apply_preset(preset: int) -> void:
 			shadow_quality = 0
 			grass_idx = 0
 			view_distance_idx = 0
-			aa_mode = 1
+			aa_mode = 0
 			ssao_enabled = false
 			outline_enabled = false
 			rays_enabled = false
@@ -137,6 +190,25 @@ func apply_preset(preset: int) -> void:
 			rays_enabled = true
 			cloud_shadows_enabled = true
 			high_gi_enabled = true
+		PRESET_LAPTOP:
+			# Tuned for integrated laptop GPUs (narrow DDR4/LPDDR bandwidth + thermal throttling protection).
+			if DisplayServer.get_name() != "headless":
+				var screen_h: int = DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()).y
+				if screen_h > 720:
+					resolution_idx = 1
+			render_scale = 0.75
+			upscaler = 1
+			fps_limit_idx = 3 # 60 FPS cap
+			vsync_enabled = false
+			shadow_quality = 0
+			grass_idx = 0
+			view_distance_idx = 0
+			aa_mode = 0
+			ssao_enabled = false
+			outline_enabled = false
+			rays_enabled = false
+			cloud_shadows_enabled = false
+			high_gi_enabled = false
 	notify_changed()
 
 
@@ -264,7 +336,16 @@ func _apply_render(out_size: Vector2i) -> void:
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if aa_mode == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
 
 	var sq: int = clampi(shadow_quality, 0, SHADOW_ATLAS.size() - 1)
-	vp.positional_shadow_atlas_size = maxi(SHADOW_ATLAS[sq], 1024)
+	vp.positional_shadow_atlas_size = SHADOW_ATLAS[sq]
+	if is_low_power_preset():
+		vp.mesh_lod_threshold = 4.0
+		vp.texture_mipmap_bias = 0.35
+	elif graphics_preset == 1:
+		vp.mesh_lod_threshold = 2.0
+		vp.texture_mipmap_bias = 0.0
+	else:
+		vp.mesh_lod_threshold = 1.0
+		vp.texture_mipmap_bias = -0.25 if (vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR or vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2) else 0.0
 	match sq:
 		0, 1:
 			RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW)
@@ -272,22 +353,37 @@ func _apply_render(out_size: Vector2i) -> void:
 			RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 		_:
 			RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+	var use_half_ssao: bool = (graphics_preset <= 1)
+	RenderingServer.environment_set_ssao_quality(
+		RenderingServer.ENV_SSAO_QUALITY_LOW if use_half_ssao else RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
+		use_half_ssao,
+		0.5,
+		1,
+		30.0,
+		50.0
+	)
 
 
 func apply_audio() -> void:
 	var bus_idx: int = 0
-	if AudioServer.bus_count <= bus_idx:
-		return
-	var muted: bool = master_volume <= 0.001
-	AudioServer.set_bus_mute(bus_idx, muted)
-	if not muted:
-		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(maxf(master_volume, 0.0001)))
+	if AudioServer.bus_count > bus_idx:
+		var muted: bool = master_volume <= 0.001
+		AudioServer.set_bus_mute(bus_idx, muted)
+		if not muted:
+			AudioServer.set_bus_volume_db(bus_idx, linear_to_db(maxf(master_volume, 0.0001)))
+	var music_bus: int = AudioServer.get_bus_index("Music")
+	if music_bus >= 0:
+		var m_muted: bool = music_volume <= 0.001
+		AudioServer.set_bus_mute(music_bus, m_muted)
+		if not m_muted:
+			AudioServer.set_bus_volume_db(music_bus, linear_to_db(maxf(music_volume, 0.0001)))
 
 
 func save_settings() -> void:
 	var cf: ConfigFile = ConfigFile.new()
 	cf.set_value("game", "mouse_sensitivity_scale", mouse_sensitivity_scale)
 	cf.set_value("game", "master_volume", master_volume)
+	cf.set_value("game", "music_volume", music_volume)
 	cf.set_value("game", "sprint_toggle_mode", sprint_toggle_mode)
 	cf.set_value("game", "selected_map_index", selected_map_index)
 	cf.set_value("game", "selected_game_mode", selected_game_mode)
@@ -302,6 +398,7 @@ func save_settings() -> void:
 	cf.set_value("screen", "upscaler", upscaler)
 	cf.set_value("screen", "fps_limit_idx", fps_limit_idx)
 	cf.set_value("screen", "vsync_enabled", vsync_enabled)
+	cf.set_value("screen", "renderer_mode", renderer_mode)
 	cf.set_value("graphics", "preset", graphics_preset)
 	cf.set_value("graphics", "shadow_quality", shadow_quality)
 	cf.set_value("graphics", "grass_idx", grass_idx)
@@ -323,15 +420,32 @@ func save_settings() -> void:
 func _load_settings() -> void:
 	var cf: ConfigFile = ConfigFile.new()
 	if cf.load(SAVE_PATH) != OK:
-		# First launch: on displays above Full HD fix 3D rendering at 1080p to protect FPS.
+		# First launch: on displays above Full HD or integrated laptop GPUs, apply fast balanced defaults.
 		if DisplayServer.get_name() != "headless":
 			var screen_h: int = DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()).y
 			if screen_h > 1080:
 				resolution_idx = 3
 				upscaler = 1
+			if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
+				graphics_preset = PRESET_LAPTOP
+				resolution_idx = 1
+				render_scale = 0.75
+				upscaler = 1
+				fps_limit_idx = 3 # 60 FPS cap
+				vsync_enabled = false
+				shadow_quality = 0
+				grass_idx = 0
+				view_distance_idx = 0
+				aa_mode = 0
+				ssao_enabled = false
+				outline_enabled = false
+				rays_enabled = false
+				cloud_shadows_enabled = false
+				high_gi_enabled = false
 		return
 	mouse_sensitivity_scale = float(cf.get_value("game", "mouse_sensitivity_scale", mouse_sensitivity_scale))
 	master_volume = float(cf.get_value("game", "master_volume", master_volume))
+	music_volume = clampf(float(cf.get_value("game", "music_volume", music_volume)), 0.0, 1.0)
 	sprint_toggle_mode = bool(cf.get_value("game", "sprint_toggle_mode", sprint_toggle_mode))
 	selected_map_index = clampi(int(cf.get_value("game", "selected_map_index", selected_map_index)), 0, MAP_NAMES.size() - 1)
 	selected_game_mode = clampi(int(cf.get_value("game", "selected_game_mode", selected_game_mode)), 0, GAME_MODE_NAMES.size() - 1)
@@ -346,6 +460,7 @@ func _load_settings() -> void:
 	upscaler = clampi(int(cf.get_value("screen", "upscaler", upscaler)), 0, 2)
 	fps_limit_idx = clampi(int(cf.get_value("screen", "fps_limit_idx", fps_limit_idx)), 0, FPS_LIMITS.size() - 1)
 	vsync_enabled = bool(cf.get_value("screen", "vsync_enabled", vsync_enabled))
+	renderer_mode = clampi(int(cf.get_value("screen", "renderer_mode", get_current_renderer_mode())), 0, RENDERER_METHODS.size() - 1)
 	graphics_preset = clampi(int(cf.get_value("graphics", "preset", graphics_preset)), 0, PRESET_CUSTOM)
 	shadow_quality = clampi(int(cf.get_value("graphics", "shadow_quality", shadow_quality)), 0, 3)
 	grass_idx = clampi(int(cf.get_value("graphics", "grass_idx", grass_idx)), 0, GRASS_STEPS.size() - 1)

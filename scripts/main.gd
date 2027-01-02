@@ -3,6 +3,14 @@ extends Node3D
 const STATE_SYNC_INTERVAL: float = 0.033
 const RESPAWN_DURATION: float = 3.0
 const MATCH_VICTORY_DURATION: float = 8.0
+const HP_REGEN_DELAY_SEC: float = 5.0
+const HP_REGEN_RATE: float = 12.0
+const SHIELD_REGEN_DELAY_SEC: float = 3.0
+const SHIELD_BROKEN_DELAY_SEC: float = 5.2
+const SHIELD_REGEN_RATE: float = 28.0
+const HP_REGEN_SYNC_INTERVAL: float = 0.05
+const MAX_PLAYER_HP: float = 100.0
+const MAX_PLAYER_SHIELD: float = 50.0
 
 @onready var _target_spawner: TargetSpawner = $TargetSpawner
 @onready var _shooter_props: ShooterPropSpawner = $ShooterPropSpawner
@@ -29,15 +37,22 @@ const MATCH_VICTORY_DURATION: float = 8.0
 var _high_gi_enabled: bool = true
 var _env_duplicated: bool = false
 var _cel_outline_quad: MeshInstance3D = null
+var _combat_fx_pool: CombatFXPool = null
 var _hitstop_end_usec: int = 0
 var _sync_accum: float = 0.0
 var _remote_players: Dictionary = {}
 var _respawn_timer: float = 0.0
+var _solo_gameover_delay: float = -1.0
 var _match_victory_timer: float = 0.0
 var _last_killer_name: String = ""
 var _last_killer_weapon: String = ""
 var _scoreboard_open: bool = false
 var _peer_shield_until: Dictionary = {}
+var _peer_regen_delay: Dictionary = {}
+var _peer_shield_regen_delay: Dictionary = {}
+var _peer_regen_sync_accum: Dictionary = {}
+var _peer_hp_seq: Dictionary = {}
+var _client_last_hp_seq: Dictionary = {}
 
 
 func _process(delta: float) -> void:
@@ -59,14 +74,26 @@ func _process(delta: float) -> void:
 		if _respawn_timer <= 0.0:
 			_complete_respawn()
 
+	if _solo_gameover_delay > 0.0:
+		_solo_gameover_delay = maxf(_solo_gameover_delay - delta, 0.0)
+		if _solo_gameover_delay <= 0.0:
+			_solo_gameover_delay = -1.0
+			if _player != null and _player.is_dead and not NetworkManager.is_online():
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				if _hud != null:
+					var score_val: int = _target_spawner.get_score() if _target_spawner != null else 0
+					_hud.show_game_over(score_val, 0)
+
 	if NetworkManager.is_online():
+		if NetworkManager.is_host() and not NetworkManager.match_over:
+			_host_tick_hp_regeneration(delta)
 		_sync_accum += delta
 		if _sync_accum >= STATE_SYNC_INTERVAL:
 			_sync_accum = 0.0
 			_send_local_player_state()
 
-	# Keep Tab scoreboard responsive in online matches without breaking Esc pause.
-	if _hud != null and NetworkManager.is_online() and not get_tree().paused:
+	# Keep Tab scoreboard/arsenal overlay responsive in BOTH Solo and online matches.
+	if _hud != null and not get_tree().paused:
 		var want_sb: bool = Input.is_key_pressed(KEY_TAB)
 		if want_sb != _scoreboard_open:
 			_scoreboard_open = want_sb
@@ -109,12 +136,19 @@ func _ready() -> void:
 	if _sfx != null:
 		_sfx.process_mode = Node.PROCESS_MODE_ALWAYS
 
+	_combat_fx_pool = CombatFXPool.get_or_create(self)
+	var prewarm_cam: Camera3D = null
 	if _player != null:
 		var player_cam: Camera3D = _player.get_node_or_null("CameraPivot/Camera3D") as Camera3D
+		prewarm_cam = player_cam
 		if player_cam != null:
 			_cel_outline_quad = StylizedPostFX.attach_outline(player_cam)
 
 	var gs: Node = get_node_or_null("/root/GameSettings")
+	var am_main: Node = get_node_or_null("/root/AmbientMusic")
+	if am_main != null:
+		am_main.call("set_map_mood", NetworkManager.get_active_map_index())
+		am_main.call("set_gameplay_active", true)
 	if gs != null:
 		_high_gi_enabled = bool(gs.get("high_gi_enabled"))
 		if gs.has_signal("settings_changed") and not gs.is_connected("settings_changed", _apply_graphics_mode):
@@ -152,11 +186,22 @@ func _ready() -> void:
 			_player.water_stepped.connect(_sfx.play_water_step)
 			_player.slide_started.connect(_sfx.play_slide)
 			_player.grapple_fired.connect(func(_pt: Vector3) -> void: _sfx.play_grapple())
+			_player.mantle_started.connect(_sfx.play_mantle)
 		if _water_sphere != null:
 			_player.water_splashed.connect(_water_sphere.spawn_splash)
 		if _hud != null:
 			_player.overcharge_changed.connect(_hud.set_overcharge)
 			_player.health_changed.connect(_hud.set_health)
+			_player.shield_changed.connect(_hud.set_shield)
+			_player.shield_broken.connect(func() -> void:
+				_hud.flash_shield_break()
+				if _sfx != null:
+					_sfx.play_shield_break()
+			)
+			_player.shield_recharged.connect(func() -> void:
+				if _sfx != null:
+					_sfx.play_shield_recharge()
+			)
 			_player.player_damaged.connect(func(_amt: float) -> void:
 				_hud.flash_damage()
 				if _sfx != null:
@@ -164,6 +209,7 @@ func _ready() -> void:
 			)
 			_player.player_died.connect(_on_local_player_died)
 			_hud.set_health(_player.current_hp, _player.max_hp)
+			_hud.set_shield(_player.current_shield, _player.max_shield)
 
 	if _weapon_shooter != null:
 		_weapon_shooter.heavy_kill_hitstop.connect(_trigger_hitstop)
@@ -200,6 +246,7 @@ func _ready() -> void:
 				_sfx.play_pickup()
 			)
 		_shooter_props.authoritative_barrel_exploded.connect(_on_authoritative_barrel_exploded)
+		_shooter_props.authoritative_energy_collected.connect(_on_authoritative_energy_collected)
 		if _target_spawner != null:
 			_shooter_props.pickup_collected.connect(_target_spawner.add_bonus_score)
 
@@ -224,6 +271,8 @@ func _ready() -> void:
 	NetworkManager.server_closed_msg.connect(_on_server_closed)
 	_sync_remote_player_nodes()
 	_refresh_match_hud()
+	if _combat_fx_pool != null and prewarm_cam != null:
+		_combat_fx_pool.call_deferred("prewarm_shaders", prewarm_cam, _weapon_shooter, _water_sphere)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -270,6 +319,7 @@ func _toggle_pause() -> void:
 
 func _resume_game() -> void:
 	_clear_hitstop()
+	_solo_gameover_delay = -1.0
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if _hud != null:
@@ -282,6 +332,7 @@ func _restart_round() -> void:
 	if NetworkManager.is_online():
 		return
 	_clear_hitstop()
+	_solo_gameover_delay = -1.0
 	get_tree().paused = false
 	if _sfx != null:
 		_sfx.play_ui_click()
@@ -299,11 +350,14 @@ func _restart_round() -> void:
 		_target_spawner.reset_round()
 	if _shooter_props != null:
 		_shooter_props.reset_props()
+	if _combat_fx_pool != null:
+		_combat_fx_pool.reset_all_active_fx()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _go_to_main_menu() -> void:
 	_clear_hitstop()
+	_solo_gameover_delay = -1.0
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _sfx != null:
@@ -318,15 +372,14 @@ func _on_server_closed(_reason: String) -> void:
 
 func _on_local_player_died() -> void:
 	_clear_hitstop()
+	if _sfx != null:
+		_sfx.play_player_dissolve()
 	if NetworkManager.is_online():
 		_respawn_timer = RESPAWN_DURATION
 		if _hud != null:
 			_hud.show_respawn_banner(_last_killer_name if _last_killer_name != "" else "ПРОТИВНИК", _last_killer_weapon, _respawn_timer)
 	else:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		if _hud != null:
-			var score_val: int = _target_spawner.get_score() if _target_spawner != null else 0
-			_hud.show_game_over(score_val, 0)
+		_solo_gameover_delay = 0.62
 
 
 func _complete_respawn() -> void:
@@ -375,9 +428,15 @@ func _refresh_match_hud() -> void:
 		var lim: int = NetworkManager.score_limit
 		if NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM:
 			var my_team: int = NetworkManager.get_player_team(my_id)
+			var enemy_team: int = 1 - my_team
 			var t_name: String = NetworkManager.get_team_name(my_team)
 			var b_k: int = int(NetworkManager.team_kills[0]) if NetworkManager.team_kills.size() > 0 else 0
 			var r_k: int = int(NetworkManager.team_kills[1]) if NetworkManager.team_kills.size() > 1 else 0
+			var my_team_k: int = b_k if my_team == 0 else r_k
+			var enemy_team_k: int = r_k if my_team == 0 else b_k
+			var my_team_col: Color = Color(0.20, 0.66, 1.0, 1.0)
+			var enemy_team_col: Color = Color(1.0, 0.26, 0.24, 1.0)
+			_hud.set_top_score_display(true, NetworkManager.GameMode.TDM, my_team_k, enemy_team_k, lim, my_team_col, enemy_team_col)
 			_hud.set_match_stats(
 				"TDM (ДО %d) • СИНИЕ %d : %d КРАСНЫЕ" % [lim, b_k, r_k],
 				my_kills,
@@ -385,15 +444,19 @@ func _refresh_match_hud() -> void:
 				"%s • ФРАГИ: %d • СМЕРТИ: %d" % [t_name, my_kills, my_deaths]
 			)
 		else:
-			var lead_k: int = NetworkManager.get_leader_kills()
+			var rival_k: int = NetworkManager.get_best_rival_kills(my_id)
+			_hud.set_top_score_display(true, NetworkManager.GameMode.FFA, my_kills, rival_k, lim, Color(0.20, 0.66, 1.0, 1.0), Color(1.0, 0.26, 0.24, 1.0))
 			_hud.set_match_stats(
-				"FFA (ДО %d) • ЛИДЕР: %d/%d" % [lim, lead_k, lim],
+				"FFA (ДО %d) • ВЫ %d : %d СОП." % [lim, my_kills, rival_k],
 				my_kills,
 				my_deaths,
 				"ВЫ: %d/%d • СМЕРТИ: %d" % [my_kills, lim, my_deaths]
 			)
 	else:
 		var solo_tag: String = "ЛУННАЯ НОЧЬ" if NetworkManager.get_active_map_index() == 1 else "СОЛНЕЧНАЯ"
+		var solo_score: int = _target_spawner.get_score() if _target_spawner != null else 0
+		var solo_targets: int = _target_spawner.get_destroyed_count() if _target_spawner != null else 0
+		_hud.set_top_score_display(false, 0, solo_score, solo_targets, 0, Color(0.20, 0.66, 1.0, 1.0), Color(1.0, 0.26, 0.24, 1.0))
 		_hud.set_match_stats("%s (F5 СБРОС)" % solo_tag, my_kills, my_deaths)
 
 
@@ -411,6 +474,11 @@ func _on_peer_left(peer_id: int) -> void:
 			rp.queue_free()
 		_remote_players.erase(peer_id)
 	_peer_shield_until.erase(peer_id)
+	_peer_regen_delay.erase(peer_id)
+	_peer_shield_regen_delay.erase(peer_id)
+	_peer_regen_sync_accum.erase(peer_id)
+	_peer_hp_seq.erase(peer_id)
+	_client_last_hp_seq.erase(peer_id)
 	_refresh_match_hud()
 
 
@@ -418,6 +486,10 @@ func _sync_remote_player_nodes() -> void:
 	if _remote_players_root == null or not NetworkManager.is_online():
 		return
 	var my_id: int = NetworkManager.get_local_peer_id()
+	if NetworkManager.players.has(my_id) and _player != null:
+		var my_rec: Dictionary = NetworkManager.players[my_id] as Dictionary
+		if not bool(my_rec.get("dead", false)):
+			_player.set_authoritative_vitals(float(my_rec.get("hp", MAX_PLAYER_HP)), float(my_rec.get("shield", MAX_PLAYER_SHIELD)))
 	var is_tdm: bool = (NetworkManager.get_active_game_mode() == NetworkManager.GameMode.TDM)
 	for pid_var: Variant in NetworkManager.players.keys():
 		var pid: int = int(pid_var)
@@ -434,20 +506,22 @@ func _sync_remote_player_nodes() -> void:
 			_remote_players_root.add_child(rp)
 			rp.setup_identity(pid, p_name, p_col)
 			rp.set_team_affiliation(p_team, ally_flag, is_tdm)
-			rp.set_hp_state(float(rec.get("hp", 100.0)), bool(rec.get("dead", false)))
+			rp.set_vitals_state(float(rec.get("hp", MAX_PLAYER_HP)), float(rec.get("shield", MAX_PLAYER_SHIELD)), bool(rec.get("dead", false)))
 			_remote_players[pid] = rp
 		else:
 			var existing: RemotePlayer = _remote_players[pid] as RemotePlayer
 			if is_instance_valid(existing):
 				existing.setup_identity(pid, p_name, p_col)
 				existing.set_team_affiliation(p_team, ally_flag, is_tdm)
-				existing.set_hp_state(float(rec.get("hp", 100.0)), bool(rec.get("dead", false)))
+				existing.set_vitals_state(float(rec.get("hp", MAX_PLAYER_HP)), float(rec.get("shield", MAX_PLAYER_SHIELD)), bool(rec.get("dead", false)))
 
 
 func _send_local_player_state() -> void:
 	if _player == null or not NetworkManager.is_online() or multiplayer.multiplayer_peer == null:
 		return
 	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	if multiplayer.get_peers().is_empty():
 		return
 	var w_idx: int = _viewmodel.get_current_blaster_index() if _viewmodel != null else 0
 	var fwd: Vector3 = -_player.global_transform.basis.z.normalized()
@@ -507,6 +581,8 @@ func _on_local_shot_visual(weapon_idx: int, muzzle_pos: Vector3, hit_pos: Vector
 		return
 	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
 		return
+	if multiplayer.get_peers().is_empty():
+		return
 	_rpc_remote_shot_fx.rpc(weapon_idx, muzzle_pos, hit_pos, hit_normal, is_rail)
 
 
@@ -523,6 +599,8 @@ func _on_local_grenade_fired(start_pos: Vector3, launch_vel: Vector3) -> void:
 		return
 	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
 		return
+	if multiplayer.get_peers().is_empty():
+		return
 	_rpc_remote_grenade_fx.rpc(start_pos, launch_vel)
 
 
@@ -538,6 +616,8 @@ func _on_local_slam_triggered(origin: Vector3, up_dir: Vector3) -> void:
 	if not NetworkManager.is_online() or multiplayer.multiplayer_peer == null:
 		return
 	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	if multiplayer.get_peers().is_empty():
 		return
 	_rpc_remote_slam_fx.rpc(origin, up_dir)
 
@@ -565,7 +645,7 @@ func _rpc_request_pvp_damage(victim_peer_id: int, damage: float, is_headshot: bo
 	var attacker_id: int = multiplayer.get_remote_sender_id()
 	if attacker_id <= 0:
 		return
-	_host_process_pvp_damage(attacker_id, victim_peer_id, clampf(damage, 0.0, 145.0), is_headshot, weapon_idx, knockback_vec, attacker_pos)
+	_host_process_pvp_damage(attacker_id, victim_peer_id, clampf(damage, 0.0, 400.0), is_headshot, weapon_idx, knockback_vec, attacker_pos)
 
 
 func _host_process_pvp_damage(
@@ -590,19 +670,33 @@ func _host_process_pvp_damage(
 	if float(_peer_shield_until.get(victim_id, 0.0)) > now_sec:
 		return
 
-	var new_hp: float = maxf(0.0, float(v_rec.get("hp", 100.0)) - damage)
+	var prev_sh: float = float(v_rec.get("shield", MAX_PLAYER_SHIELD))
+	var absorbed: float = minf(prev_sh, damage)
+	var new_shield: float = maxf(0.0, prev_sh - absorbed)
+	var hp_dmg: float = maxf(0.0, damage - absorbed)
+	var new_hp: float = maxf(0.0, float(v_rec.get("hp", MAX_PLAYER_HP)) - hp_dmg)
 	var killed: bool = new_hp <= 0.0
 	v_rec["hp"] = new_hp
+	v_rec["shield"] = new_shield
 	v_rec["dead"] = killed
 	NetworkManager.players[victim_id] = v_rec
+	if damage > 0.0:
+		if prev_sh > 0.0 and new_shield <= 0.0:
+			_peer_shield_regen_delay[victim_id] = SHIELD_BROKEN_DELAY_SEC
+		elif absorbed > 0.0:
+			_peer_shield_regen_delay[victim_id] = maxf(float(_peer_shield_regen_delay.get(victim_id, 0.0)), SHIELD_REGEN_DELAY_SEC)
+		if hp_dmg > 0.0:
+			_peer_regen_delay[victim_id] = HP_REGEN_DELAY_SEC
+		_peer_regen_sync_accum[victim_id] = 0.0
+	var seq: int = _next_hp_seq(victim_id)
 
 	if victim_id == 1:
-		_apply_damage_locally(new_hp, damage, attacker_pos, knockback_vec, attacker_id, weapon_idx, is_headshot)
+		_apply_damage_locally(new_hp, damage, attacker_pos, knockback_vec, attacker_id, weapon_idx, is_headshot, new_shield)
 	elif multiplayer.multiplayer_peer != null and multiplayer.get_peers().has(victim_id):
-		_rpc_apply_damage_to_victim.rpc_id(victim_id, new_hp, damage, attacker_pos, knockback_vec, attacker_id, weapon_idx, is_headshot)
+		_rpc_apply_damage_to_victim.rpc_id(victim_id, new_hp, damage, attacker_pos, knockback_vec, attacker_id, weapon_idx, is_headshot, seq, new_shield)
 
-	_update_peer_hp_visual(victim_id, new_hp, killed)
-	_rpc_update_peer_hp.rpc(victim_id, new_hp, killed)
+	_update_peer_hp_visual(victim_id, new_hp, killed, seq, new_shield)
+	_rpc_update_peer_hp.rpc(victim_id, new_hp, killed, seq, new_shield)
 
 	if killed:
 		v_rec["deaths"] = int(v_rec.get("deaths", 0)) + 1
@@ -683,6 +777,11 @@ func _on_new_match_requested() -> void:
 func _host_start_new_match() -> void:
 	_match_victory_timer = 0.0
 	NetworkManager.reset_match_scores()
+	_peer_regen_delay.clear()
+	_peer_shield_regen_delay.clear()
+	_peer_regen_sync_accum.clear()
+	_peer_hp_seq.clear()
+	_client_last_hp_seq.clear()
 	for pid_var: Variant in NetworkManager.players.keys():
 		var pid: int = int(pid_var)
 		_peer_shield_until[pid] = float(Time.get_ticks_msec()) * 0.001 + 2.5
@@ -702,6 +801,11 @@ func _rpc_reset_match_client() -> void:
 func _apply_match_reset_local() -> void:
 	_match_victory_timer = 0.0
 	_respawn_timer = 0.0
+	_peer_regen_delay.clear()
+	_peer_shield_regen_delay.clear()
+	_peer_regen_sync_accum.clear()
+	_peer_hp_seq.clear()
+	_client_last_hp_seq.clear()
 	if _hud != null:
 		_hud.hide_match_victory()
 		_hud.hide_respawn_banner()
@@ -719,29 +823,129 @@ func _apply_match_reset_local() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _next_hp_seq(peer_id: int) -> int:
+	var nxt: int = int(_peer_hp_seq.get(peer_id, 0)) + 1
+	_peer_hp_seq[peer_id] = nxt
+	return nxt
+
+
+func _host_tick_hp_regeneration(delta: float) -> void:
+	for pid_var: Variant in NetworkManager.players:
+		var pid: int = int(pid_var)
+		var rec: Dictionary = NetworkManager.players[pid_var] as Dictionary
+		if bool(rec.get("dead", false)):
+			continue
+		var cur_hp: float = float(rec.get("hp", MAX_PLAYER_HP))
+		var cur_sh: float = float(rec.get("shield", MAX_PLAYER_SHIELD))
+		var new_hp: float = cur_hp
+		var new_sh: float = cur_sh
+		var changed: bool = false
+
+		var sh_delay_rem: float = float(_peer_shield_regen_delay.get(pid, 0.0))
+		if sh_delay_rem > 0.0:
+			_peer_shield_regen_delay[pid] = maxf(sh_delay_rem - delta, 0.0)
+		elif cur_sh < MAX_PLAYER_SHIELD:
+			new_sh = minf(MAX_PLAYER_SHIELD, cur_sh + SHIELD_REGEN_RATE * delta)
+			rec["shield"] = new_sh
+			changed = true
+
+		var delay_rem: float = float(_peer_regen_delay.get(pid, 0.0))
+		if delay_rem > 0.0:
+			_peer_regen_delay[pid] = maxf(delay_rem - delta, 0.0)
+		elif cur_hp < MAX_PLAYER_HP:
+			new_hp = minf(MAX_PLAYER_HP, cur_hp + HP_REGEN_RATE * delta)
+			rec["hp"] = new_hp
+			changed = true
+
+		if not changed:
+			continue
+		NetworkManager.players[pid] = rec
+		var seq: int = _next_hp_seq(pid)
+		_update_peer_hp_visual(pid, new_hp, false, seq, new_sh)
+		if (new_hp >= MAX_PLAYER_HP and cur_hp < MAX_PLAYER_HP) or (new_sh >= MAX_PLAYER_SHIELD and cur_sh < MAX_PLAYER_SHIELD):
+			_peer_regen_sync_accum[pid] = 0.0
+			if multiplayer.multiplayer_peer != null:
+				_rpc_update_peer_hp.rpc(pid, new_hp, false, seq, new_sh)
+		else:
+			var acc: float = float(_peer_regen_sync_accum.get(pid, 0.0)) + delta
+			if acc >= HP_REGEN_SYNC_INTERVAL:
+				acc = 0.0
+				if multiplayer.multiplayer_peer != null:
+					_rpc_sync_peer_hp.rpc(pid, new_hp, seq, new_sh)
+			_peer_regen_sync_accum[pid] = acc
+
+
+func _on_authoritative_energy_collected(collector_peer_id: int, _heal_amount: float) -> void:
+	if not NetworkManager.is_online() or not NetworkManager.is_host():
+		return
+	if not NetworkManager.players.has(collector_peer_id):
+		return
+	var rec: Dictionary = NetworkManager.players[collector_peer_id] as Dictionary
+	if bool(rec.get("dead", false)):
+		return
+	var new_hp: float = clampf(float(rec.get("hp", MAX_PLAYER_HP)) + 25.0, 0.0, MAX_PLAYER_HP)
+	var new_sh: float = clampf(float(rec.get("shield", MAX_PLAYER_SHIELD)) + 50.0, 0.0, MAX_PLAYER_SHIELD)
+	rec["hp"] = new_hp
+	rec["shield"] = new_sh
+	_peer_shield_regen_delay[collector_peer_id] = 0.0
+	NetworkManager.players[collector_peer_id] = rec
+	var seq: int = _next_hp_seq(collector_peer_id)
+	_update_peer_hp_visual(collector_peer_id, new_hp, false, seq, new_sh)
+	if multiplayer.multiplayer_peer != null:
+		_rpc_update_peer_hp.rpc(collector_peer_id, new_hp, false, seq, new_sh)
+
+
 @rpc("authority", "call_remote", "reliable")
-func _rpc_apply_damage_to_victim(new_hp: float, dmg: float, attacker_pos: Vector3, kb_vec: Vector3, attacker_id: int, weapon_idx: int, is_hs: bool) -> void:
-	_apply_damage_locally(new_hp, dmg, attacker_pos, kb_vec, attacker_id, weapon_idx, is_hs)
+func _rpc_apply_damage_to_victim(new_hp: float, dmg: float, attacker_pos: Vector3, kb_vec: Vector3, attacker_id: int, weapon_idx: int, is_hs: bool, seq: int = 0, new_shield: float = -1.0) -> void:
+	if seq > 0:
+		var my_id: int = NetworkManager.get_local_peer_id()
+		_client_last_hp_seq[my_id] = maxi(seq, int(_client_last_hp_seq.get(my_id, 0)))
+	_apply_damage_locally(new_hp, dmg, attacker_pos, kb_vec, attacker_id, weapon_idx, is_hs, new_shield)
 
 
-func _apply_damage_locally(new_hp: float, dmg: float, attacker_pos: Vector3, kb_vec: Vector3, attacker_id: int, weapon_idx: int, _is_hs: bool) -> void:
+func _apply_damage_locally(new_hp: float, dmg: float, attacker_pos: Vector3, kb_vec: Vector3, attacker_id: int, weapon_idx: int, _is_hs: bool, new_shield: float = -1.0) -> void:
 	if new_hp <= 0.0:
 		_last_killer_name = NetworkManager.get_player_name(attacker_id)
 		_last_killer_weapon = WeaponShooter.get_weapon_name(weapon_idx)
 	if _player != null:
-		_player.apply_network_damage(new_hp, dmg, attacker_pos, kb_vec)
+		_player.apply_network_damage(new_hp, dmg, attacker_pos, kb_vec, new_shield)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _rpc_sync_peer_hp(target_id: int, new_hp: float, seq: int, new_shield: float = -1.0) -> void:
+	if seq < int(_client_last_hp_seq.get(target_id, 0)):
+		return
+	_update_peer_hp_visual(target_id, new_hp, false, seq, new_shield)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_update_peer_hp(target_id: int, new_hp: float, dead_flag: bool) -> void:
-	_update_peer_hp_visual(target_id, new_hp, dead_flag)
+func _rpc_update_peer_hp(target_id: int, new_hp: float, dead_flag: bool, seq: int = 0, new_shield: float = -1.0) -> void:
+	if seq > 0 and seq < int(_client_last_hp_seq.get(target_id, 0)):
+		return
+	_update_peer_hp_visual(target_id, new_hp, dead_flag, seq, new_shield)
 
 
-func _update_peer_hp_visual(target_id: int, new_hp: float, dead_flag: bool) -> void:
+func _update_peer_hp_visual(target_id: int, new_hp: float, dead_flag: bool, seq: int = 0, new_shield: float = -1.0) -> void:
+	if seq > 0:
+		_client_last_hp_seq[target_id] = maxi(seq, int(_client_last_hp_seq.get(target_id, 0)))
+	var resolved_sh: float = new_shield
+	if NetworkManager.players.has(target_id):
+		var rec: Dictionary = NetworkManager.players[target_id] as Dictionary
+		rec["hp"] = new_hp
+		if resolved_sh >= 0.0:
+			rec["shield"] = resolved_sh
+		else:
+			resolved_sh = float(rec.get("shield", MAX_PLAYER_SHIELD))
+		rec["dead"] = dead_flag
+		NetworkManager.players[target_id] = rec
+	elif resolved_sh < 0.0:
+		resolved_sh = MAX_PLAYER_SHIELD
 	if _remote_players.has(target_id):
 		var rp: RemotePlayer = _remote_players[target_id] as RemotePlayer
 		if is_instance_valid(rp):
-			rp.set_hp_state(new_hp, dead_flag)
+			rp.set_vitals_state(new_hp, resolved_sh, dead_flag)
+	if target_id == NetworkManager.get_local_peer_id() and _player != null and not dead_flag:
+		_player.set_authoritative_vitals(new_hp, resolved_sh)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -754,7 +958,7 @@ func _announce_kill_local(attacker_id: int, victim_id: int, weapon_idx: int, is_
 	var v_name: String = NetworkManager.get_player_name(victim_id)
 	var w_name: String = WeaponShooter.get_weapon_name(weapon_idx)
 	if _hud != null:
-		_hud.add_killfeed_entry(k_name, v_name, w_name, is_hs)
+		_hud.add_killfeed_entry(k_name, v_name, w_name, is_hs, weapon_idx)
 	if attacker_id == NetworkManager.get_local_peer_id() and victim_id != attacker_id:
 		if _sfx != null:
 			_sfx.play_elim_confirm()
@@ -777,12 +981,17 @@ func _host_mark_respawned(peer_id: int) -> void:
 	if not NetworkManager.players.has(peer_id):
 		return
 	var rec: Dictionary = NetworkManager.players[peer_id] as Dictionary
-	rec["hp"] = 100.0
+	rec["hp"] = MAX_PLAYER_HP
+	rec["shield"] = MAX_PLAYER_SHIELD
 	rec["dead"] = false
 	NetworkManager.players[peer_id] = rec
 	_peer_shield_until[peer_id] = float(Time.get_ticks_msec()) * 0.001 + 2.0
-	_update_peer_hp_visual(peer_id, 100.0, false)
-	_rpc_update_peer_hp.rpc(peer_id, 100.0, false)
+	_peer_regen_delay[peer_id] = 0.0
+	_peer_shield_regen_delay[peer_id] = 0.0
+	_peer_regen_sync_accum[peer_id] = 0.0
+	var seq: int = _next_hp_seq(peer_id)
+	_update_peer_hp_visual(peer_id, MAX_PLAYER_HP, false, seq, MAX_PLAYER_SHIELD)
+	_rpc_update_peer_hp.rpc(peer_id, MAX_PLAYER_HP, false, seq, MAX_PLAYER_SHIELD)
 	NetworkManager.broadcast_roster_from_host()
 
 
@@ -858,10 +1067,20 @@ func _apply_graphics_mode() -> void:
 	var grass_density: float = float(gs.call("get_grass_density")) if gs != null else (1.0 if _high_gi_enabled else 0.55)
 	var view_dist: float = float(gs.call("get_view_distance_scale")) if gs != null else 1.0
 	var preset_val: int = int(gs.get("graphics_preset")) if gs != null else (2 if _high_gi_enabled else 0)
-	_high_gi_enabled = (preset_val >= 2)
+	var is_fp: bool = bool(gs.call("is_forward_plus_active")) if (gs != null and gs.has_method("is_forward_plus_active")) else (RenderingServer.get_current_rendering_method() == "forward_plus")
+	var low_power: bool = bool(gs.call("is_low_power_preset")) if (gs != null and gs.has_method("is_low_power_preset")) else (preset_val == 0 or preset_val == 3)
+	_high_gi_enabled = (preset_val == 2)
 
 	if _sun_light != null:
 		_sun_light.shadow_enabled = (shadow_q > 0)
+		if shadow_q >= 3:
+			_sun_light.shadow_blur = 1.65
+		elif shadow_q == 2:
+			_sun_light.shadow_blur = 1.10
+		else:
+			_sun_light.shadow_blur = 0.70
+	if _central_sun != null:
+		_central_sun.set_shadows_enabled(shadow_q > 0)
 	if _world_env != null and _world_env.environment != null:
 		if not _env_duplicated:
 			_world_env.environment = _world_env.environment.duplicate() as Environment
@@ -869,6 +1088,7 @@ func _apply_graphics_mode() -> void:
 		# SSIL stays off by default for 2x higher 1080p FPS; SSAO + bounce lights preserve depth & warmth.
 		_world_env.environment.ssil_enabled = false
 		_world_env.environment.ssao_enabled = ssao_on
+		_world_env.environment.glow_enabled = not low_power
 		if gs != null:
 			gs.call("apply_color_adjustments_to_env", _world_env.environment, NetworkManager.get_active_map_index() == 1)
 	for rp_var: Variant in _remote_players.values():
@@ -889,8 +1109,14 @@ func _apply_graphics_mode() -> void:
 	if _prop_scatter != null:
 		_prop_scatter.set_view_distance_scale(view_dist)
 	if _cel_outline_quad != null:
-		_cel_outline_quad.visible = outline_on
-	Muzzlux.quality = Muzzlux.Quality.HIGH if preset_val >= 2 else Muzzlux.Quality.LOW
+		_cel_outline_quad.visible = outline_on and is_fp
+	if _water_sphere != null:
+		_water_sphere.set_low_power_mode(low_power or not is_fp)
+	if _lamp_spawner != null:
+		_lamp_spawner.set_low_power_mode(low_power)
+	if _viewmodel != null:
+		_viewmodel.set_low_power_mode(low_power)
+	Muzzlux.quality = Muzzlux.Quality.HIGH if preset_val == 2 else Muzzlux.Quality.LOW
 	if _hud != null:
 		var lbl: String = str(gs.call("get_summary_label")) if gs != null else ("Высокое" if _high_gi_enabled else "Макс. FPS")
 		_hud.set_graphics_mode(lbl)

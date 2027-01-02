@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
 
+#include "res://shaders/util/world_shadows.gdshaderinc"
+
 // Exact 3-stop palette synced 1:1 with sphere_ground.gdshader (Binbun palette_01.tres).
 uniform vec3 binbun_light_color : source_color = vec3(0.40, 0.57, 0.21);
 uniform vec3 binbun_mid_color : source_color = vec3(0.25, 0.45, 0.17);
@@ -22,6 +24,7 @@ uniform float cel_smoothness : hint_range(0.05, 0.48) = 0.30;
 uniform float cel_shadow_amount : hint_range(0.0, 0.6) = 0.20;
 
 varying vec3 v_sphere_up;
+varying vec3 v_sample_world_pos;
 varying float v_noise;
 varying float v_rand;
 varying float v_wave;
@@ -54,6 +57,7 @@ void vertex() {
 		VERTEX = vec3(0.0);
 		MODELVIEW_MATRIX = mat4(0.0);
 		v_sphere_up = vec3(0.0, 1.0, 0.0);
+		v_sample_world_pos = vec3(0.0);
 		v_noise = 0.5;
 		v_rand = 0.5;
 		v_wave = 0.0;
@@ -89,6 +93,7 @@ void vertex() {
 		VERTEX.z += sway * 0.35;
 
 		v_sphere_up = sphere_up;
+		v_sample_world_pos = world_origin + sphere_up * 0.34;
 		// Prebaked CPU meadow noise & random highlight (eliminates 13.4M hashes/frame!).
 		v_noise = INSTANCE_CUSTOM.r;
 		v_rand = INSTANCE_CUSTOM.g;
@@ -120,9 +125,10 @@ void fragment() {
 }
 
 void light() {
+	float eff_atten = apply_world_sun_shadows(ATTENUATION, LIGHT, VIEW_MATRIX, v_sample_world_pos, normalize(v_sphere_up), 0.06);
 	float wrap_ndotl = clamp(dot(NORMAL, LIGHT) * 0.65 + 0.35, 0.0, 1.0);
-	float lit = wrap_ndotl * ATTENUATION;
-	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * ATTENUATION, 0.0, 2.0);
+	float lit = wrap_ndotl * eff_atten;
+	float light_lum = clamp(max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b)) * eff_atten, 0.0, 2.0);
 	float light_weight = clamp(light_lum / 1.95, 0.0, 1.0);
 
 	float scaled = lit * cel_steps;

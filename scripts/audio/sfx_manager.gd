@@ -2,10 +2,19 @@ class_name SFXManager
 extends Node
 
 const MIX_RATE: int = 22050
-const POOL_SIZE: int = 6
+const POOL_SIZE: int = 10
+const POOL_3D_SIZE: int = 12
+const RETRIGGER_2D_MIN_MSEC: int = 16
+const RETRIGGER_3D_MIN_MSEC: int = 22
 
 var _players: Array[AudioStreamPlayer] = []
 var _next_player_idx: int = 0
+var _pool_3d_root: Node3D = null
+var _players_3d: Array[AudioStreamPlayer3D] = []
+var _next_3d_idx: int = 0
+var _last_2d_play_msec: Dictionary = {}
+var _recent_3d_shots: Array[Dictionary] = []
+var _recent_3d_cursor: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var _sfx_shoot: AudioStreamWAV = null
@@ -35,6 +44,10 @@ var _sfx_slide: AudioStreamWAV = null
 var _sfx_geyser: AudioStreamWAV = null
 var _sfx_slam: AudioStreamWAV = null
 var _sfx_grapple: AudioStreamWAV = null
+var _sfx_mantle: AudioStreamWAV = null
+var _sfx_shield_break: AudioStreamWAV = null
+var _sfx_shield_recharge: AudioStreamWAV = null
+var _sfx_player_dissolve: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -43,8 +56,26 @@ func _ready() -> void:
 	for i: int in range(POOL_SIZE):
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
 		p.name = "SFXPlayer_%d" % i
+		p.max_polyphony = 1
 		add_child(p)
 		_players.append(p)
+
+	_pool_3d_root = Node3D.new()
+	_pool_3d_root.name = "SFX3DPool"
+	_pool_3d_root.top_level = true
+	add_child(_pool_3d_root)
+	for i: int in range(POOL_3D_SIZE):
+		var p3d: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+		p3d.name = "SFX3D_%d" % i
+		p3d.max_polyphony = 1
+		p3d.unit_size = 18.0
+		p3d.max_distance = 135.0
+		p3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		_pool_3d_root.add_child(p3d)
+		_players_3d.append(p3d)
+
+	for _r: int in range(4):
+		_recent_3d_shots.append({"weapon": -1, "pos": Vector3.ZERO, "msec": -1000})
 
 	_sfx_shoot = _build_shoot_wav()
 	_sfx_hit = _build_hit_wav()
@@ -73,6 +104,10 @@ func _ready() -> void:
 	_sfx_geyser = _build_geyser_wav()
 	_sfx_slam = _build_slam_wav()
 	_sfx_grapple = _build_grapple_wav()
+	_sfx_mantle = _build_mantle_wav()
+	_sfx_shield_break = _build_shield_break_wav()
+	_sfx_shield_recharge = _build_shield_recharge_wav()
+	_sfx_player_dissolve = _build_player_dissolve_wav()
 
 
 func play_shoot() -> void:
@@ -125,6 +160,10 @@ func play_gravity_slam() -> void:
 
 func play_grapple() -> void:
 	_play(_sfx_grapple, -6.5, _rng.randf_range(0.96, 1.06))
+
+
+func play_mantle() -> void:
+	_play(_sfx_mantle, -6.0, _rng.randf_range(0.95, 1.05))
 
 
 func play_hit() -> void:
@@ -188,9 +227,52 @@ func play_respawn() -> void:
 	_play(_sfx_respawn, -6.0, 1.0)
 
 
-func play_remote_shot_3d(parent: Node, world_pos: Vector3, weapon_idx: int) -> void:
-	if parent == null:
+func play_shield_break() -> void:
+	_play(_sfx_shield_break, -3.5, _rng.randf_range(0.95, 1.05))
+
+
+func play_shield_recharge() -> void:
+	_play(_sfx_shield_recharge, -8.5, _rng.randf_range(0.98, 1.04))
+
+
+func play_player_dissolve() -> void:
+	_play(_sfx_player_dissolve, -4.0, _rng.randf_range(0.95, 1.05))
+
+
+func play_remote_death_3d(world_pos: Vector3) -> void:
+	if _sfx_player_dissolve == null or _players_3d.is_empty():
 		return
+	var chosen: AudioStreamPlayer3D = null
+	for p: AudioStreamPlayer3D in _players_3d:
+		if not p.playing:
+			chosen = p
+			break
+	if chosen == null:
+		chosen = _players_3d[_next_3d_idx]
+		_next_3d_idx = (_next_3d_idx + 1) % _players_3d.size()
+	chosen.global_position = world_pos
+	chosen.stream = _sfx_player_dissolve
+	chosen.volume_db = -1.5
+	chosen.pitch_scale = _rng.randf_range(0.94, 1.08)
+	chosen.play()
+
+
+func get_active_3d_voice_count() -> int:
+	var active: int = 0
+	for p3d: AudioStreamPlayer3D in _players_3d:
+		if p3d.playing:
+			active += 1
+	return active
+
+
+func play_remote_shot_3d(_parent: Node, world_pos: Vector3, weapon_idx: int) -> void:
+	if _players_3d.is_empty():
+		return
+	var now_msec: int = Time.get_ticks_msec()
+	for rec: Dictionary in _recent_3d_shots:
+		if int(rec["weapon"]) == weapon_idx and (now_msec - int(rec["msec"])) < RETRIGGER_3D_MIN_MSEC:
+			if world_pos.distance_squared_to(rec["pos"] as Vector3) < 1.44:
+				return
 	var stream: AudioStreamWAV = _sfx_shoot
 	var pitch: float = _rng.randf_range(0.94, 1.06)
 	var vol_db: float = -2.0
@@ -215,22 +297,37 @@ func play_remote_shot_3d(parent: Node, world_pos: Vector3, weapon_idx: int) -> v
 			stream = _sfx_shoot
 	if stream == null:
 		return
-	var p3d: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
-	p3d.stream = stream
-	p3d.volume_db = vol_db
-	p3d.pitch_scale = pitch
-	p3d.unit_size = 18.0
-	p3d.max_distance = 135.0
-	p3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-	parent.add_child(p3d)
-	p3d.global_position = world_pos
-	p3d.finished.connect(p3d.queue_free)
-	p3d.play()
+
+	var slot: Dictionary = _recent_3d_shots[_recent_3d_cursor]
+	_recent_3d_cursor = (_recent_3d_cursor + 1) % _recent_3d_shots.size()
+	slot["weapon"] = weapon_idx
+	slot["pos"] = world_pos
+	slot["msec"] = now_msec
+
+	var chosen: AudioStreamPlayer3D = null
+	for p: AudioStreamPlayer3D in _players_3d:
+		if not p.playing:
+			chosen = p
+			break
+	if chosen == null:
+		chosen = _players_3d[_next_3d_idx]
+		_next_3d_idx = (_next_3d_idx + 1) % _players_3d.size()
+
+	chosen.global_position = world_pos
+	chosen.stream = stream
+	chosen.volume_db = vol_db
+	chosen.pitch_scale = pitch
+	chosen.play()
 
 
 func _play(stream: AudioStreamWAV, volume_db: float, pitch_scale: float) -> void:
 	if stream == null or _players.is_empty():
 		return
+	var sid: int = stream.get_instance_id()
+	var now_msec: int = Time.get_ticks_msec()
+	if (now_msec - int(_last_2d_play_msec.get(sid, -1000))) < RETRIGGER_2D_MIN_MSEC:
+		return
+	_last_2d_play_msec[sid] = now_msec
 
 	var chosen: AudioStreamPlayer = null
 	for p: AudioStreamPlayer in _players:
@@ -743,4 +840,83 @@ func _build_grapple_wav() -> AudioStreamWAV:
 		var zip_noise: float = (raw - prev) * 0.42
 		prev = lerpf(prev, raw, 0.40)
 		samples[i] = clampf((sin(phase) * 0.56 + zip_noise) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_mantle_wav() -> AudioStreamWAV:
+	var duration: float = 0.30
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		# Phase 1: glove thud grabbing roof edge; Phase 2: muffled exo pull-up rustle.
+		var grab_env: float = exp(-pow((t - 0.10) * 24.0, 2.0))
+		var pull_env: float = sin(clampf((t - 0.18) / 0.78, 0.0, 1.0) * PI) * 0.65
+		var thud: float = sin(TAU * lerpf(185.0, 92.0, t) * (float(i) / float(MIX_RATE))) * 0.72 * grab_env
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		prev = lerpf(prev, raw, 0.28)
+		samples[i] = clampf(thud + prev * (0.45 * grab_env + 0.58 * pull_env), -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_shield_break_wav() -> AudioStreamWAV:
+	var duration: float = 0.28
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(1180.0, 190.0, pow(t, 0.65))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.45) * clampf(t * 90.0, 0.0, 1.0)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		var crackle: float = (raw - prev) * 0.65
+		prev = lerpf(prev, raw, 0.45)
+		samples[i] = clampf((sin(phase) * 0.58 + crackle) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_shield_recharge_wav() -> AudioStreamWAV:
+	var duration: float = 0.22
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase_r: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var freq: float = lerpf(420.0, 960.0, t * t)
+		phase_r += TAU * freq / float(MIX_RATE)
+		var env: float = sin(t * PI) * 0.62
+		samples[i] = clampf((sin(phase_r) * 0.72 + sin(phase_r * 1.5) * 0.24) * env, -1.0, 1.0)
+	return _make_wav(samples)
+
+
+func _build_player_dissolve_wav() -> AudioStreamWAV:
+	var duration: float = 0.46
+	var count: int = int(duration * float(MIX_RATE))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+
+	var phase: float = 0.0
+	var prev: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) / float(count)
+		var quant_t: float = floorf(t * 22.0) / 22.0
+		var freq: float = lerpf(780.0, 165.0, pow(quant_t, 0.72))
+		phase += TAU * freq / float(MIX_RATE)
+		var env: float = pow(1.0 - t, 1.35) * clampf(t * 65.0, 0.0, 1.0)
+		var grain: float = 0.65 + 0.35 * sin(TAU * 28.0 * t * duration)
+		var raw: float = _rng.randf_range(-1.0, 1.0)
+		var sparkle: float = (raw - prev) * 0.38
+		prev = lerpf(prev, raw, 0.52)
+		var tone: float = sin(phase) * 0.44 + sin(phase * 2.02) * 0.16
+		var sig: float = (tone * grain + sparkle) * env * 0.58
+		samples[i] = clampf(sig, -1.0, 1.0)
 	return _make_wav(samples)

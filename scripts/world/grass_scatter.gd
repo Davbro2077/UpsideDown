@@ -6,8 +6,8 @@ const ATLAS_PATH: String = "res://assets/textures/binbun_grass/grass_basic_atlas
 const CHUNK_COUNT: int = 24
 
 @export var hollow_sphere_path: NodePath
-@export var grass_count: int = 68000
-@export var tuft_width: float = 1.24
+@export var grass_count: int = 64000
+@export var tuft_width: float = 1.32
 @export var tuft_height: float = 0.84
 @export var scatter_seed: int = 101
 
@@ -32,6 +32,9 @@ func set_view_distance_scale(ratio: float) -> void:
 	_view_dist_scale = clampf(ratio, 0.4, 1.2)
 	if _shared_mat != null:
 		_shared_mat.set_shader_parameter("fade_dist_scale", _view_dist_scale)
+	for ci: MultiMeshInstance3D in _chunks:
+		if is_instance_valid(ci):
+			ci.visibility_range_end = 115.0 * _view_dist_scale
 
 
 func _get_map_index() -> int:
@@ -269,21 +272,26 @@ func _populate(hollow_sphere: HollowSphere) -> void:
 		var cnt: int = xf_list.size()
 		if cnt == 0:
 			continue
+		var chunk_center: Vector3 = chunk_aabbs[ci].get_center()
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
 		mm.mesh = shared_mesh
 		mm.instance_count = cnt
 		for j: int in range(cnt):
-			mm.set_instance_transform(j, xf_list[j])
+			var local_xf: Transform3D = xf_list[j]
+			local_xf.origin -= chunk_center
+			mm.set_instance_transform(j, local_xf)
 			mm.set_instance_custom_data(j, cu_list[j])
 		mm.visible_instance_count = clampi(int(float(cnt) * _density_ratio), 0, cnt)
 
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		mmi.name = "GrassChunk_%d" % ci
+		mmi.position = chunk_center
 		mmi.multimesh = mm
-		mmi.custom_aabb = chunk_aabbs[ci].grow(1.8)
+		mmi.custom_aabb = AABB(chunk_aabbs[ci].position - chunk_center, chunk_aabbs[ci].size).grow(1.8)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 115.0 * _view_dist_scale
 		if shared_mat != null:
 			_shared_mat = shared_mat
 			_shared_mat.set_shader_parameter("fade_dist_scale", _view_dist_scale)

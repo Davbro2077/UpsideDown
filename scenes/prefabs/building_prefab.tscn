@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[node name="BuildingPrefab" type="Node3D"]
+
+[node name="BuildingCollider" type="StaticBody3D" parent="."]
+collision_layer = 1
+collision_mask = 0
+
+[node name="Visuals" type="Node3D" parent="."]
+
+[node name="Lights" type="Node3D" parent="."]

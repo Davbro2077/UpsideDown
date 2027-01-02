@@ -29,6 +29,8 @@ var _root_faces: Array[Vector3i] = []
 var _level_faces: Array = []
 var _oriented_faces: Array[Vector3i] = []
 var _obstacles: Array[Dictionary] = []
+var _building_pads: Array[Dictionary] = []
+var _pads_ready: bool = false
 
 var _map_index: int = 0
 var _flat_pole_dir: Vector3 = Vector3.DOWN
@@ -38,6 +40,7 @@ var _trail_freq: float = 0.016
 var _trail_warp: float = 10.5
 var _arid_freq: float = 0.0145
 var _night_canyon_mode: bool = false
+var _sector_meshes: Array[MeshInstance3D] = []
 
 
 func _ready() -> void:
@@ -60,36 +63,37 @@ func get_pole_spawn_point() -> Vector3:
 func apply_map_profile(map_idx: int) -> void:
 	_map_index = clampi(map_idx, 0, 1)
 	if _map_index == 1:
-		# Map 1 (Night — Lunar Sphere): dramatic mesa plateaus, canyons, raised crater lakes & rotated pole.
+		# Map 1 (Night — Lunar Sphere): cleaner basalt plateaus, wide avenues, smooth crater lakes & rotated pole.
 		noise_seed = 317
-		hill_amplitude = 7.35
-		terrace_amplitude = 3.10
-		terrace_steps = 3.0
-		water_level_elevation = -1.30
-		max_water_depth = 1.22
+		hill_amplitude = 5.40
+		terrace_amplitude = 1.65
+		terrace_steps = 2.0
+		water_level_elevation = -1.78
+		max_water_depth = 1.16
 		_flat_pole_dir = Vector3(0.58, -0.56, 0.59).normalized()
-		_macro_freq = 0.0148
-		_ridge_freq = 0.0185
-		_trail_freq = 0.0205
-		_trail_warp = 15.5
-		_arid_freq = 0.0175
+		_macro_freq = 0.0124
+		_ridge_freq = 0.0138
+		_trail_freq = 0.0172
+		_trail_warp = 12.2
+		_arid_freq = 0.0155
 		_night_canyon_mode = true
 	else:
-		# Map 0 (Day — Solar Sphere): gentle rolling hills & bright wide meadows.
+		# Map 0 (Day — Solar Sphere): gentle rolling hills, smooth meadow-to-plaza transitions & wide meadows.
 		noise_seed = 42
-		hill_amplitude = 5.6
-		terrace_amplitude = 1.85
+		hill_amplitude = 5.15
+		terrace_amplitude = 1.55
 		terrace_steps = 2.0
 		water_level_elevation = -1.75
 		max_water_depth = 1.18
 		_flat_pole_dir = Vector3.DOWN
-		_macro_freq = 0.0115
-		_ridge_freq = 0.0135
-		_trail_freq = 0.016
+		_macro_freq = 0.0110
+		_ridge_freq = 0.0128
+		_trail_freq = 0.0160
 		_trail_warp = 10.5
 		_arid_freq = 0.0145
 		_night_canyon_mode = false
 	_noise_ready = false
+	_pads_ready = false
 
 
 func _setup_noise() -> void:
@@ -145,22 +149,154 @@ func get_vertex_wetness() -> PackedFloat32Array:
 	return _vertex_wetness
 
 
+func get_building_pads() -> Array[Dictionary]:
+	if not _pads_ready:
+		_plan_building_pads()
+	return _building_pads
+
+
+func _plan_building_pads() -> void:
+	if not _noise_ready:
+		_setup_noise()
+	_building_pads.clear()
+	_pads_ready = true
+
+	var target_count: int = 9
+	var min_center_dist: float = 35.0 if _night_canyon_mode else 36.0
+	var min_elev: float = water_level_elevation + 0.55
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4207 if _night_canyon_mode else 505
+
+	# Precompute 320 uniform Fibonacci sphere candidates across the whole hollow sphere.
+	var rot_b: Basis = (Basis(Vector3.UP, 2.24) * Basis(Vector3.RIGHT, 1.18)) if _night_canyon_mode else Basis.IDENTITY
+	var golden_angle: float = PI * (3.0 - sqrt(5.0))
+	var valid_cands: Array[Dictionary] = []
+	for i: int in range(320):
+		var y: float = 1.0 - (float(i) / 319.0) * 2.0
+		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
+		var theta: float = golden_angle * float(i) + rng.randf_range(-0.06, 0.06)
+		var base_d: Vector3 = Vector3(cos(theta) * r, y, sin(theta) * r).normalized()
+		var cand_d: Vector3 = (rot_b * base_d).normalized()
+		var base_s: Dictionary = _eval_base_elev_and_trail(cand_d)
+		var base_elev: float = float(base_s["elev"])
+		if base_elev < min_elev:
+			continue
+		var approx_pos: Vector3 = cand_d * (sphere_radius - base_elev)
+		if approx_pos.distance_to(_flat_pole_dir * sphere_radius) < 20.0:
+			continue
+		# Ensure the outer pad ring (r ~= 9.6 m) does not sink into water basins.
+		var ring_ok: bool = true
+		var up_v: Vector3 = -cand_d
+		var ref_a: Vector3 = Vector3.FORWARD if absf(up_v.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
+		var rt_v: Vector3 = ref_a.cross(up_v).normalized()
+		var fw_v: Vector3 = up_v.cross(rt_v).normalized()
+		for k: int in range(8):
+			var ang: float = (float(k) / 8.0) * TAU
+			var off_d: Vector3 = (cand_d + (rt_v * cos(ang) + fw_v * sin(ang)) * (9.6 / sphere_radius)).normalized()
+			if float(_eval_base_elev_and_trail(off_d)["elev"]) < water_level_elevation + 0.05:
+				ring_ok = false
+				break
+		if not ring_ok:
+			continue
+		valid_cands.append({
+			"dir": cand_d,
+			"pos": approx_pos,
+			"base_elev": clampf(base_elev, water_level_elevation + 0.55, 6.2),
+		})
+
+	if valid_cands.is_empty():
+		return
+
+	# Farthest-Point Sampling (Maximin dispersion): first building sits near 22..30 m from player spawn.
+	var picked_indices: Array[int] = []
+	var placed_positions: Array[Vector3] = []
+	var spawn_ref: Vector3 = _flat_pole_dir * sphere_radius
+	var first_idx: int = 0
+	var first_score: float = 9999.0
+	for i: int in range(valid_cands.size()):
+		var d_spawn: float = (valid_cands[i]["pos"] as Vector3).distance_to(spawn_ref)
+		var score: float = absf(d_spawn - 26.0)
+		if d_spawn < 22.0 or d_spawn > 34.0:
+			score += 50.0
+		if score < first_score:
+			first_score = score
+			first_idx = i
+	picked_indices.append(first_idx)
+	placed_positions.append(valid_cands[first_idx]["pos"] as Vector3)
+
+	while picked_indices.size() < target_count:
+		var best_idx: int = -1
+		var best_min_d: float = -1.0
+		for i: int in range(valid_cands.size()):
+			if picked_indices.has(i):
+				continue
+			var cp: Vector3 = valid_cands[i]["pos"] as Vector3
+			var min_d: float = 9999.0
+			for bp: Vector3 in placed_positions:
+				min_d = minf(min_d, cp.distance_to(bp))
+			if min_d > best_min_d:
+				best_min_d = min_d
+				best_idx = i
+		if best_idx < 0 or best_min_d < min_center_dist:
+			break
+		picked_indices.append(best_idx)
+		placed_positions.append(valid_cands[best_idx]["pos"] as Vector3)
+
+	for idx: int in range(picked_indices.size()):
+		var chosen: Dictionary = valid_cands[picked_indices[idx]]
+		var cand_d: Vector3 = chosen["dir"] as Vector3
+		var clamped_pad_elev: float = float(chosen["base_elev"])
+		var archetype: int = ((idx + 2) % 5) if _night_canyon_mode else (idx % 5)
+		var half_w: float = 4.1
+		var half_d: float = 4.1
+		match archetype:
+			0: # Compact Square Outpost — 8.2 x 8.2 m
+				half_w = 4.1
+				half_d = 4.1
+			1: # Wide Two-Room Pavilion — 11.6 x 7.8 m
+				half_w = 5.8
+				half_d = 3.9
+			2: # Large Cross-Hall Box — 9.8 x 9.8 m
+				half_w = 4.9
+				half_d = 4.9
+			3: # Long Corridor Depot — 8.0 x 11.4 m
+				half_w = 4.0
+				half_d = 5.7
+			4: # Compact Corner Bunker — 7.4 x 8.8 m
+				half_w = 3.7
+				half_d = 4.4
+
+		var diag: float = sqrt(half_w * half_w + half_d * half_d)
+		var flat_radius: float = diag + 2.25
+		var blend_radius: float = flat_radius + 4.2
+
+		_building_pads.append({
+			"index": idx,
+			"dir": cand_d,
+			"yaw": rng.randf_range(0.0, TAU),
+			"archetype": archetype,
+			"half_w": half_w,
+			"half_d": half_d,
+			"flat_radius": flat_radius,
+			"blend_radius": blend_radius,
+			"base_elev": clamped_pad_elev,
+		})
+
+
 func get_trail_mask_at(unit_dir: Vector3) -> float:
 	if not _noise_ready:
 		_setup_noise()
 	var dir: Vector3 = unit_dir.normalized()
 	var n: float = absf(_trail_noise.get_noise_3dv(dir * sphere_radius))
-	var trail: float = 1.0 - smoothstep(0.040 if _night_canyon_mode else 0.032, 0.185 if _night_canyon_mode else 0.165, n)
+	var trail: float = 1.0 - smoothstep(0.048 if _night_canyon_mode else 0.032, 0.215 if _night_canyon_mode else 0.165, n)
 	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(_flat_pole_dir))
 	return clampf(maxf(trail, spawn_clear * 0.85), 0.0, 1.0)
 
 
-func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
-	if not _noise_ready:
-		_setup_noise()
+func _eval_base_elev_and_trail(dir: Vector3) -> Dictionary:
 	var pos3d: Vector3 = dir * sphere_radius
 	var n: float = absf(_trail_noise.get_noise_3dv(pos3d))
-	var trail_raw: float = 1.0 - smoothstep(0.040 if _night_canyon_mode else 0.032, 0.185 if _night_canyon_mode else 0.165, n)
+	var trail_raw: float = 1.0 - smoothstep(0.048 if _night_canyon_mode else 0.032, 0.215 if _night_canyon_mode else 0.165, n)
 	var spawn_clear: float = 1.0 - smoothstep(0.06, 0.16, dir.distance_to(_flat_pole_dir))
 	var trail: float = clampf(maxf(trail_raw, spawn_clear * 0.85), 0.0, 1.0)
 
@@ -168,38 +304,76 @@ func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
 
 	var raw_ridge: float = clampf((_ridge_noise.get_noise_3dv(pos3d) + 1.0) * 0.5, 0.0, 1.0)
 	if _night_canyon_mode:
-		var mesa_raw: float = 1.0 - absf(_ridge_noise.get_noise_3dv(pos3d * 1.12))
-		raw_ridge = lerpf(raw_ridge, mesa_raw, 0.62)
+		var plateau_raw: float = 1.0 - absf(_ridge_noise.get_noise_3dv(pos3d * 0.92))
+		raw_ridge = lerpf(raw_ridge, plateau_raw, 0.38)
 	var scaled_r: float = raw_ridge * terrace_steps
-	var stepped: float = (floorf(scaled_r) + smoothstep(0.12, 0.90, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
+	var stepped: float = (floorf(scaled_r) + smoothstep(0.18, 0.86, fmod(scaled_r, 1.0))) / maxf(terrace_steps, 1.0)
 	var terraces: float = (stepped - 0.35) * terrace_amplitude
 
 	var elev: float = hills + terraces
 
 	# Smoothly deepen natural basins into swimmable/wadeable lake beds without harsh rims.
-	var basin_t: float = smoothstep(-0.85, -3.40, elev)
-	elev = lerpf(elev, water_level_elevation - basin_t * 1.15, basin_t * 0.72)
+	var basin_t: float = smoothstep(-0.90, -3.50, elev)
+	elev = lerpf(elev, water_level_elevation - basin_t * 1.08, basin_t * 0.68)
 
-	# Keep trails as gentle dry sandy causeways without carving grooves into hillsides.
-	var trail_target: float = maxf(lerpf(elev, -0.15, 0.55), water_level_elevation + 0.38)
-	elev = lerpf(elev, trail_target, trail * 0.68)
+	# Keep trails as gentle dry sandy causeways / lunar avenues without carving grooves into hillsides.
+	var trail_target: float = maxf(lerpf(elev, -0.05 if _night_canyon_mode else -0.15, 0.62 if _night_canyon_mode else 0.55), water_level_elevation + 0.42)
+	elev = lerpf(elev, trail_target, trail * (0.76 if _night_canyon_mode else 0.68))
 
 	var spawn_flat: float = 1.0 - smoothstep(0.05, 0.15, dir.distance_to(_flat_pole_dir))
 	elev = lerpf(elev, 0.0, spawn_flat)
 
-	# Unified arid earth mask: dry trails/spawn pad + sun-baked arid highlands/patches (above shore).
-	var clamped_elev: float = clampf(elev, water_level_elevation - max_water_depth, 9.5)
+	var clamped_elev: float = clampf(elev, water_level_elevation - max_water_depth, 8.8)
 	var trail_arid: float = smoothstep(0.16, 0.46, trail)
 	var raw_arid: float = (_arid_noise.get_noise_3dv(pos3d) + 1.0) * 0.5
 	var dry_patch: float = smoothstep(0.62, 0.78, raw_arid) * smoothstep(water_level_elevation + 0.55, water_level_elevation + 1.60, clamped_elev)
 	var arid: float = clampf(maxf(trail_arid, dry_patch), 0.0, 1.0)
 
-	# Clamp max depth below crouch eye height (1.32 m) so camera never clips underwater.
 	return {
 		"elev": clamped_elev,
 		"trail": trail,
 		"arid": arid,
 	}
+
+
+func _get_pad_blend_info(dir: Vector3) -> Dictionary:
+	var best_w: float = 0.0
+	var best_elev: float = 0.0
+	var best_arid: float = 0.0
+	for pad: Dictionary in _building_pads:
+		var pd: Vector3 = pad["dir"] as Vector3
+		var d_chord: float = dir.distance_to(pd) * sphere_radius
+		var blend_r: float = float(pad["blend_radius"])
+		if d_chord >= blend_r:
+			continue
+		var flat_r: float = float(pad["flat_radius"])
+		var w: float = 1.0
+		if d_chord > flat_r:
+			var t: float = clampf((d_chord - flat_r) / maxf(blend_r - flat_r, 0.1), 0.0, 1.0)
+			w = 0.5 + 0.5 * cos(PI * t)
+		if w > best_w:
+			best_w = w
+			var r_center: float = sphere_radius - float(pad["base_elev"])
+			var cos_theta: float = clampf(dir.dot(pd), 0.85, 1.0)
+			# Tangent-plane compensation: makes the concave hollow sphere flat in local building space!
+			best_elev = sphere_radius - (r_center / cos_theta)
+			best_arid = 1.0 - smoothstep(flat_r - 0.8, flat_r + 1.4, d_chord)
+	return {"w": best_w, "elev": best_elev, "arid": best_arid}
+
+
+func _eval_elev_and_trail(dir: Vector3) -> Dictionary:
+	if not _noise_ready:
+		_setup_noise()
+	var res: Dictionary = _eval_base_elev_and_trail(dir)
+	if not _building_pads.is_empty():
+		var pinfo: Dictionary = _get_pad_blend_info(dir)
+		var pw: float = float(pinfo["w"])
+		if pw > 0.0001:
+			var base_e: float = float(res["elev"])
+			var target_e: float = float(pinfo["elev"])
+			res["elev"] = clampf(lerpf(base_e, target_e, pw), water_level_elevation - max_water_depth, 8.8)
+			res["arid"] = clampf(maxf(float(res["arid"]), float(pinfo["arid"])), 0.0, 1.0)
+	return res
 
 
 func sample_surface_fast(unit_dir: Vector3) -> Dictionary:
@@ -382,21 +556,31 @@ func rebuild() -> void:
 		return
 
 	_setup_noise()
+	_plan_building_pads()
 	_obstacles.clear()
+	# Pre-register every building pad immediately so NO spawner can ever place objects or geysers inside a house!
+	for pad: Dictionary in _building_pads:
+		register_obstacle(pad["dir"] as Vector3, float(pad["flat_radius"]) + 2.5)
 
 	var mesh: ArrayMesh = _generate_icosphere_mesh()
 	_mesh_instance.mesh = mesh
+	_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Keep full mesh hidden for rendering (used by StaticShadowBaker & physics); render 8 octant sectors for Frustum Culling.
+	_mesh_instance.visible = false
 
 	var shader: Shader = load("res://shaders/sphere_ground.gdshader") as Shader
+	var ground_mat: ShaderMaterial = null
 	if shader != null:
-		var mat: ShaderMaterial = ShaderMaterial.new()
-		mat.shader = shader
+		ground_mat = ShaderMaterial.new()
+		ground_mat.shader = shader
 		const ARID_TEX_PATH: String = "res://assets/textures/blender/arid_earth_detail.png"
 		if ResourceLoader.exists(ARID_TEX_PATH):
 			var arid_tex: Texture2D = load(ARID_TEX_PATH) as Texture2D
 			if arid_tex != null:
-				mat.set_shader_parameter("arid_detail_tex", arid_tex)
-		_mesh_instance.material_override = mat
+				ground_mat.set_shader_parameter("arid_detail_tex", arid_tex)
+		_mesh_instance.material_override = ground_mat
+
+	_rebuild_octant_render_sectors(mesh, ground_mat)
 
 	if _collision_shape != null:
 		_collision_shape.shape = mesh.create_trimesh_shape()
@@ -459,12 +643,16 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 	_vertex_arid.resize(vert_count)
 	_vertex_wetness.resize(vert_count)
 
+	var pad_weights: PackedFloat32Array = PackedFloat32Array()
+	pad_weights.resize(vert_count)
 	for i: int in range(vert_count):
 		var dir: Vector3 = vertices[i]
 		var s: Dictionary = _eval_elev_and_trail(dir)
 		var elev: float = float(s["elev"])
 		var trail: float = float(s["trail"])
 		var arid: float = float(s["arid"])
+		var pinfo: Dictionary = _get_pad_blend_info(dir)
+		pad_weights[i] = float(pinfo["w"])
 		var wetness: float = 1.0 - smoothstep(water_level_elevation - 0.15, water_level_elevation + 0.55, elev)
 		var pos: Vector3 = dir * (sphere_radius - elev)
 		displaced_packed[i] = pos
@@ -475,7 +663,7 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 		colors_packed[i] = Color(arid, clampf((elev + 7.5) / 17.0, 0.0, 1.0), wetness, trail)
 		smooth_normals[i] = Vector3.ZERO
 
-	# 2-pass radial Laplacian positional smoothing removes micro-pits while preserving uniform vertex spacing.
+	# 2-pass radial Laplacian positional smoothing removes micro-pits while preserving flat building foundation pads.
 	var neighbor_sums: PackedVector3Array = PackedVector3Array()
 	var neighbor_counts: PackedInt32Array = PackedInt32Array()
 	var smoothed_pos: PackedVector3Array = PackedVector3Array()
@@ -499,10 +687,11 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 			neighbor_counts[f.z] += 2
 		for i: int in range(vert_count):
 			var c: int = neighbor_counts[i]
-			if c > 0:
+			var eff_lambda: float = smooth_lambda * (1.0 - clampf(pad_weights[i] * 1.15, 0.0, 1.0))
+			if c > 0 and eff_lambda > 0.001:
 				var avg: Vector3 = neighbor_sums[i] / float(c)
 				var udir: Vector3 = _unit_verts[i]
-				var new_r: float = lerpf(displaced_packed[i].dot(udir), avg.dot(udir), smooth_lambda)
+				var new_r: float = lerpf(displaced_packed[i].dot(udir), avg.dot(udir), eff_lambda)
 				smoothed_pos[i] = udir * new_r
 			else:
 				smoothed_pos[i] = displaced_packed[i]
@@ -580,6 +769,84 @@ func _generate_icosphere_mesh() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+
+func _rebuild_octant_render_sectors(full_mesh: ArrayMesh, ground_mat: Material) -> void:
+	for smi: MeshInstance3D in _sector_meshes:
+		if is_instance_valid(smi):
+			smi.queue_free()
+	_sector_meshes.clear()
+	if full_mesh == null or full_mesh.get_surface_count() == 0:
+		return
+
+	var src_arrays: Array = full_mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = src_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var norms: PackedVector3Array = src_arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	var cols: PackedColorArray = src_arrays[Mesh.ARRAY_COLOR] as PackedColorArray
+	var idx_arr: PackedInt32Array = src_arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+	if verts.is_empty() or idx_arr.is_empty():
+		_mesh_instance.visible = true
+		return
+
+	var sector_indices: Array = []
+	sector_indices.resize(8)
+	for s: int in range(8):
+		sector_indices[s] = PackedInt32Array()
+
+	var tri_count: int = idx_arr.size() / 3
+	for ti: int in range(tri_count):
+		var b: int = ti * 3
+		var i0: int = idx_arr[b]
+		var i1: int = idx_arr[b + 1]
+		var i2: int = idx_arr[b + 2]
+		var c: Vector3 = (verts[i0] + verts[i1] + verts[i2]) * (1.0 / 3.0)
+		var oct: int = (1 if c.x >= 0.0 else 0) | (2 if c.y >= 0.0 else 0) | (4 if c.z >= 0.0 else 0)
+		var arr: PackedInt32Array = sector_indices[oct] as PackedInt32Array
+		arr.append(i0)
+		arr.append(i1)
+		arr.append(i2)
+		sector_indices[oct] = arr
+
+	for oct: int in range(8):
+		var s_idx: PackedInt32Array = sector_indices[oct] as PackedInt32Array
+		if s_idx.is_empty():
+			continue
+		var remap: Dictionary = {}
+		var sub_verts: PackedVector3Array = PackedVector3Array()
+		var sub_norms: PackedVector3Array = PackedVector3Array()
+		var sub_cols: PackedColorArray = PackedColorArray()
+		var sub_idx: PackedInt32Array = PackedInt32Array()
+		sub_idx.resize(s_idx.size())
+		for k: int in range(s_idx.size()):
+			var orig_i: int = s_idx[k]
+			var new_i: int
+			if remap.has(orig_i):
+				new_i = int(remap[orig_i])
+			else:
+				new_i = sub_verts.size()
+				remap[orig_i] = new_i
+				sub_verts.append(verts[orig_i])
+				sub_norms.append(norms[orig_i])
+				sub_cols.append(cols[orig_i])
+			sub_idx[k] = new_i
+
+		var sub_arrays: Array = []
+		sub_arrays.resize(Mesh.ARRAY_MAX)
+		sub_arrays[Mesh.ARRAY_VERTEX] = sub_verts
+		sub_arrays[Mesh.ARRAY_NORMAL] = sub_norms
+		sub_arrays[Mesh.ARRAY_COLOR] = sub_cols
+		sub_arrays[Mesh.ARRAY_INDEX] = sub_idx
+		var sub_mesh: ArrayMesh = ArrayMesh.new()
+		sub_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sub_arrays)
+
+		var smi: MeshInstance3D = MeshInstance3D.new()
+		smi.name = "SphereSector_%d" % oct
+		smi.mesh = sub_mesh
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if ground_mat != null:
+			smi.material_override = ground_mat
+		add_child(smi)
+		_sector_meshes.append(smi)
 
 
 func _get_midpoint_index(

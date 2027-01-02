@@ -8,6 +8,8 @@ const OUTLINE_NODE_NAME: String = "CelOutlineQuad"
 static func attach_outline(camera: Camera3D) -> MeshInstance3D:
 	if camera == null:
 		return null
+	if RenderingServer.get_current_rendering_method() != "forward_plus":
+		return null
 	var existing: MeshInstance3D = camera.get_node_or_null(OUTLINE_NODE_NAME) as MeshInstance3D
 	if existing != null:
 		return existing
